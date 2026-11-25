@@ -512,6 +512,36 @@ import UIKit
         #expect(covered.0 > 230 && covered.1 < 25 && covered.2 < 25, "covered \(covered)")
     }
 
+    /// Where the active layer isn't one the canvas draws, a shape being dragged out still shows where its layer will
+    /// go, as on the Mac since 1.6.12: with a folder selected, above the folder's contents, and with a hidden layer
+    /// selected, above the nearest layer under it that shows.
+    @Test(arguments: [false, true])
+    func drawsAShapeBeingDraggedOutWhereItsLayerWillGo(hiddenLayer: Bool) throws {
+        let session = EditorSession()
+        session.viewport.resize(to: CGSize(width: 400, height: 300), backingScale: 1, documentSize: nil)
+        session.createNewProject(width: 400, height: 300)
+        session.zoom(to: 1)
+        if hiddenLayer {
+            session.addBlankLayer()
+            let hidden = try #require(session.activeLayerID)
+            session.toggleLayerVisibility(hidden)
+            #expect(session.activeLayer?.isVisible == false)
+        } else {
+            session.addGroup()
+            #expect(session.activeLayer?.isGroup == true)
+        }
+        session.selectTool(.shape)
+        session.shapeKind = .rectangle
+        session.foregroundColor = PaletteColor(red: 0, green: 0, blue: 1)
+        session.beginShape(at: CGPoint(x: 20, y: 20))
+        session.dragShape(to: CGPoint(x: 380, y: 280), square: false, fromCenter: false)
+
+        let bytes = try frameBytes(session, size: CGSize(width: 400, height: 300))
+        let i = (150 * 400 + 200) * 4
+        let shape = (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
+        #expect(shape.0 < 25 && shape.1 < 25 && shape.2 > 230, "shape \(shape)")
+    }
+
     enum PreviewedEdit: String, CaseIterable { case gaussianBlur, levels, hueSaturation }
 
     /// A layer with effects shows a filter's or an adjustment's preview on the canvas, with its effects redone around

@@ -488,12 +488,11 @@ import UIKit
             return image.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(),
                                                                              kCIInputMaskImageKey: coverage])
         }
-        var result = CIImage.empty()
-        // A shape being dragged out and new text go where their layers will: just above the active layer, or new text on
-        // top when that isn't drawn.
+        // A shape being dragged out and new text go where their layers will (see `draftPlace`), as on the Mac, or new
+        // text on top when that is nowhere.
         var drewNewText = false
-        func drafts(after id: UUID, over image: CIImage) -> CIImage {
-            guard id == session.activeLayerID else { return image }
+        let place = session.draftPlace(document)
+        func drafts(over image: CIImage) -> CIImage {
             var result = image
             if let shape = session.shapeDraftImage(placement: placement) { result = shape.composited(over: result) }
             if session.textDraft?.layerID == nil, let text = textRendering.text(shownAt: textShownTransform()),
@@ -503,6 +502,10 @@ import UIKit
             }
             return result
         }
+        func drafts(after id: UUID, over image: CIImage) -> CIImage {
+            place == .above(id) ? drafts(over: image) : image
+        }
+        var result = place == .bottom ? drafts(over: CIImage.empty()) : CIImage.empty()
         for id in ids where !stacked.contains(id) {
             guard let layer = byID[id] else { continue }
             let mode = session.displayedBlendMode(for: layer)
