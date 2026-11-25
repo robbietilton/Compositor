@@ -1,9 +1,47 @@
 import CoreGraphics
 import CoreImage
 
-/// The shape being dragged out with the Shape tool, as the canvases draw it: just above the active layer, where its layer
-/// will go, in the color it will be made in.
+/// Where a shape being dragged out or new text previews among the layers.
+enum DraftPlace: Equatable {
+    /// Just above this layer.
+    case above(UUID)
+    /// Under every layer.
+    case bottom
+    /// Nowhere among the layers: its layer will be in a hidden folder.
+    case hidden
+}
+
+/// The shape being dragged out with the Shape tool, as the canvases draw it: where its layer will go, in the color, width
+/// and stroke it will be made with.
 extension EditorSession {
+    /// Where a shape being dragged out or new text previews, on the Mac and iPad alike: just above the active layer —
+    /// or, when that isn't drawn (hidden), above the nearest layer under it that is, since that's where the new layer
+    /// will show. With a folder selected, above its topmost contents, where the new layer goes. With no active layer,
+    /// it goes on top.
+    func draftPlace(_ document: CanvasDocument) -> DraftPlace {
+        let hierarchy = document.hierarchy
+        guard let active = activeLayer, var index = hierarchy.order.firstIndex(of: active.id) else {
+            return hierarchy.drawn.last.map(DraftPlace.above) ?? .bottom
+        }
+        if let parent = active.isGroup ? active.id : active.parentID, !hierarchy.visible.contains(parent) { return .hidden }
+        if active.isGroup {
+            // The folder's contents follow it in the order; the new layer goes after the last of them.
+            let parents = Dictionary(uniqueKeysWithValues: document.layers.map { ($0.id, $0.parentID) })
+            func isInside(_ id: UUID) -> Bool {
+                var parent = parents[id] ?? nil, steps = 0
+                while let current = parent, steps < 64 {
+                    if current == active.id { return true }
+                    parent = parents[current] ?? nil
+                    steps += 1
+                }
+                return false
+            }
+            while hierarchy.order.indices.contains(index + 1), isInside(hierarchy.order[index + 1]) { index += 1 }
+        }
+        let drawn = Set(hierarchy.drawn)
+        return hierarchy.order[...index].last(where: drawn.contains).map(DraftPlace.above) ?? .bottom
+    }
+
     /// Draws the shape into `context`, `scale` of its pixels to a document pixel, with `center` taking a document point
     /// to it.
     func drawShapeDraft(scale: CGFloat, center: (CGPoint) -> CGPoint, in context: CGContext) {

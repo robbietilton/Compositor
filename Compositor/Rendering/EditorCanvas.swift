@@ -1248,7 +1248,7 @@ final class CanvasView: NSView {
         // unclipped, rather than clipped and then showing in full on release.
         // With the active layer hidden, it previews above the nearest layer under it that shows (see `draftPlace`).
         let renderIDs = document.renderLayers.map(\.id)
-        let place = draftPlace(document)
+        let place = session.draftPlace(document)
         let anchor: UUID? = if case .above(let id) = place { id } else { nil }
         let stackTop: (base: UUID, top: UUID)? = {
             guard let anchor, let layer = byID[anchor], let base = layer.maskSourceID,
@@ -2749,43 +2749,6 @@ extension CanvasView {
         return gpuFrame(document, renderer: renderer, size: size)
     }
 
-    /// Where a shape being dragged out or new text previews among the layers.
-    private enum DraftPlace: Equatable {
-        /// Just above this layer.
-        case above(UUID)
-        /// Under every layer.
-        case bottom
-        /// Nowhere among the layers: its layer will be in a hidden folder.
-        case hidden
-    }
-
-    /// Just above the active layer — or, when that isn't drawn (hidden), above the nearest layer under it that is, since
-    /// that's where the new layer will show. With a folder selected, above its topmost contents, where the new layer
-    /// goes. With no active layer, it goes on top.
-    private func draftPlace(_ document: CanvasDocument) -> DraftPlace {
-        let hierarchy = document.hierarchy
-        guard let active = session.activeLayer, var index = hierarchy.order.firstIndex(of: active.id) else {
-            return hierarchy.drawn.last.map(DraftPlace.above) ?? .bottom
-        }
-        if let parent = active.isGroup ? active.id : active.parentID, !hierarchy.visible.contains(parent) { return .hidden }
-        if active.isGroup {
-            // The folder's contents follow it in the order; the new layer goes after the last of them.
-            let parents = Dictionary(uniqueKeysWithValues: document.layers.map { ($0.id, $0.parentID) })
-            func isInside(_ id: UUID) -> Bool {
-                var parent = parents[id] ?? nil, steps = 0
-                while let current = parent, steps < 64 {
-                    if current == active.id { return true }
-                    parent = parents[current] ?? nil
-                    steps += 1
-                }
-                return false
-            }
-            while hierarchy.order.indices.contains(index + 1), isInside(hierarchy.order[index + 1]) { index += 1 }
-        }
-        let drawn = Set(hierarchy.drawn)
-        return hierarchy.order[...index].last(where: drawn.contains).map(DraftPlace.above) ?? .bottom
-    }
-
     /// The whole view as `draw(_:)` draws it — the backdrop, the document's shadow and checkerboard, the layers and the
     /// document's edge — in screen pixels, `size` across. Nil when the Core Graphics canvas has to draw it.
     private func gpuFrame(_ document: CanvasDocument, renderer: GPUCanvasRenderer, size: CGSize) -> CIImage? {
@@ -3288,7 +3251,7 @@ extension CanvasView {
         // A shape being dragged out and new text go where their layers will (see `draftPlace`), or new text on top when
         // that is nowhere.
         var drewNewText = false
-        let place = draftPlace(document)
+        let place = session.draftPlace(document)
         func drafts(over image: CIImage) -> CIImage {
             var result = image
             if let shape = session.shapeDraftImage(placement: placement) {
