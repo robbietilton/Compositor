@@ -322,6 +322,8 @@ extension EditorSession {
             let place = newLayerPlace(in: document)
             layer.parentID = place.parentID
             document.layers.insert(layer, at: place.index)
+            // Added in the middle of a clipping group, it joins the group, as a pasted layer does.
+            Self.adoptClipping(layer.id, in: &document.layers)
             return (document, layer.id, "New Text Layer")
         }
         guard let index = document.layers.firstIndex(where: { $0.id == id }) else { return nil }

@@ -18,9 +18,10 @@ import UIKit
     /// the box away from them still moves the layer.
     @Test func aFingerFindsTheNearestHandleWithinReach() {
         let box = box(CGSize(width: 400, height: 300))
-        // 18 points out from the bottom right corner: past a pointer's 10, within a finger's 22.
+        // 18 points out from the bottom right corner: past a pointer's 10, where a pointer rotates as on the Mac, and
+        // within a finger's 22, where a finger resizes.
         let corner = CGPoint(x: box.handles[4].x + 18, y: box.handles[4].y)
-        #expect(box.hit(corner) == nil)
+        if case .rotate = box.hit(corner) {} else { Issue.record("A pointer past the corner doesn't rotate") }
         if case .resize(let index) = box.hit(touch: corner) { #expect(index == 4) } else { Issue.record("No corner") }
         // Above the top middle handle, the rotation handle 28 points further up takes over past halfway.
         let top = box.handles[1]

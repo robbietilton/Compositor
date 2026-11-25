@@ -141,16 +141,16 @@ extension EditorSession {
         return SystemPasteboard.hasImage
     }
 
-    /// Cmd-V: pastes as a new layer above the active one. Pixels copied here go back exactly
-    /// where they came from; images copied in other apps are centered.
+    /// Cmd-V: pastes as a new layer above the active one, or with a folder selected, just above the folder rather than
+    /// inside it. Pixels copied here go back exactly where they came from; images copied in other apps are centered.
     func paste() {
         guard canPaste, let document else { return }
         if let clip = pixelClipboard, SystemPasteboard.changeCount == clip.changeCount {
-            addPixelLayer(clip.image, at: clip.origin, name: nextLayerName(), editName: "Paste")
+            addPixelLayer(clip.image, at: clip.origin, name: nextLayerName(), editName: "Paste", besideFolder: true)
         } else if let external = SystemPasteboard.image(), let image = try? Self.sRGBCopy(of: external) {
             let origin = CGPoint(x: floor((document.size.width - CGFloat(image.width)) / 2),
                                  y: floor((document.size.height - CGFloat(image.height)) / 2))
-            addPixelLayer(image, at: origin, name: nextLayerName(), editName: "Paste")
+            addPixelLayer(image, at: origin, name: nextLayerName(), editName: "Paste", besideFolder: true)
         } else { Platform.beep() }
     }
 
@@ -234,6 +234,7 @@ extension EditorSession {
                 }
             }
         }
+        relinkCopiedClipping(copiesOf)
         activeLayerID = active.flatMap { copiesOf[$0] } ?? copiesOf[ids[0]] ?? copiesOf.values.first
         selectedLayerIDs = Set(copiesOf.values)
         endEdit()
@@ -300,28 +301,37 @@ extension EditorSession {
     }
 
     /// Inserts pixels as a new layer above the active one (inside its folder), all in one undo
-    /// step. Pasting drops the selection, as in Photoshop; a drawn shape keeps it.
-    func addPixelLayer(_ image: CGImage, at origin: CGPoint, name: String, editName: String, dropsSelection: Bool = true, shape: LayerShape? = nil, text: LayerText? = nil) {
+    /// step. Pasting drops the selection, as in Photoshop; a drawn shape keeps it. With a folder active, the layer
+    /// goes in at the folder's top, or with `besideFolder`, just above the folder, outside it.
+    func addPixelLayer(_ image: CGImage, at origin: CGPoint, name: String, editName: String, dropsSelection: Bool = true, shape: LayerShape? = nil, text: LayerText? = nil, besideFolder: Bool = false) {
         guard let document, let thumbnail = try? PixelInvert.thumbnail(of: image) else { return }
         var layer = ImageLayer(asset: ImportedImage(image: image, thumbnail: thumbnail, name: name), origin: origin)
         layer.name = name
         layer.shape = shape
         layer.text = text
-        let place = newLayerPlace(in: document)
+        let place = newLayerPlace(in: document, besideFolder: besideFolder)
         layer.parentID = place.parentID
         finishHeldDrags()
         beginEdit(editName)
         self.document?.layers.insert(layer, at: place.index)
+        // Added in the middle of a clipping group, it joins the group.
+        if var layers = self.document?.layers {
+            Self.adoptClipping(layer.id, in: &layers)
+            self.document?.layers = layers
+        }
         if dropsSelection { self.document?.selection = nil }
         activeLayerID = layer.id
         endEdit()
     }
 
-    /// Where a new layer goes in `document`: just above the active layer, in its folder, or into the folder that's
-    /// active.
-    func newLayerPlace(in document: CanvasDocument) -> (index: Int, parentID: UUID?) {
-        (document.layers.firstIndex { $0.id == activeLayerID }.map { $0 + 1 } ?? document.layers.count,
-         activeLayer?.isGroup == true ? activeLayerID : activeLayer?.parentID)
+    /// Where a new layer goes in `document`: just above the active layer, in its folder; with a folder active, at the
+    /// top inside it, or with `besideFolder`, just above the folder, outside it.
+    func newLayerPlace(in document: CanvasDocument, besideFolder: Bool = false) -> (index: Int, parentID: UUID?) {
+        // Into a folder, it goes at the top of the folder, as a new blank layer does.
+        let intoFolder = activeLayer?.isGroup == true && !besideFolder
+        let index = intoFolder ? newLayerIndex(in: document.layers)
+            : document.layers.firstIndex { $0.id == activeLayerID }.map { $0 + 1 } ?? document.layers.count
+        return (index, intoFolder ? activeLayerID : activeLayer?.parentID)
     }
 
     func nextLayerName() -> String {

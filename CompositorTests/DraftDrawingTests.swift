@@ -96,7 +96,8 @@ import Testing
         #expect(differences(.solid, .round) > 0)
     }
 
-    /// The shape's bitmap is just big enough for it, a line's width and a little around.
+    /// The shape's bitmap is just big enough for it: a line's width and a little around a line, and only the little
+    /// around a rectangle or ellipse, whose stroke stays inside it.
     @Test func theShapesImageIsJustBigEnough() throws {
         let session = session()
         session.shapeKind = .ellipse
@@ -106,8 +107,8 @@ import Testing
         let renderer = try #require(GPUCanvasRenderer.shared)
         let placement = GPUPlacement(mapping: CGAffineTransform(scaleX: 2, y: 2), scale: 2, renderer: renderer)
         let image = try #require(session.shapeDraftImage(placement: placement))
-        // The box at twice the size, grown by the line's 6 pixels at that scale and 4 more.
-        #expect(image.extent == CGRect(x: 64, y: 44, width: 232, height: 152))
+        // The box at twice the size, grown by 4.
+        #expect(image.extent == CGRect(x: 76, y: 56, width: 208, height: 128))
     }
 
     /// Shift turns a gradient's line to the nearest 45° step about its other end, keeping its length.

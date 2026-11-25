@@ -224,8 +224,9 @@ import UIKit
         _ = try frameBytes(session, size: view.pixels)
         let all = images(document)
         // All but the mask placed apart, the disabled one, the hidden folder's mask and layer, the photo clipped to an
-        // empty layer, and the clipped adjustment's mask.
-        #expect(all.count == 26 && sources.count == 19)
+        // empty layer, and the clipped adjustment's mask; and, since 1.6.15 hides what's clipped to a hidden base, the
+        // layer clipped to the hidden ones and the two hidden layers' pixels and mask it drew from.
+        #expect(all.count == 26 && sources.count == 15)
         for (name, image) in all {
             let levels = renderer.cachedLevels(of: image)
             #expect(levels.isEmpty != sources.contains(ObjectIdentifier(image)), "\(name): \(levels)")
@@ -246,7 +247,7 @@ import UIKit
             await renderer.prepare(CanvasDocument(project: snapshot).canvasSources)
         }
         // From here on nothing is awaited, so no other frame comes between.
-        #expect(made == 19)
+        #expect(made == 15)
         if view == .crisp { opened.zoom(to: 3) }
         let before = renderer.uploads
         let first = try frameBytes(opened, size: view.pixels)

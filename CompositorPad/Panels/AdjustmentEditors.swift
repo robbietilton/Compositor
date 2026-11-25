@@ -99,7 +99,7 @@ class AdjustmentEditorController: UIViewController, UIColorPickerViewControllerD
     static func picks(_ target: ColorPickerTarget) -> Bool {
         switch target {
         case .vignette, .gradientMap, .dither, .rimLight, .volumetricLight, .effect: true
-        case .palette, .text, .dialog: false
+        case .palette, .text, .dialog, .shapeFill, .shapeStroke: false
         }
     }
 
