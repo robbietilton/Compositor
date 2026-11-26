@@ -187,13 +187,23 @@ final class ToolOptionsBar: UIView {
             self?.change { $0.sampling = mode }
             self?.finishFields()
         }
-        let flipH = OptionControls.button("Flip H") { [weak self] in self?.change { $0.flipX.toggle() }; self?.finishFields() }
-        let flipV = OptionControls.button("Flip V") { [weak self] in self?.change { $0.flipY.toggle() }; self?.finishFields() }
+        // The Mac's symbols, side by side in one pill.
+        let flipH = OptionControls.iconButton(UIImage(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right"),
+                                              label: "Flip Horizontal") { [weak self] in
+            self?.change { $0.flipX.toggle() }
+            self?.finishFields()
+        }
+        let flipV = OptionControls.iconButton(UIImage(systemName: "arrow.up.and.down.righttriangle.up.righttriangle.down"),
+                                              label: "Flip Vertical") { [weak self] in
+            self?.change { $0.flipY.toggle() }
+            self?.finishFields()
+        }
+        let flips = ButtonPill([flipH, flipV])
         let cancel = OptionControls.button("Cancel") { [weak self] in self?.session?.cancelTransform() }
         let apply = OptionControls.button("Apply", prominent: true) { [weak self] in self?.session?.commitTransform() }
         let pending = OptionControls.row([cancel, apply])
 
-        for view in [title, autoSelect, controls, x, y, width, height, lock, scale, angle, sampling, flipH, flipV] as [UIView] { add(view) }
+        for view in [title, autoSelect, controls, x, y, width, height, lock, scale, angle, sampling, flips] as [UIView] { add(view) }
         content.setCustomSpacing(6, after: width)
         content.setCustomSpacing(6, after: height)
         addSpace()
@@ -218,7 +228,8 @@ final class ToolOptionsBar: UIView {
             // Numbers describe an ordinary transform; while distorted, the handles are the controls.
             let editable = (session.canTransform || session.transformEdit != nil) && session.transformEdit?.corners == nil
             for field in [x, y, width, height, scale, angle] { field.isEnabled = editable }
-            for control in [lock, sampling, flipH, flipV] as [UIControl] { control.isEnabled = editable }
+            for control in [lock, sampling] as [UIControl] { control.isEnabled = editable }
+            flips.isEnabled = editable
             // Only an edit that waits for them (typed values, a distortion) has anything to cancel or apply; a drag
             // applies itself when it's let go.
             let waiting = session.transformEdit?.persistent == true

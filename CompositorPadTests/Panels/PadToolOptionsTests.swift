@@ -136,6 +136,23 @@ import UIKit
         #expect(!views(UIButton.self, in: healing).contains { $0.configuration?.title == "Anti-alias" })
     }
 
+    /// Flip Horizontal and Flip Vertical are the Mac's symbols side by side in one pill, as on the Mac since 1.6.4,
+    /// and flip the layer.
+    @Test func theTransformBarsFlipsShareAPill() throws {
+        let session = try session()
+        session.selectTool(.move)
+        session.beginTransform()
+        let bar = bar(for: session, width: 2400)
+        let flips = try ["Flip Horizontal", "Flip Vertical"].map { name in
+            try #require(views(UIButton.self, in: bar).first { $0.accessibilityLabel == name })
+        }
+        #expect(flips[0].configuration?.title == nil && flips[0].configuration?.image != nil)
+        let pill = try #require(flips[0].superview as? ButtonPill)
+        #expect(flips[1].superview === pill)
+        flips[0].sendActions(for: .primaryActionTriggered)
+        #expect(session.transformEdit?.draft.flipX == true)
+    }
+
     /// A gradient waiting for them has Cancel and Apply at the Gradient bar's end.
     @Test func applySitsAtTheGradientBarsEnd() throws {
         let session = try session()
