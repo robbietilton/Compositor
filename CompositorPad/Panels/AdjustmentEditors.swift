@@ -26,7 +26,7 @@ enum AdjustmentEditors {
 /// under it, and Cancel and OK apart along the foot, under a line. The controls scroll when the editor is given less room
 /// than they need, as the keyboard or a short window gives it. Editors stay open until OK or Cancel; the canvas behind
 /// them can still be moved and zoomed.
-class AdjustmentEditorController: UIViewController, UIColorPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+class AdjustmentEditorController: UIViewController {
     let session: EditorSession
     let content = UIStackView()
     /// Notes under the row with Preview, as each Mac panel has its own.
@@ -87,13 +87,27 @@ class AdjustmentEditorController: UIViewController, UIColorPickerViewControllerD
 
     // MARK: Picking colors
 
+    /// The system's color picker, over the editor while one of its colors is being picked.
+    private lazy var colorPicker: SessionColorPicker = {
+        let picker = SessionColorPicker(session: session, picks: Self.picks)
+        picker.presenter = self
+        picker.onPick = { [weak self] in
+            guard let session = self?.session else { return }
+            session.previewVignetteColor()
+            session.previewRimLightColor()
+            session.previewVolumetricLightColor()
+            session.previewGradientMapColor()
+            session.previewDitherColor()
+            session.previewEffectColor()
+        }
+        return picker
+    }()
+
     /// The swatch the color picker points at.
-    weak var pickerSource: UIView?
-    private weak var shownPicker: UIColorPickerViewController?
-    /// The picking the picker was last shown for, which it's shown for once.
-    private weak var shownPicking: ColorPickerState?
-    /// The picking's color as the picker last showed it, put there or picked in it.
-    private var shownColor: PaletteColor?
+    var pickerSource: UIView? {
+        get { colorPicker.source }
+        set { colorPicker.source = newValue }
+    }
 
     /// Whether the editor picks colors for `target`: a filter's, an adjustment's or an effect's.
     static func picks(_ target: ColorPickerTarget) -> Bool {
@@ -104,69 +118,7 @@ class AdjustmentEditorController: UIViewController, UIColorPickerViewControllerD
     }
 
     /// Whether one of the editor's colors is being picked.
-    var isPicking: Bool { session.colorPicker.map { Self.picks($0.target) } == true }
-
-    /// Shows the system's color picker over the editor while one of its colors is being picked, as the Mac's opens on a
-    /// swatch, and takes it away when the picking ends: by Escape or Return, or the edit's ending, which ends it too. A
-    /// tap off the picker ends it, as its OK. The picker shows the color an Undo or Redo gives an effect being picked, as
-    /// the Mac's does, so its OK keeps what it shows.
-    private func followColorPicker() {
-        if isPicking, shownPicker == nil, presentedViewController == nil, let colorPicker = session.colorPicker {
-            // Once for each picking: a picker gone without a word to the editor, however it went, said OK as a tap off it
-            // does, rather than coming back. Ended once the update is over.
-            guard shownPicking !== colorPicker else {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.session.colorPicker === colorPicker, self.shownPicker == nil else { return }
-                    self.session.closeColorPicker(commit: true)
-                }
-                return
-            }
-            let picker = UIColorPickerViewController()
-            picker.supportsAlpha = false
-            let color = colorPicker.original
-            picker.selectedColor = UIColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
-            picker.delegate = self
-            picker.modalPresentationStyle = .popover
-            picker.popoverPresentationController?.sourceView = pickerSource ?? view
-            picker.presentationController?.delegate = self
-            present(picker, animated: true)
-            shownPicker = picker
-            shownPicking = colorPicker
-            shownColor = colorPicker.color
-        } else if !isPicking, let picker = shownPicker {
-            shownPicker = nil
-            picker.dismiss(animated: true)
-        } else if let picker = shownPicker, let color = session.colorPicker?.color, color != shownColor {
-            // Only when the color moves without the picker, so a finger dragging in it isn't fought.
-            picker.selectedColor = UIColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
-            shownColor = color
-        }
-    }
-
-    /// The canvas follows the color as it's picked, as on the Mac.
-    func colorPickerViewController(_ viewController: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
-        guard let colorPicker = session.colorPicker, let picked = SwatchButton.paletteColor(color) else { return }
-        colorPicker.hsb.setRGB(picked)
-        shownColor = colorPicker.color
-        session.previewVignetteColor()
-        session.previewRimLightColor()
-        session.previewVolumetricLightColor()
-        session.previewGradientMapColor()
-        session.previewDitherColor()
-        session.previewEffectColor()
-    }
-
-    /// The picker put away with a tap off it, which is how the system's says OK, having no OK button: the color stays.
-    /// UIKit tells the popover's delegate of that, not the picker's.
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if isPicking { session.closeColorPicker(commit: true) }
-    }
-
-    /// The picker put away with its own close button, as it has where it's shown as a sheet: the color stays, as with a
-    /// tap off it.
-    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
-        if isPicking { session.closeColorPicker(commit: true) }
-    }
+    var isPicking: Bool { colorPicker.isPicking }
 
     /// Escape cancels, as the Mac's Cancel button takes it, for when the editor's own fields have the keyboard; the
     /// window passes it on otherwise. A color being picked is put back first, as the window's Escape and the Mac picker's
@@ -284,7 +236,7 @@ class AdjustmentEditorController: UIViewController, UIColorPickerViewControllerD
         view.isUserInteractionEnabled = activity?.holds != true
         ok.isEnabled = canCommit
         refresh()
-        followColorPicker()
+        colorPicker.follow()
     }
 }
 
