@@ -338,7 +338,11 @@ final class ToolOptionsBar: UIView {
         let hardness = SliderField(caption: "Hardness", unit: "%", sliderRange: 0...1, fieldRange: 0...1, fieldScale: 100, sensitivity: 0.01)
         hardness.onChange = { [weak self] in self?.session?.brushSettings.hardness = CGFloat($0) }
         add(hardness)
-        refreshers.append { hardness.show(Double($0.brushSettings.hardness)) }
+        refreshers.append { session in
+            hardness.show(Double(session.brushSettings.hardness))
+            // A pencil is always hard, so Hardness has nothing to do with Anti-alias off.
+            hardness.isEnabled = !(session.tool == .brush && !session.brushSettings.antialiased)
+        }
         noteNoPressure(hardness.caption, field: "Hardness", tool: tool == .brush ? nil : name)
 
         let opacity = SliderField(caption: tool == .blur ? "Strength" : "Opacity", unit: "%", sliderRange: 0.01...1,
@@ -381,24 +385,17 @@ final class ToolOptionsBar: UIView {
             add(smoothing)
             refreshers.append { smoothing.show(Double($0.brushSettings.smoothing)) }
             noteNoPressure(smoothing.caption, field: "Smoothing", tool: nil)
+            let antialias = OptionControls.checkbox("Anti-alias") { [weak self] in self?.session?.brushSettings.antialiased = $0 }
+            antialias.setHelp("Smooth edges; turn off for hard pixel edges, like a pencil",
+                              hint: "Turned off, paints hard pixel edges, like a pencil.")
+            add(antialias)
+            refreshers.append { antialias.isSelected = $0.brushSettings.antialiased }
         }
 
         if session.isMaskSelected {
             let paint = OptionControls.segments(["Black · Hide", "White · Reveal"]) { [weak self] in self?.session?.maskPaintWhite = $0 == 1 }
             add(paint)
             refreshers.append { paint.selectedSegmentIndex = $0.maskPaintWhite ? 1 : 0 }
-        } else if tool != .cloneStamp, tool != .blur {
-            let swatch = ColorSwatchButton()
-            swatch.accessibilityLabel = "Foreground color"
-            swatch.addAction(UIAction { [weak self, weak swatch] _ in
-                guard let swatch else { return }
-                self?.onChooseForeground(swatch)
-            }, for: .primaryActionTriggered)
-            add(OptionControls.row([OptionControls.caption("Color", color: .secondaryLabel), swatch], spacing: 8))
-            refreshers.append { [weak self] session in
-                swatch.color = session.foregroundColor
-                swatch.isEnabled = session.canEditPalette && self?.dimsPickerControls != true
-            }
         }
         addSpace()
         // Until Clone Stamp has a source, as the Mac's bar says, where its Option-click sets it.

@@ -6,7 +6,7 @@ import UIKit
 /// What shows something over the window from the tools, their options and the Layers panel, by the names the tests go
 /// by: the rail's colors and the mask's choice, the Brush and Shape bars' colors, the Type bar's font and color, and the
 /// Layers panel's Rename….
-private let presenters = ["Foreground color", "Background color", "Mask color", "Brush color", "Fill color", "Font", "Text color",
+private let presenters = ["Foreground color", "Background color", "Mask color", "Fill color", "Font", "Text color",
                           "Rename Layer"]
 
 /// Exporting on iPad: the dialog with the JPEG settings of the Mac's Export As, the project while it's open, and the
@@ -176,7 +176,6 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         case "Mask color":
             session.addMask(revealing: true)
             session.selectLayerTarget(try #require(session.activeLayerID), mask: true)
-        case "Brush color": session.selectTool(.brush)
         case "Fill color": session.selectTool(.shape)
         case "Font", "Text color": session.selectTool(.type)
         default: break
@@ -195,8 +194,8 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
             let label = presenter == "Background color" ? "Background color" : "Foreground color"
             let swatch = try #require(views(UIControl.self, in: rail).first { $0.accessibilityLabel == label })
             return (swatch, nil)
-        case "Brush color", "Fill color", "Font", "Text color":
-            let label = presenter == "Brush color" ? "Foreground color" : presenter
+        case "Fill color", "Font", "Text color":
+            let label = presenter
             let control = try #require(views(UIControl.self, in: bar).first { $0.accessibilityLabel == label })
             return (control, nil)
         default:
@@ -224,7 +223,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     /// Whether `shown` is what `presenter` shows.
     private func isShown(_ presenter: String, _ shown: UIViewController) -> Bool {
         switch presenter {
-        case "Foreground color", "Background color", "Brush color", "Fill color", "Text color": shown is UIColorPickerViewController
+        case "Foreground color", "Background color", "Fill color", "Text color": shown is UIColorPickerViewController
         case "Mask color": (shown as? UIAlertController)?.title == "Mask foreground"
         case "Font": shown is UIFontPickerViewController
         default: (shown as? UIAlertController)?.title == "Rename Layer"
@@ -291,9 +290,9 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         await cleanUp(controller)
     }
 
-    /// The rail's other color, asked for anyway under a color picker the rail or the Brush or Shape bar opened, shows
-    /// nothing more over it, and leaves the picker painting the color it opened for.
-    @Test(arguments: ["Foreground color", "Background color", "Brush color", "Fill color"])
+    /// The rail's other color, asked for anyway under a color picker the rail or the Shape bar opened, shows nothing
+    /// more over it, and leaves the picker painting the color it opened for.
+    @Test(arguments: ["Foreground color", "Background color", "Fill color"])
     func aColorPickerKeepsToItsColorAsTheOtherIsAskedFor(_ presenter: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }

@@ -111,6 +111,31 @@ import UIKit
         #expect(pill.layer.cornerRadius == pill.bounds.height / 2)
     }
 
+    /// The Brush bar has Anti-alias, as the Mac's has since 1.6.7: off, it paints hard pixel edges like a pencil and
+    /// Hardness, which a pencil hasn't, is dimmed. Neither the Brush's bar nor Spot Healing's has a color swatch, which
+    /// the tool rail already has.
+    @Test func theBrushBarHasAntiAliasAndNoSwatch() throws {
+        let session = try session()
+        session.selectTool(.brush)
+        let bar = bar(for: session, width: 2400)
+        let antialias = try #require(views(UIButton.self, in: bar).first { $0.configuration?.title == "Anti-alias" })
+        #expect(antialias.isSelected && session.brushSettings.antialiased)
+        let hardness = try #require(views(SliderField.self, in: bar).first { $0.caption.text == "Hardness" })
+        #expect(hardness.isEnabled)
+        // A tap, which turns the box off before the action, as UIKit does.
+        antialias.isSelected = false
+        antialias.sendActions(for: .primaryActionTriggered)
+        bar.setNeedsUpdateProperties()
+        bar.updatePropertiesIfNeeded()
+        #expect(!session.brushSettings.antialiased && !antialias.isSelected)
+        #expect(!hardness.isEnabled)
+        #expect(!views(UIControl.self, in: bar).contains { $0.accessibilityLabel == "Foreground color" })
+        session.selectTool(.spotHealing)
+        let healing = self.bar(for: session, width: 2400)
+        #expect(!views(UIControl.self, in: healing).contains { $0.accessibilityLabel == "Foreground color" })
+        #expect(!views(UIButton.self, in: healing).contains { $0.configuration?.title == "Anti-alias" })
+    }
+
     /// A gradient waiting for them has Cancel and Apply at the Gradient bar's end.
     @Test func applySitsAtTheGradientBarsEnd() throws {
         let session = try session()
