@@ -19,6 +19,28 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     private(set) var tabs: [EditorTab] = []
     private var activeID: UUID?
     var activeTab: EditorTab? { tabs.first { $0.id == activeID } }
+    /// The system's color picker over the Shape bar's Fill or Stroke swatch, while the tab in front picks one of them.
+    private var shapePicker: SessionColorPicker?
+    /// The Shape bar asked for the foreground: with no shape selected, Fill sets it, as the Mac's does.
+    private var shapePickerTakesForeground = false
+
+    /// The Shape bar's picker for `session`, made again when another tab comes forward. A picking left behind there is
+    /// kept, as the Mac keeps a color picked when its window loses focus.
+    private func shapePicker(for session: EditorSession) -> SessionColorPicker {
+        if let picker = shapePicker, picker.session === session { return picker }
+        if let old = shapePicker, old.isPicking { old.session.closeColorPicker(commit: true) }
+        let picker = SessionColorPicker(session: session) { [weak self] target in
+            switch target {
+            case .shapeFill, .shapeStroke: true
+            case .palette(background: false): self?.shapePickerTakesForeground == true
+            default: false
+            }
+        }
+        picker.presenter = self
+        picker.onPick = { [weak session] in session?.previewShapeColor() }
+        shapePicker = picker
+        return picker
+    }
 
     private let tabStrip = TabStripView()
     private lazy var newTabItem: UIBarButtonItem = {
@@ -108,6 +130,17 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         rail.canPresent = { [weak self] in self?.isClear == true }
         optionsBar.canPresent = { [weak self] in self?.isClear == true }
         optionsBar.onChooseForeground = { [weak self] in self?.rail.chooseColor(background: false, from: $0) }
+        optionsBar.onPickShapeColor = { [weak self] stroke, source in
+            guard let self, let session = self.activeTab?.session else { return }
+            let picker = self.shapePicker(for: session)
+            // A picking whose picker went without a word, as UIKit can put it away, ended as its OK.
+            if picker.isPicking, self.presentedViewController == nil { session.closeColorPicker(commit: true) }
+            guard session.colorPicker == nil else { return }
+            picker.source = source
+            self.shapePickerTakesForeground = !stroke
+            if stroke { session.openShapeStrokePicker() } else { session.openShapeFillPicker() }
+            self.setNeedsUpdateProperties()
+        }
         // Apple Pencil's pressure is purple in the bar, and so is what the status line says of it.
         optionsBar.input = input
         optionsBar.onFlash = { [weak self] in self?.statusBar.flash($0, color: .systemPurple) }
@@ -229,6 +262,10 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         rail.session = session
         optionsBar.session = session
         optionsBar.strokePressure = tab.canvas.strokePressure
+        // The Shape bar's color picker, shown, moved or taken away to match the tab's picking.
+        let shapePicker = shapePicker(for: session)
+        shapePicker.follow()
+        if session.colorPicker == nil { shapePickerTakesForeground = false }
         layersPanel.session = session
         statusBar.session = session
         followClear()
@@ -1443,6 +1480,10 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             // Beside an adjustment's editor the canvas keeps its keys, as on the Mac, but Levels holds them; over a dialog
             // there are none. Escape and Return are the editor's.
             if let presented = presentedViewController {
+                // Over the Shape bar's color picker, Escape and Return are its Cancel and OK, as on the Mac.
+                if presented is UIColorPickerViewController, shapePicker?.isPicking == true {
+                    return action == #selector(escapeKey(_:)) || action == #selector(returnKey(_:))
+                }
                 guard let editor = presented as? AdjustmentEditorController else { return false }
                 // Escape and Return are the editor's Cancel and OK, as on the Mac.
                 if action == #selector(escapeKey(_:)) || action == #selector(returnKey(_:)) { return editor.isOpen }
@@ -1807,6 +1848,12 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     // or a gradient, a crop, and a transform. The arrows move a step, or ten with Shift: with ⌘ the selected pixels, with a selection tool the
     // outline, and with the Move tool the layer.
     @objc private func escapeKey(_ command: UIKeyCommand) {
+        // The Shape bar's color being picked first: put back, as the Mac picker's Cancel puts it back.
+        if let picker = shapePicker, picker.isPicking {
+            picker.session.closeColorPicker(commit: false)
+            setNeedsUpdateProperties()
+            return
+        }
         if let editor = presentedViewController as? AdjustmentEditorController {
             // A color being picked first: put back, as the Mac picker's Cancel puts it back.
             if editor.isPicking {
@@ -1836,6 +1883,12 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         else { session.cancelTransform() }
     }
     @objc private func returnKey(_ sender: Any?) {
+        // The Shape bar's color being picked first: kept, as the Mac picker's OK keeps it.
+        if let picker = shapePicker, picker.isPicking {
+            picker.session.closeColorPicker(commit: true)
+            setNeedsUpdateProperties()
+            return
+        }
         if let editor = presentedViewController as? AdjustmentEditorController {
             // A color being picked first: kept, as the Mac picker's OK keeps it.
             if editor.isPicking {

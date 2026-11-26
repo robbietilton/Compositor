@@ -192,7 +192,7 @@ import UIKit
         let radius = try #require(views(SliderField.self, in: bar).first { views(UILabel.self, in: $0).first?.text == "Radius" })
         let smooth = try #require(smoothCorners())
         #expect(inOrder(kinds, swatch, radius, smooth))
-        #expect(swatch.accessibilityLabel == "Fill color" && !views(UILabel.self, in: bar).contains { $0.text == "Fill" })
+        #expect(swatch.accessibilityLabel == "Fill color" && views(UILabel.self, in: bar).contains { $0.text == "Fill" })
         #expect(!smooth.isEnabled && !smooth.isSelected)
         #expect(smooth.accessibilityHint == "Smooth corners need a radius above 0.")
 

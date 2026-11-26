@@ -13,6 +13,8 @@ final class ToolOptionsBar: UIView {
     }
     /// Opens the foreground color's picker from the brush's Color swatch, as the rail's swatch does, when it can.
     var onChooseForeground: (UIView) -> Void = { _ in }
+    /// The Shape bar's Fill (false) or Stroke (true) swatch was tapped: the window shows the picker over it.
+    var onPickShapeColor: (_ stroke: Bool, _ source: UIView) -> Void = { _, _ in }
     /// Opens the font picker, or the text color's, from the Type bar.
     var onChooseFont: (UIView) -> Void = { _ in }
     var onChooseTextColor: (UIView) -> Void = { _ in }
@@ -57,6 +59,8 @@ final class ToolOptionsBar: UIView {
         let wandMode: WandMode
         /// A line has a width and a rectangle a corner radius.
         let shapeKind: ShapeKind
+        /// A selected shape or line shows its own controls.
+        let shapeLayout: ShapeLayout?
     }
 
     override init(frame: CGRect) {
@@ -87,7 +91,8 @@ final class ToolOptionsBar: UIView {
         guard let session else { return }
         let key = Key(tool: session.tool, brushMode: session.brushMode, blurMode: session.blurMode,
                       maskSelected: session.isMaskSelected, hasDocument: session.document != nil,
-                      marqueeKind: session.marqueeKind, wandMode: session.wandMode, shapeKind: session.shapeKind)
+                      marqueeKind: session.marqueeKind, wandMode: session.wandMode, shapeKind: session.shapeKind,
+                      shapeLayout: session.tool == .shape ? ShapeLayout(session) : nil)
         if key != shownKey {
             shownKey = key
             build(for: session)
@@ -612,6 +617,28 @@ final class ToolOptionsBar: UIView {
 
     /// The Mac's Shape bar: the shape, the foreground color it's filled with, then a line's width, or a rectangle's
     /// corner radius and Smooth Corners.
+    /// What the Shape bar shows, as the Mac's: a selected rectangle or ellipse takes the fill, stroke and radius, unless
+    /// Line is chosen; that bar is the line being drawn, then the line just created.
+    struct ShapeLayout: Equatable {
+        let showsLine: Bool
+        let showsStroke: Bool
+        let showsRadius: Bool
+
+        init(_ session: EditorSession) {
+            let editsSelection = session.editingShapeLayer != nil && session.shapeKind != .line
+            let editsLine = session.editingLineLayer != nil && (session.shapeKind == .line || session.editingShapeLayer == nil)
+            showsLine = session.shapeKind == .line || editsLine
+            showsStroke = !showsLine && (editsSelection || session.shapeKind != .line)
+            if showsLine { showsRadius = false }
+            else if let kind = session.editingShapeLayer?.liveShape?.style.kind { showsRadius = kind == .rectangle }
+            else { showsRadius = session.shapeKind == .rectangle }
+        }
+    }
+
+    /// The Mac's Shape bar: the kind, then Fill (a line's Color), a rectangle's or ellipse's Stroke and its width, a
+    /// line's Width, Style and Cap, a rectangle's Radius and Smooth Corners. With a shape selected it shows and changes
+    /// that shape, each change one step to undo, a drag across a slider or caption one step too; otherwise it sets the
+    /// next shape.
     private func buildShape(for session: EditorSession) {
         let kinds = ShapeKind.allCases
         let kind = OptionControls.segments(kinds.map(\.rawValue)) { [weak self] index in
@@ -621,31 +648,98 @@ final class ToolOptionsBar: UIView {
         add(OptionControls.title("Shape"))
         add(kind)
         refreshers.append { kind.selectedSegmentIndex = kinds.firstIndex(of: $0.shapeKind) ?? 0 }
-        // Shapes fill with the foreground color; the swatch opens its picker, as the rail's does.
-        let swatch = ColorSwatchButton()
-        swatch.accessibilityLabel = "Fill color"
-        swatch.addAction(UIAction { [weak self, weak swatch] _ in
-            guard let swatch else { return }
-            self?.onChooseForeground(swatch)
+        let layout = ShapeLayout(session)
+        let editsLine = session.editingLineLayer != nil && (session.shapeKind == .line || session.editingShapeLayer == nil)
+        let editsSelection = session.editingShapeLayer != nil && session.shapeKind != .line
+
+        let fill = ColorSwatchButton()
+        fill.accessibilityLabel = "Fill color"
+        fill.addAction(UIAction { [weak self, weak fill] _ in
+            guard let self, let fill else { return }
+            self.onPickShapeColor(false, fill)
         }, for: .primaryActionTriggered)
-        add(swatch)
-        if session.shapeKind == .line {
-            let width = SliderField(caption: "Width", unit: "px", sliderRange: 1...50, fieldRange: 1...5000, sensitivity: 1)
-            width.onChange = { [weak self] in self?.session?.shapeLineWidth = min(5000, max(1, $0.rounded())) }
-            add(width)
-            refreshers.append { width.show($0.shapeLineWidth) }
+        let fillHelp = editsLine ? "Color of the selected line"
+            : session.shapeKind == .line ? "Color of the next line"
+            : editsSelection ? "Fill color of the selected shape"
+            : "Shapes fill with the foreground color; tap to change it"
+        fill.setHelp(fillHelp, hint: fillHelp + ".")
+        add(OptionControls.row([OptionControls.caption(layout.showsStroke ? "Fill" : "Color", color: .secondaryLabel), fill],
+                               spacing: 8))
+        refreshers.append { [weak self] session in
+            fill.color = session.displayedShapeFill
+            fill.isEnabled = session.canEditPalette && self?.dimsPickerControls != true
         }
-        if session.shapeKind == .rectangle {
-            let radius = SliderField(caption: "Radius", unit: "px", sliderRange: 0...200, fieldRange: 0...5000, sensitivity: 1)
-            radius.onChange = { [weak self] in self?.session?.shapeCornerRadius = min(5000, max(0, $0.rounded())) }
-            add(radius)
-            refreshers.append { radius.show($0.shapeCornerRadius) }
+
+        /// A slider and field the selected shape's style follows, a drag across either one step to undo.
+        func styleField(_ caption: String, slider: ClosedRange<Double>, field: ClosedRange<Double>,
+                        set: @escaping (EditorSession, Double) -> Void, value: @escaping (EditorSession) -> Double) -> SliderField {
+            let control = SliderField(caption: caption, unit: "px", sliderRange: slider, fieldRange: field, sensitivity: 1)
+            control.onStart = { [weak self] in self?.session?.beginShapeStyleEdit() }
+            control.onFinish = { [weak self] in self?.session?.finishShapeStyleEdit() }
+            control.onChange = { [weak self] in
+                guard let session = self?.session else { return }
+                set(session, $0.rounded())
+            }
+            refreshers.append { control.show(value($0)) }
+            return control
+        }
+
+        if layout.showsStroke {
+            let stroke = ColorSwatchButton()
+            stroke.accessibilityLabel = "Stroke color"
+            stroke.addAction(UIAction { [weak self, weak stroke] _ in
+                guard let self, let stroke else { return }
+                self.onPickShapeColor(true, stroke)
+            }, for: .primaryActionTriggered)
+            stroke.setHelp("Stroke drawn inside the shape, in pixels. 0 draws none", hint: "Opens the color picker for the stroke.")
+            // The slider covers everyday widths; typing or scrubbing reaches up to 5000.
+            let width = styleField("Width", slider: 0...50, field: 0...5000,
+                                   set: { $0.setDisplayedStrokeWidth($1) }, value: { $0.displayedStrokeWidth })
+            add(OptionControls.row([OptionControls.caption("Stroke", color: .secondaryLabel), stroke], spacing: 8))
+            add(width)
+            refreshers.append { [weak self] session in
+                stroke.color = session.displayedShapeStroke
+                stroke.isEnabled = session.canEditPalette && self?.dimsPickerControls != true
+            }
+        }
+        if layout.showsLine {
+            add(styleField("Width", slider: 1...50, field: 1...5000,
+                           set: { $0.setDisplayedLineWidth($1) }, value: { $0.displayedLineWidth }))
+            let style = menuButton("Style", hint: editsLine ? "Dashes of the selected line; they grow with its width."
+                                                            : "Solid, dashed or dotted; dashes grow with the line's width.")
+            let cap = menuButton("Cap", hint: editsLine ? "How this line's ends are finished."
+                                                        : "How the line's ends, and each of its dashes and dots, are finished.")
+            // Captioned, as the Mac's pickers are.
+            add(OptionControls.row([OptionControls.caption("Style", color: .secondaryLabel), style], spacing: 8))
+            add(OptionControls.row([OptionControls.caption("Cap", color: .secondaryLabel), cap], spacing: 8))
+            refreshers.append { [weak self] session in
+                let current = session.displayedLineStyle
+                style.configuration?.image = Self.lineSample(style: current)
+                style.menu = UIMenu(children: ShapeLineStyle.allCases.map { option in
+                    UIAction(title: option.rawValue, image: Self.lineSample(style: option), state: option == current ? .on : .off) { _ in
+                        self?.session?.setDisplayedLineStyle(option)
+                    }
+                })
+                let currentCap = session.displayedLineCap
+                cap.configuration?.image = Self.lineSample(cap: currentCap)
+                // Named beside its drawing, as the Mac's Cap is: the ends alone are hard to tell apart.
+                cap.configuration?.title = currentCap.rawValue
+                cap.menu = UIMenu(children: ShapeLineCap.allCases.map { option in
+                    UIAction(title: option.rawValue, image: Self.lineSample(cap: option), state: option == currentCap ? .on : .off) { _ in
+                        self?.session?.setDisplayedLineCap(option)
+                    }
+                })
+            }
+        }
+        if layout.showsRadius {
+            add(styleField("Radius", slider: 0...200, field: 0...5000,
+                           set: { $0.setDisplayedCornerRadius($1) }, value: { $0.displayedCornerRadius }))
             // Squircle corners at 60% smoothing; square corners have nothing to smooth, so at a radius of 0 it's dimmed.
-            let smooth = OptionControls.checkbox("Smooth Corners") { [weak self] in self?.session?.shapeSmoothing = $0 }
+            let smooth = OptionControls.checkbox("Smooth Corners") { [weak self] in self?.session?.setDisplayedShapeSmoothing($0) }
             add(smooth)
             refreshers.append { session in
-                smooth.isSelected = session.shapeSmoothing
-                smooth.isEnabled = session.shapeCornerRadius > 0
+                smooth.isSelected = session.displayedShapeSmoothing
+                smooth.isEnabled = session.displayedCornerRadius > 0
                 if smooth.isEnabled {
                     // Its name says what it does, so only the dimmed state has a hint: why it can't be turned on.
                     smooth.setHelp("Use smooth squircle corners at 60% smoothing, matching Figma's iOS setting", hint: nil)
@@ -656,12 +750,50 @@ final class ToolOptionsBar: UIView {
         }
 
         refreshers.append { [weak self] session in
-            swatch.color = session.foregroundColor
-            swatch.isEnabled = session.canEditPalette && self?.dimsPickerControls != true
             let usable = !session.showsBusy && session.document != nil
             self?.content.isUserInteractionEnabled = usable
             self?.content.alpha = usable ? 1 : 0.5
         }
+    }
+
+    /// A button showing its choice as a drawing, whose menu offers the others, named `label` for VoiceOver; marked as
+    /// opening a menu, as the Mac's pop-up buttons are.
+    private func menuButton(_ label: String, hint: String) -> UIButton {
+        var configuration = UIButton.Configuration.gray()
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+        configuration.indicator = .popup
+        configuration.imagePadding = 6
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = OptionControls.controlFont
+            return attributes
+        }
+        let button = UIButton(configuration: configuration)
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityLabel = label
+        button.accessibilityHint = hint
+        return button
+    }
+
+    /// The Mac's drawings for the Line menus, as template images the menus tint.
+    private static var lineSamples: [String: UIImage] = [:]
+    static func lineSample(style: ShapeLineStyle) -> UIImage {
+        lineSample("style." + style.rawValue, size: LineSampleDrawing.styleSize) { LineSampleDrawing.drawStyle(style, in: $0) }
+    }
+    static func lineSample(cap: ShapeLineCap) -> UIImage {
+        lineSample("cap." + cap.rawValue, size: LineSampleDrawing.capSize) { LineSampleDrawing.drawCap(cap, in: $0) }
+    }
+    private static func lineSample(_ key: String, size: CGSize, draw: (CGContext) -> Void) -> UIImage {
+        if let image = lineSamples[key] { return image }
+        let image = UIGraphicsImageRenderer(size: size).image { renderer in
+            let context = renderer.cgContext
+            context.setStrokeColor(UIColor.black.cgColor)
+            context.setFillColor(UIColor.black.cgColor)
+            draw(context)
+        }.withRenderingMode(.alwaysTemplate)
+        lineSamples[key] = image
+        return image
     }
 
     /// The Mac's Type bar: the font, its size and color, the alignment, tracking and leading; then Cancel and Done while

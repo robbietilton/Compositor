@@ -306,7 +306,8 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         try ask(for: background ? "Foreground color" : "Background color", in: controller)
         #expect(controller.presentedViewController === picker && picker.presentedViewController == nil)
         picker.delegate?.colorPickerViewController?(picker, didSelect: .red, continuously: true)
-        let picked = session.paletteColor(background: background)
+        // The Shape bar's Fill, with no shape selected, picks the foreground as the Mac's does: kept at OK.
+        let picked = presenter == "Fill color" ? try #require(session.colorPicker?.color) : session.paletteColor(background: background)
         #expect(picked.red > 0.99 && picked.green < 0.01 && picked.blue < 0.01, "\(picked)")
         #expect(session.paletteColor(background: !background) == other)
         await cleanUp(controller)
