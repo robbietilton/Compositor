@@ -542,6 +542,54 @@ import UIKit
         #expect(shape.0 < 25 && shape.1 < 25 && shape.2 > 230, "shape \(shape)")
     }
 
+    /// Over the top of a clipping stack, a shape being dragged out previews above the whole stack, unclipped, as its
+    /// layer won't be clipped, as on the Mac since 1.6.15; over the stack's base it previews clipped to the base, where
+    /// its layer joins the stack.
+    @Test(arguments: [true, false])
+    func aShapeOverAClippingStackPreviewsAsItsLayerWillBe(overTheTop: Bool) throws {
+        let session = EditorSession()
+        session.viewport.resize(to: CGSize(width: 400, height: 300), backingScale: 1, documentSize: nil)
+        session.createNewProject(width: 400, height: 300)
+        session.zoom(to: 1)
+        // A red 100 × 100 base in the middle, and a green layer clipped to it.
+        func square(_ red: CGFloat, _ green: CGFloat) throws -> CGImage {
+            let context = try BrushRaster.context(width: 100, height: 100, mask: false)
+            context.setFillColor(red: red, green: green, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            return try #require(context.makeImage())
+        }
+        let red = try square(1, 0)
+        session.insert(ImportedImage(image: red, thumbnail: red, name: "Base"))
+        let base = try #require(session.activeLayerID)
+        let box = try #require(session.activeLayer?.transform)
+        let green = try square(0, 1)
+        session.insert(ImportedImage(image: green, thumbnail: green, name: "Clipped"))
+        let clipped = try #require(session.activeLayerID)
+        session.toggleClippingMask(clipped)
+        #expect(session.activeLayer?.maskSourceID == base)
+        if !overTheTop { session.selectLayer(base) }
+        session.selectTool(.shape)
+        session.shapeKind = .rectangle
+        session.foregroundColor = PaletteColor(red: 0, green: 0, blue: 1)
+        session.beginShape(at: CGPoint(x: 20, y: 20))
+        session.dragShape(to: CGPoint(x: 380, y: 280), square: false, fromCenter: false)
+
+        let bytes = try frameBytes(session, size: CGSize(width: 400, height: 300))
+        func pixel(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let i = (y * 400 + x) * 4
+            return (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
+        }
+        // Outside the base, the shape shows only when it won't be clipped.
+        let outside = pixel(40, 40)
+        let blue = outside.0 < 25 && outside.1 < 25 && outside.2 > 230
+        #expect(blue == overTheTop, "outside the base \(outside)")
+        // Over the base: above the whole stack, the shape covers the clipped green layer; just above the base, the
+        // green layer covers it.
+        let inside = pixel(Int(box.origin.x) + 50, Int(box.origin.y) + 50)
+        if overTheTop { #expect(inside.0 < 25 && inside.1 < 25 && inside.2 > 230, "over the base \(inside)") }
+        else { #expect(inside.0 < 25 && inside.1 > 230 && inside.2 < 25, "over the base \(inside)") }
+    }
+
     enum PreviewedEdit: String, CaseIterable { case gaussianBlur, levels, hueSaturation }
 
     /// A layer with effects shows a filter's or an adjustment's preview on the canvas, with its effects redone around
