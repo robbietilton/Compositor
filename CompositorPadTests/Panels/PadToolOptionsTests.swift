@@ -136,6 +136,46 @@ import UIKit
         #expect(!views(UIButton.self, in: healing).contains { $0.configuration?.title == "Anti-alias" })
     }
 
+    /// The tool bars give sizes, radii and widths without a unit, as the Mac's have since 1.6.15.
+    @Test func theToolBarsGiveSizesWithoutAUnit() throws {
+        let session = try session()
+        func check(_ caption: String, _ what: String) {
+            let labels = views(UILabel.self, in: bar(for: session, width: 2400)).compactMap(\.text)
+            #expect(labels.contains(caption) && !labels.contains("px"), "\(what): \(labels)")
+        }
+        session.selectTool(.brush)
+        check("Size", "brush")
+        session.selectTool(.blur)
+        session.blurMode = .blur
+        check("Radius", "blur")
+        session.selectTool(.wand)
+        session.wandMode = .object
+        check("Edge", "object")
+        session.selectTool(.shape)
+        session.shapeKind = .rectangle
+        check("Radius", "rectangle")
+        session.shapeKind = .line
+        check("Width", "line")
+        session.selectTool(.type)
+        check("Size", "type")
+        session.selectTool(.marquee)
+        session.selectAll()
+        check("Size", "selection")
+    }
+
+    /// The Type bar's color is captioned, as the Mac's has been since 1.6.15: "Color", just before its swatch.
+    @Test func theTypeBarCaptionsItsColor() throws {
+        let session = try session()
+        session.selectTool(.type)
+        let bar = bar(for: session, width: 2400)
+        let swatch = try #require(views(SwatchButton.self, in: bar).first { $0.accessibilityLabel == "Text color" })
+        let caption = try #require(views(UILabel.self, in: bar).first { $0.text == "Color" })
+        let all = views(UIView.self, in: bar)
+        let at = try #require(all.firstIndex { $0 === caption }), swatchAt = try #require(all.firstIndex { $0 === swatch })
+        #expect(at < swatchAt)
+        #expect(!all[(at + 1)..<swatchAt].contains { $0 is UIControl })
+    }
+
     /// Every color to tap is drawn alike, as the Mac's since 1.6.15: a 30-point square with rounded corners, its color
     /// to the edge, and a thin light outline that keeps a color matching what's behind it in sight. The Shape and Type
     /// bars' and the rail's.

@@ -331,7 +331,7 @@ final class ToolOptionsBar: UIView {
             refreshers.append { sample.selectedSegmentIndex = $0.cloneSettings.sampleAllLayers ? 1 : 0 }
         }
 
-        let size = NumberField(caption: "Size", unit: "px", width: 56, range: 1...2000)
+        let size = NumberField(caption: "Size", width: 56, range: 1...2000)
         size.onChange = { [weak self] in self?.session?.brushSettings.diameter = CGFloat($0) }
         add(size)
         if tool == .brush, let caption = size.caption {
@@ -387,7 +387,7 @@ final class ToolOptionsBar: UIView {
         // Blur softens by a radius of its own, apart from how strongly it lays the softening down. The slider covers
         // everyday radii; typing or scrubbing reaches up to 50.
         if tool == .blur, session.blurMode == .blur {
-            let radius = SliderField(caption: "Radius", unit: "px", sliderRange: 0.5...20, fieldRange: 0.5...50, sensitivity: 0.1,
+            let radius = SliderField(caption: "Radius", sliderRange: 0.5...20, fieldRange: 0.5...50, sensitivity: 0.1,
                                      format: { abs($0 - $0.rounded()) < 0.05 ? String(Int($0.rounded())) : String(format: "%.1f", $0) })
             radius.onChange = { [weak self] in self?.session?.brushSettings.blurRadius = CGFloat($0) }
             add(radius)
@@ -540,7 +540,7 @@ final class ToolOptionsBar: UIView {
                 self?.session?.objectSelectionSettings.sampleAllLayers = $0 == 1
             }
             // Positive values tighten the detected outline, negative ones loosen it.
-            let edge = NumberField(caption: "Edge", unit: "px", width: 40, range: -10...10)
+            let edge = NumberField(caption: "Edge", width: 40, range: -10...10)
             edge.onChange = { [weak self] in self?.session?.objectSelectionSettings.edgeOffset = Int($0.rounded()) }
             for view in [layers, edge] as [UIView] { add(view) }
             refreshers.append { session in
@@ -673,7 +673,7 @@ final class ToolOptionsBar: UIView {
         /// A slider and field the selected shape's style follows, a drag across either one step to undo.
         func styleField(_ caption: String, slider: ClosedRange<Double>, field: ClosedRange<Double>,
                         set: @escaping (EditorSession, Double) -> Void, value: @escaping (EditorSession) -> Double) -> SliderField {
-            let control = SliderField(caption: caption, unit: "px", sliderRange: slider, fieldRange: field, sensitivity: 1)
+            let control = SliderField(caption: caption, sliderRange: slider, fieldRange: field, sensitivity: 1)
             control.onStart = { [weak self] in self?.session?.beginShapeStyleEdit() }
             control.onFinish = { [weak self] in self?.session?.finishShapeStyleEdit() }
             control.onChange = { [weak self] in
@@ -821,7 +821,7 @@ final class ToolOptionsBar: UIView {
             onChooseFont(font)
         }, for: .primaryActionTriggered)
 
-        let size = NumberField(caption: "Size", unit: "px", width: 56, range: 1...2000)
+        let size = NumberField(caption: "Size", width: 56, range: 1...2000)
         size.onChange = { [weak self] value in self?.session?.changeTextStyle { $0.fontSize = CGFloat(value) } }
         let color = SwatchButton()
         color.accessibilityLabel = "Text color"
@@ -850,7 +850,8 @@ final class ToolOptionsBar: UIView {
         let done = OptionControls.button("Done", prominent: true) { [weak self] in _ = self?.session?.finishText() }
         let edit = OptionControls.button("Edit Text") { [weak self] in self?.session?.editActiveText() }
 
-        for view in [OptionControls.title("Type"), font, size, color, alignment, tracking, leading] as [UIView] { add(view) }
+        for view in [OptionControls.title("Type"), font, size, OptionControls.row([OptionControls.caption("Color", color: .secondaryLabel), color], spacing: 8),
+                     alignment, tracking, leading] as [UIView] { add(view) }
         addSpace()
         add(OptionControls.row([cancel, done, edit]))
 
@@ -925,7 +926,7 @@ final class ToolOptionsBar: UIView {
     /// Expand, Contract and Feather, sharing one pixel amount (1–500, 5 to begin with), as on the Mac; all disabled
     /// without a selection.
     private func modifyControls() -> UIView {
-        let size = NumberField(caption: "Size", unit: "px", width: 44, range: 1...500)
+        let size = NumberField(caption: "Size", width: 44, range: 1...500)
         size.onChange = { [weak self] in self?.session?.selectionModifyAmount = Int($0.rounded()) }
         // The Mac's icons, drawn by scripts/rail-icons.swift.
         let pill = ButtonPill(EditorSession.SelectionAmountOperation.allCases.map { operation in
