@@ -43,6 +43,40 @@ import UIKit
         }
     }
 
+    /// Reset and swap sit side by side beneath the two colors, as on the Mac since 1.6.15: reset, a small square split
+    /// into black and white, then swap. The foreground is set off from the background behind it by a gap of the rail's
+    /// own color.
+    @Test func resetAndSwapSitBeneathTheColors() throws {
+        let session = EditorSession()
+        session.createDocument(width: 100, height: 100)
+        let rail = ToolRailView(frame: CGRect(x: 0, y: 0, width: 56, height: 1600))
+        rail.session = session
+        rail.layoutIfNeeded()
+        func all(in view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + all(in: $0) } }
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: rail) }
+        let shown = all(in: rail)
+        let foreground = try #require(shown.first { $0.accessibilityLabel == "Foreground color" })
+        let background = try #require(shown.first { $0.accessibilityLabel == "Background color" })
+        let reset = try #require(shown.first { $0.accessibilityLabel == "Reset colors" } as? UIButton)
+        let swap = try #require(shown.first { $0.accessibilityLabel == "Swap colors" } as? UIButton)
+        #expect(frame(reset).minY >= frame(background).maxY && frame(swap).minY >= frame(background).maxY)
+        #expect(abs(frame(reset).midY - frame(swap).midY) < 0.5 && frame(reset).maxX <= frame(swap).minX)
+        #expect(reset.configuration?.image?.isSymbolImage == false)
+        #expect(swap.configuration?.image?.isSymbolImage == true)
+        let gap = shown.first { !($0 is UIControl) && frame($0) == frame(foreground).insetBy(dx: -2, dy: -2) }
+        #expect(gap?.backgroundColor == rail.backgroundColor && gap?.isUserInteractionEnabled == false)
+        if let gap {
+            #expect(shown.firstIndex { $0 === background }! < shown.firstIndex { $0 === gap }!)
+            #expect(shown.firstIndex { $0 === gap }! < shown.firstIndex { $0 === foreground }!)
+        }
+        // Each takes its own touch, though the background's reaches past its edge.
+        let resetMiddle = CGPoint(x: frame(reset).midX, y: frame(reset).midY)
+        #expect(rail.hitTest(resetMiddle, with: nil) === reset)
+        session.foregroundColor = PaletteColor(red: 1, green: 0, blue: 0)
+        reset.sendActions(for: .primaryActionTriggered)
+        #expect(session.foregroundColor == .black)
+    }
+
     /// The stamp is the Mac's: a round handle over a wide pad, with nothing beside the handle.
     @Test func theStampIsTheMacs() throws {
         let image = try #require(ToolRailView.image(for: .cloneStamp, in: EditorSession()))

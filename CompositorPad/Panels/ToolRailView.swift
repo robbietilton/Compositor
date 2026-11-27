@@ -55,27 +55,43 @@ final class ToolRailView: UIView, UIColorPickerViewControllerDelegate {
         scroll.addSubview(column)
         column.translatesAutoresizingMaskIntoConstraints = false
 
-        // The two colors overlap as on the Mac, background behind and below; swap and reset beside them.
+        // The two colors overlap as on the Mac, background behind and below, the foreground set off from it by a gap
+        // of the rail's color; reset and swap side by side beneath them, as on the Mac since 1.6.15.
         let swatches = UIView()
         swatches.translatesAutoresizingMaskIntoConstraints = false
+        let gap = UIView()
+        gap.backgroundColor = backgroundColor
+        gap.layer.cornerRadius = foreground.layer.cornerRadius + 2
+        gap.layer.cornerCurve = .continuous
+        gap.isUserInteractionEnabled = false
+        gap.translatesAutoresizingMaskIntoConstraints = false
         for (swatch, isBackground) in [(background, true), (foreground, false)] {
             swatch.accessibilityLabel = isBackground ? "Background color" : "Foreground color"
             swatch.addAction(UIAction { [weak self] _ in self?.chooseColor(background: isBackground) }, for: .primaryActionTriggered)
+            if !isBackground { swatches.addSubview(gap) }
             swatches.addSubview(swatch)
             swatch.translatesAutoresizingMaskIntoConstraints = false
         }
-        let swap = Self.smallButton("arrow.left.and.right", label: "Swap colors") { [weak self] in self?.session?.swapPaletteColors() }
-        swap.imageView?.transform = CGAffineTransform(rotationAngle: .pi / 4)
-        let reset = Self.smallButton("arrow.counterclockwise", label: "Default colors") { [weak self] in self?.session?.resetPaletteColors() }
-        for button in [swap, reset] { swatches.addSubview(button); button.translatesAutoresizingMaskIntoConstraints = false }
+        let reset = Self.smallButton(image: Self.defaultColorsIcon, label: "Reset colors") { [weak self] in self?.session?.resetPaletteColors() }
+        let swap = Self.smallButton(image: UIImage(systemName: "arrow.left.arrow.right",
+                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)),
+                                    label: "Swap colors") { [weak self] in self?.session?.swapPaletteColors() }
+        let resetAndSwap = UIStackView(arrangedSubviews: [reset, swap])
+        resetAndSwap.translatesAutoresizingMaskIntoConstraints = false
+        swatches.addSubview(resetAndSwap)
+        let side = SwatchButton.side, offset = side / 2
         NSLayoutConstraint.activate([
-            swatches.widthAnchor.constraint(equalToConstant: 46), swatches.heightAnchor.constraint(equalToConstant: 46),
-            foreground.leadingAnchor.constraint(equalTo: swatches.leadingAnchor), foreground.topAnchor.constraint(equalTo: swatches.topAnchor),
-            background.leadingAnchor.constraint(equalTo: swatches.leadingAnchor, constant: 16),
-            background.topAnchor.constraint(equalTo: swatches.topAnchor, constant: 16),
-            swap.leadingAnchor.constraint(equalTo: foreground.trailingAnchor), swap.bottomAnchor.constraint(equalTo: background.topAnchor),
-            reset.topAnchor.constraint(equalTo: foreground.bottomAnchor), reset.trailingAnchor.constraint(equalTo: background.leadingAnchor),
-        ])
+            swatches.widthAnchor.constraint(equalToConstant: 56),
+            foreground.leadingAnchor.constraint(equalTo: swatches.leadingAnchor, constant: (56 - side - offset) / 2),
+            foreground.topAnchor.constraint(equalTo: swatches.topAnchor),
+            background.leadingAnchor.constraint(equalTo: foreground.leadingAnchor, constant: offset),
+            background.topAnchor.constraint(equalTo: foreground.topAnchor, constant: offset),
+            gap.topAnchor.constraint(equalTo: foreground.topAnchor, constant: -2), gap.bottomAnchor.constraint(equalTo: foreground.bottomAnchor, constant: 2),
+            gap.leadingAnchor.constraint(equalTo: foreground.leadingAnchor, constant: -2), gap.trailingAnchor.constraint(equalTo: foreground.trailingAnchor, constant: 2),
+            resetAndSwap.topAnchor.constraint(equalTo: background.bottomAnchor, constant: 2),
+            resetAndSwap.centerXAnchor.constraint(equalTo: swatches.centerXAnchor),
+            resetAndSwap.bottomAnchor.constraint(equalTo: swatches.bottomAnchor),
+        ] + [reset, swap].flatMap { [$0.widthAnchor.constraint(equalToConstant: 28), $0.heightAnchor.constraint(equalToConstant: 28)] })
         column.addArrangedSubview(swatches)
         column.setCustomSpacing(18, after: buttons[tools.last!]!)
 
@@ -178,14 +194,29 @@ final class ToolRailView: UIView, UIColorPickerViewControllerDelegate {
                                  background: pickingBackground)
     }
 
-    private static func smallButton(_ symbol: String, label: String, action: @escaping () -> Void) -> UIButton {
+    private static func smallButton(image: UIImage?, label: String, action: @escaping () -> Void) -> UIButton {
         var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .medium))
+        configuration.image = image
         configuration.baseForegroundColor = .secondaryLabel
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2)
+        configuration.contentInsets = .zero
         let button = UIButton(configuration: configuration)
         button.accessibilityLabel = label
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
         return button
     }
+
+    /// A small square split corner to corner into black and white, the colors Reset goes back to, as the Mac's.
+    static let defaultColorsIcon: UIImage = {
+        let side: CGFloat = 11
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+            let rect = CGRect(x: 0, y: 0, width: side, height: side)
+            let shape = UIBezierPath(roundedRect: rect.insetBy(dx: 0.375, dy: 0.375), cornerRadius: 3.5)
+            shape.addClip()
+            UIColor.black.setFill(); context.fill(rect)
+            let white = UIBezierPath()
+            white.move(to: CGPoint(x: side, y: 0)); white.addLine(to: CGPoint(x: side, y: side)); white.addLine(to: CGPoint(x: 0, y: side)); white.close()
+            UIColor.white.setFill(); white.fill()
+            UIColor(white: 1, alpha: 0.5).setStroke(); shape.lineWidth = 0.75; shape.stroke()
+        }.withRenderingMode(.alwaysOriginal)
+    }()
 }
