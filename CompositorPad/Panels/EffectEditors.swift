@@ -64,8 +64,7 @@ final class EffectEditorController: AdjustmentEditorController {
     // The Mac's effect panel has no Preview or Reset: what's set shows as it's set.
     override func previewRow(preview: UIView, reset: UIView) -> [UIView] { [] }
     override var notesSelection: Bool { false }
-    override var foot: Foot { .effect }
-    override func headingAccessory() -> UIView? { kind == .stroke ? position : swatch }
+    override func headingAccessory() -> UIView? { swatch }
 
     override func viewDidLoad() {
         swatch.accessibilityLabel = kind.rawValue + " color"
@@ -82,13 +81,6 @@ final class EffectEditorController: AdjustmentEditorController {
         }, for: .valueChanged)
         super.viewDidLoad()
         var captions: [UILabel] = []
-        // Stroke's color has a row of its own, under its position.
-        if kind == .stroke {
-            let label = OptionControls.caption("Color", color: .secondaryLabel)
-            captions.append(label)
-            // Spaced as a row's slider is from its caption, so the swatch starts where the sliders do.
-            content.addArrangedSubview(OptionControls.row([label, swatch, UIView()], spacing: 8))
-        }
         for row in Self.rows[kind] ?? [] {
             let field = SliderField(caption: row.caption, unit: row.unit, sliderRange: row.slider, fieldRange: row.field,
                                     fieldScale: row.scale, sensitivity: 1 / row.scale, sliderWidth: nil,
@@ -103,6 +95,12 @@ final class EffectEditorController: AdjustmentEditorController {
             field.onReturn = { [weak self] in self?.session.canvasFocusRequest += 1 }
             fields.append((row, field))
             content.addArrangedSubview(field)
+        }
+        // Stroke's position, under its rows, as the Mac's since 1.6.15.
+        if kind == .stroke {
+            let label = OptionControls.caption("Position", color: .secondaryLabel)
+            captions.append(label)
+            content.addArrangedSubview(OptionControls.row([label, position, UIView()], spacing: 8))
         }
         SliderField.alignColumns(fields.map(\.field), with: captions)
     }

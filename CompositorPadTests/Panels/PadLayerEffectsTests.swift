@@ -133,9 +133,17 @@ import UIKit
         #expect(swatch.accessibilityLabel == "Drop Shadow color" && swatch.color == .black)
         #expect(swatch.accessibilityHint == "Opens the color picker.")
         #expect(!views(UIButton.self, in: editor.view).contains { ["Preview", "Reset"].contains($0.configuration?.title) })
+        try await eventually { editor.view.bounds.height > 0 }
+        editor.view.layoutIfNeeded()
+        // Cancel and OK apart under a line, as the Mac's since 1.6.15, and as a filter's panel has them.
         let cancel = try button("Cancel", in: editor), ok = try button("OK", in: editor)
-        #expect(cancel.convert(cancel.bounds, to: editor.view).maxX < ok.convert(ok.bounds, to: editor.view).minX)
-        #expect(cancel.convert(cancel.bounds, to: editor.view).minX > editor.view.bounds.midX)
+        #expect(cancel.convert(cancel.bounds, to: editor.view).maxX < editor.view.bounds.midX)
+        #expect(ok.convert(ok.bounds, to: editor.view).minX > editor.view.bounds.midX)
+        #expect(views(UIView.self, in: editor.view).contains { $0.backgroundColor == .separator && !$0.isHidden })
+        // The color at the far end of the title's row.
+        let title = try #require(views(UILabel.self, in: editor.view).first { $0.text == "Drop Shadow" })
+        #expect(abs(swatch.convert(swatch.bounds, to: editor.view).midY - title.convert(title.bounds, to: editor.view).midY) < 1)
+        #expect(swatch.convert(swatch.bounds, to: editor.view).minX > editor.view.bounds.midX)
         try press(UIKeyCommand.inputEscape, in: controller)
         try await closes(controller)
     }
@@ -171,19 +179,30 @@ import UIKit
         try await closes(controller)
     }
 
-    /// A Stroke's panel has its position beside its name, and its color on a row of its own, as the Mac's.
+    /// A Stroke's panel has its color beside its name, as every effect's has, and its position on a row of its own
+    /// under its sliders, captioned and lined up with them, as the Mac's since 1.6.15.
     @Test func aStrokeHasItsPosition() async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
         session.backgroundColor = PaletteColor(red: 0, green: 0, blue: 1)
         try add(.stroke, in: controller)
         let editor = try await effectEditor(for: .stroke, over: controller)
+        try await eventually { editor.view.bounds.height > 0 }
+        editor.view.layoutIfNeeded()
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: editor.view) }
         let position = try #require(views(UISegmentedControl.self, in: editor.view).first)
         #expect((0..<position.numberOfSegments).map { position.titleForSegment(at: $0) } == ["Outside", "Inside"])
         #expect(position.selectedSegmentIndex == 0)
-        #expect(views(UILabel.self, in: editor.view).contains { $0.text == "Color" })
+        #expect(!views(UILabel.self, in: editor.view).contains { $0.text == "Color" })
+        let caption = try #require(views(UILabel.self, in: editor.view).first { $0.text == "Position" })
+        let sliders = views(SliderField.self, in: editor.view).compactMap { views(UISlider.self, in: $0).first }
+        #expect(sliders.count == 2 && sliders.allSatisfy { frame($0).maxY < frame(position).minY })
+        #expect(sliders.allSatisfy { abs(frame($0).minX - frame(position).minX) < 0.5 })
+        #expect(abs(frame(caption).midY - frame(position).midY) < 1 && frame(caption).maxX < frame(position).minX)
         let swatch = try #require(views(SwatchButton.self, in: editor.view).first)
         #expect(swatch.accessibilityLabel == "Stroke color" && swatch.color == PaletteColor(red: 0, green: 0, blue: 1))
+        let title = try #require(views(UILabel.self, in: editor.view).first { $0.text == "Stroke" })
+        #expect(abs(frame(swatch).midY - frame(title).midY) < 1)
         position.selectedSegmentIndex = 1
         position.sendActions(for: .valueChanged)
         #expect(session.activeLayer?.effects?.stroke?.inside == true)
@@ -195,7 +214,7 @@ import UIKit
 
     // MARK: Color
 
-    /// The effect's 36 × 18 swatch beside its name takes a finger from 18 points above or below its middle.
+    /// The effect's swatch beside its name takes a finger from 18 points above or below its middle.
     @Test func theEffectsSwatchTakesATouchFromALittleWayOff() async throws {
         let (window, controller, _) = try await shownWindow()
         defer { window.isHidden = true }

@@ -65,10 +65,6 @@ class AdjustmentEditorController: UIViewController {
     func previewRow(preview: UIView, reset: UIView) -> [UIView] { [preview, UIView()] }
     /// What sits at the far end of the title's row, as an effect's color does on the Mac.
     func headingAccessory() -> UIView? { nil }
-    /// The foot of the editor: Cancel and OK apart under a line, as the Mac's filter panels have them, or together at
-    /// the far end, as its effect panels do.
-    enum Foot { case panel, effect }
-    var foot: Foot { .panel }
     /// Whether the editor says when the selection limits it, as the Mac's filter and Hue/Saturation panels do. Never on
     /// an adjustment layer, which a selection doesn't limit.
     var notesSelection: Bool { true }
@@ -163,11 +159,10 @@ class AdjustmentEditorController: UIViewController {
         let cancel = OptionControls.button("Cancel") { [weak self] in self?.cancel() }
         ok.addAction(UIAction { [weak self] _ in self?.commit() }, for: .primaryActionTriggered)
         spinner.hidesWhenStopped = true
-        let feet: [UIView] = foot == .panel ? [cancel, UIView(), spinner, activityLabel, ok] : [UIView(), spinner, activityLabel, cancel, ok]
-        for view in feet { footer.addArrangedSubview(view) }
+        // Cancel and OK apart under a line, as the Mac's panels have them, its effect panels' too since 1.6.15.
+        for view in [cancel, UIView(), spinner, activityLabel, ok] { footer.addArrangedSubview(view) }
         let line = UIView()
         line.backgroundColor = .separator
-        line.isHidden = foot == .effect
         heading.addArrangedSubview(titleLabel)
         heading.addArrangedSubview(UIView())
         if let accessory = headingAccessory() { heading.addArrangedSubview(accessory) }
