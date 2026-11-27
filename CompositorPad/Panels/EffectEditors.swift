@@ -47,7 +47,7 @@ final class EffectEditorController: AdjustmentEditorController {
 
     let selection: LayerEffectSelection
     private var fields: [(row: Row, field: SliderField)] = []
-    private let swatch = SwatchButton(size: CGSize(width: 36, height: 18), cornerRadius: 3, inner: 1)
+    private let swatch = SwatchButton()
     private let position = OptionControls.segments(["Outside", "Inside"]) { _ in }
 
     init(session: EditorSession, selection: LayerEffectSelection) {

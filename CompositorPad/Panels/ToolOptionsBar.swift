@@ -652,7 +652,7 @@ final class ToolOptionsBar: UIView {
         let editsLine = session.editingLineLayer != nil && (session.shapeKind == .line || session.editingShapeLayer == nil)
         let editsSelection = session.editingShapeLayer != nil && session.shapeKind != .line
 
-        let fill = ColorSwatchButton()
+        let fill = SwatchButton()
         fill.accessibilityLabel = "Fill color"
         fill.addAction(UIAction { [weak self, weak fill] _ in
             guard let self, let fill else { return }
@@ -685,7 +685,7 @@ final class ToolOptionsBar: UIView {
         }
 
         if layout.showsStroke {
-            let stroke = ColorSwatchButton()
+            let stroke = SwatchButton()
             stroke.accessibilityLabel = "Stroke color"
             stroke.addAction(UIAction { [weak self, weak stroke] _ in
                 guard let self, let stroke else { return }
@@ -823,7 +823,7 @@ final class ToolOptionsBar: UIView {
 
         let size = NumberField(caption: "Size", unit: "px", width: 56, range: 1...2000)
         size.onChange = { [weak self] value in self?.session?.changeTextStyle { $0.fontSize = CGFloat(value) } }
-        let color = ColorSwatchButton()
+        let color = SwatchButton()
         color.accessibilityLabel = "Text color"
         color.addAction(UIAction { [weak self, weak color] _ in
             guard let self, let color, canPresent() else { return }
@@ -1012,40 +1012,5 @@ final class GradientSwatch: UIView {
               let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors as CFArray, locations: nil)
         else { return }
         context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: bounds.width, y: 0), options: [])
-    }
-}
-
-final class ColorSwatchButton: UIControl {
-    var color = PaletteColor.black {
-        didSet { fill.backgroundColor = UIColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1) }
-    }
-    private let fill = UIView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        fill.isUserInteractionEnabled = false
-        fill.layer.cornerRadius = 4
-        fill.layer.borderWidth = 1
-        fill.layer.borderColor = UIColor.white.cgColor
-        layer.cornerRadius = 5
-        layer.borderWidth = 1
-        layer.borderColor = UIColor.black.cgColor
-        addSubview(fill)
-        fill.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 44), heightAnchor.constraint(equalToConstant: 26),
-            fill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1), fill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            fill.topAnchor.constraint(equalTo: topAnchor, constant: 1), fill.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
-        ])
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override var isEnabled: Bool { didSet { alpha = isEnabled ? 1 : 0.4 } }
-
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        super.endTracking(touch, with: event)
-        if let touch, bounds.contains(touch.location(in: self)) { sendActions(for: .primaryActionTriggered) }
     }
 }

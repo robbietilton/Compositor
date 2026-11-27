@@ -24,8 +24,8 @@ final class ToolRailView: UIView, UIColorPickerViewControllerDelegate {
 
     private let tools = NavigationTool.allCases.filter { $0 != .idle }
     private var buttons: [NavigationTool: UIButton] = [:]
-    private let foreground = SwatchButton(size: CGSize(width: 30, height: 30), cornerRadius: 8),
-                background = SwatchButton(size: CGSize(width: 30, height: 30), cornerRadius: 8)
+    private let foreground = SwatchButton(),
+                background = SwatchButton()
     private var pickingBackground = false
 
     override init(frame: CGRect) {

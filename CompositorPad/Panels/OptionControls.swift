@@ -887,32 +887,24 @@ final class GradientSlider: UISlider {
     }
 }
 
-/// A color, as the Mac's swatches draw it: a rounded rectangle with a white inner and a black outer edge. The rail's are
-/// 30 points square; a filter's, 24; an effect's, 36 by 18. A finger can tap one from a little way off.
+/// A color to tap, drawn the same everywhere, as the Mac's since 1.6.15: a rounded square with a thin light outline, which
+/// keeps a color that matches what's behind it, such as black, in sight. 30 points square, the rail's and the bars' and
+/// the panels' alike; a finger can tap one from a little way off.
 final class SwatchButton: UIControl {
+    static let side: CGFloat = 30
     var color = PaletteColor.black {
-        didSet { fill.backgroundColor = UIColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1) }
+        didSet { backgroundColor = UIColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1) }
     }
-    private let fill = UIView()
 
-    init(size: CGSize, cornerRadius: CGFloat, inner: CGFloat = 1.5) {
+    init(side: CGFloat = SwatchButton.side) {
         super.init(frame: .zero)
-        fill.isUserInteractionEnabled = false
-        fill.layer.cornerRadius = cornerRadius - 1
-        fill.layer.cornerCurve = .continuous
-        fill.layer.borderWidth = inner
-        fill.layer.borderColor = UIColor.white.cgColor
-        layer.cornerRadius = cornerRadius
+        backgroundColor = .black
+        layer.cornerRadius = (side * 6 / 22).rounded()
         layer.cornerCurve = .continuous
         layer.borderWidth = 1
-        layer.borderColor = UIColor.black.cgColor
-        addSubview(fill)
-        fill.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: size.width), heightAnchor.constraint(equalToConstant: size.height),
-            fill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1), fill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            fill.topAnchor.constraint(equalTo: topAnchor, constant: 1), fill.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
-        ])
+        layer.borderColor = UIColor(white: 1, alpha: 0.26).cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
         isAccessibilityElement = true
         accessibilityTraits = .button
     }

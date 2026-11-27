@@ -136,6 +136,34 @@ import UIKit
         #expect(!views(UIButton.self, in: healing).contains { $0.configuration?.title == "Anti-alias" })
     }
 
+    /// Every color to tap is drawn alike, as the Mac's since 1.6.15: a 30-point square with rounded corners, its color
+    /// to the edge, and a thin light outline that keeps a color matching what's behind it in sight. The Shape and Type
+    /// bars' and the rail's.
+    @Test func everySwatchIsTheMacsRoundedSquare() throws {
+        let session = try session()
+        session.selectTool(.shape)
+        session.shapeKind = .rectangle
+        var swatches = views(SwatchButton.self, in: bar(for: session, width: 2400))
+        #expect(swatches.contains { $0.accessibilityLabel == "Fill color" })
+        session.selectTool(.type)
+        swatches += views(SwatchButton.self, in: bar(for: session, width: 2400))
+        #expect(swatches.contains { $0.accessibilityLabel == "Text color" })
+        let rail = ToolRailView(frame: CGRect(x: 0, y: 0, width: 56, height: 1600))
+        rail.layoutIfNeeded()
+        swatches += views(SwatchButton.self, in: rail)
+        #expect(swatches.contains { $0.accessibilityLabel == "Background color" })
+        for swatch in swatches {
+            let name = swatch.accessibilityLabel ?? "?"
+            #expect(swatch.bounds.size == CGSize(width: 30, height: 30), "\(name)")
+            #expect(swatch.layer.cornerRadius == 8 && swatch.layer.cornerCurve == .continuous, "\(name)")
+            #expect(swatch.layer.borderWidth == 1, "\(name)")
+            #expect(swatch.layer.borderColor.map { UIColor(cgColor: $0) } == UIColor(white: 1, alpha: 0.26), "\(name)")
+            #expect(swatch.subviews.isEmpty, "\(name)")
+            swatch.color = PaletteColor(red: 1, green: 0, blue: 0)
+            #expect(swatch.backgroundColor == UIColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), "\(name)")
+        }
+    }
+
     /// Flip Horizontal and Flip Vertical are the Mac's symbols side by side in one pill, as on the Mac since 1.6.4,
     /// and flip the layer.
     @Test func theTransformBarsFlipsShareAPill() throws {
@@ -188,7 +216,7 @@ import UIKit
             return places.count == shown.count && places == places.sorted()
         }
         let kinds = try #require(views(UISegmentedControl.self, in: bar).first)
-        let swatch = try #require(views(ColorSwatchButton.self, in: bar).first)
+        let swatch = try #require(views(SwatchButton.self, in: bar).first)
         let radius = try #require(views(SliderField.self, in: bar).first { views(UILabel.self, in: $0).first?.text == "Radius" })
         let smooth = try #require(smoothCorners())
         #expect(inOrder(kinds, swatch, radius, smooth))
@@ -218,7 +246,7 @@ import UIKit
         #expect(smoothCorners() == nil)
         let width = try #require(views(SliderField.self, in: bar).first { views(UILabel.self, in: $0).first?.text == "Width" })
         let lineKinds = try #require(views(UISegmentedControl.self, in: bar).first)
-        let lineSwatch = try #require(views(ColorSwatchButton.self, in: bar).first)
+        let lineSwatch = try #require(views(SwatchButton.self, in: bar).first)
         #expect(inOrder(lineKinds, lineSwatch, width))
         // Its slider runs 1–50, as the Mac's; typing reaches further.
         #expect(views(UISlider.self, in: width).first.map { [$0.minimumValue, $0.maximumValue] } == [1, 50])

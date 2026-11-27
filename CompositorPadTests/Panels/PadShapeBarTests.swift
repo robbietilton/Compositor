@@ -164,7 +164,7 @@ import UIKit
     @Test func theFillSwatchShowsTheNextShapesColor() throws {
         let session = try session()
         let bar = bar(for: session)
-        let fill = try #require(control("Fill color", in: bar) as? ColorSwatchButton)
+        let fill = try #require(control("Fill color", in: bar) as? SwatchButton)
         session.shapeFillChoice = (PaletteColor(red: 0, green: 0, blue: 1), session.foregroundColor)
         refresh(bar)
         #expect(fill.color == PaletteColor(red: 0, green: 0, blue: 1))

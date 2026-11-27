@@ -344,7 +344,7 @@ final class FilterEditorController: AdjustmentEditorController {
                 add(OptionControls.row([OptionControls.caption(caption, color: .secondaryLabel), field], spacing: 10), shown: shown)
             case .color(let caption, let help, let hint, let value, let open):
                 let label = OptionControls.caption(caption, color: .secondaryLabel)
-                let swatch = SwatchButton(size: CGSize(width: 24, height: 24), cornerRadius: 6)
+                let swatch = SwatchButton()
                 swatch.accessibilityLabel = caption
                 swatch.setHelp(help, hint: hint)
                 swatch.addAction(UIAction { [weak self, weak swatch] _ in
@@ -367,7 +367,7 @@ final class FilterEditorController: AdjustmentEditorController {
                 content.addArrangedSubview(bar)
             case .swatches(let ends, let titlesFirst, let shown):
                 let pairs = ends.map { end -> UIView in
-                    let swatch = SwatchButton(size: CGSize(width: 24, height: 24), cornerRadius: 6)
+                    let swatch = SwatchButton()
                     swatch.accessibilityLabel = end.title + " color"
                     swatch.setHelp("Choose the \(end.title.lowercased()) color", hint: "Opens the color picker.")
                     swatch.addAction(UIAction { [weak self, weak swatch] _ in
