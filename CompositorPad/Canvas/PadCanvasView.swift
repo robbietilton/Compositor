@@ -373,6 +373,12 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     /// Begins a stroke held for a real force once it has waited `PadCanvasInput.longestHold` with the tip still.
     private var holdEnd: Task<Void, Never>?
 
+    /// Whether an editor is open, an effect's panel as any other, so the canvas only moves and zooms: the edit holds the
+    /// layers, as an adjustment's does on the Mac.
+    var editHoldsTheLayers: Bool {
+        session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil || session.effectsEditing != nil
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // Any touch lets go of a selected effect, as a click on the Mac's canvas does.
         session.effectSelection = nil
@@ -384,7 +390,7 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         let point = touch.location(in: self)
         let keys = event?.modifierFlags ?? []
         keysSeen(keys)
-        let adjusting = session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil
+        let adjusting = editHoldsTheLayers
         let paints = !Self.touchMovesCanvas(tool: tool, pencil: touch.type == .pencil, fingerPaints: fingerPaints, spaceHeld: spaceHeld,
                                             option: keys.contains(.alternate))
         if tool == .cloneStamp, !spaceHeld, !adjusting, input.beginSourceDrag(at: point, keys: keys, paints: paints) {
@@ -399,7 +405,6 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             activeTouch = touch
             drag = .pan(point)
         } else if adjusting, tool != .zoom {
-            // While an adjustment's editor is open the canvas only moves and zooms: the edit holds the layers, as on the Mac.
             return
         } else if PadCanvasInput.handles(tool) {
             touchDown = touch.type == .pencil ? (touch.force, touch.timestamp) : nil

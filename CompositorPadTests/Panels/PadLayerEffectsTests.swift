@@ -503,26 +503,6 @@ import UIKit
         try await closes(controller)
     }
 
-    /// Something else the window shows while the panel's picker is up (a color picker of its own stands in for it here,
-    /// as a project opened from Files would; the rail's waits for the window to be clear) takes the place of both, the
-    /// picking OK'd with the panel: the color kept, and no picking left behind.
-    @Test func whatElseTheWindowShowsOKsThePicking() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        try #require(views(SwatchButton.self, in: editor.view).first).sendActions(for: .primaryActionTriggered)
-        try await eventually { editor.presentedViewController is UIColorPickerViewController }
-        try pick(.red, over: editor)
-        controller.present(UIColorPickerViewController(), animated: true)
-        try await eventually { controller.presentedViewController is UIColorPickerViewController }
-        #expect(controller.presentedViewController is UIColorPickerViewController)
-        #expect(session.colorPicker == nil && session.effectsEditing == nil)
-        #expect(session.activeLayer?.effects?.stroke?.color == PaletteColor(red: 1, green: 0, blue: 0))
-        controller.dismiss(animated: false)
-        try await closes(controller)
-    }
-
     // MARK: Ending
 
     /// Escape cancels the panel, taking a new effect away again; Return keeps what's set, as the Mac's Cancel and OK.
@@ -651,26 +631,6 @@ import UIKit
         try await closes(controller)
     }
 
-    /// Image › Image Size…, Canvas Size… and the exports, which waited for nothing to be over the window, don't wait
-    /// for an effect's panel: their dialog takes its place, the effect OK'd.
-    @Test func theProjectsCommandsDontWaitForThePanel() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        try row("Size", in: editor).onChange(9)
-        for action in [#selector(EditorWindowController.imageSize(_:)), #selector(EditorWindowController.canvasSize(_:)),
-                       #selector(EditorWindowController.exportPNG(_:))] {
-            #expect(controller.canPerformAction(action, withSender: nil), "\(action)")
-        }
-        controller.perform(#selector(EditorWindowController.imageSize(_:)), with: nil)
-        try await eventually { controller.presentedViewController != nil && !(controller.presentedViewController is EffectEditorController) }
-        #expect(controller.presentedViewController != nil && !(controller.presentedViewController is EffectEditorController))
-        #expect(session.effectsEditing == nil && session.activeLayer?.effects?.stroke?.size == 9)
-        controller.dismiss(animated: false)
-        try await closes(controller)
-    }
-
     /// A slider moved while its row's field has the keyboard shows its value in the field, and leaving the field
     /// keeps it: the field puts in only what was typed there. Here, Size taken to 20 with its field selected at 4, then
     /// Opacity's field tapped.
@@ -763,131 +723,28 @@ import UIKit
 
     // MARK: Beside the panel
 
-    /// Beside an effect's panel the Layers panel, the tools and their options stay free, as beside the Mac's; beside
-    /// another editor only the canvas does.
-    @Test func onlyAnEffectsPanelLeavesThePanelsFree() async throws {
+    /// Every editor takes the window over, an effect's panel as any other: beside it only the canvas stays free, and only
+    /// to move and zoom, as the edit holds the layers.
+    @Test(arguments: ["Stroke", "Levels"])
+    func everyEditorTakesTheWindowOver(_ entry: String) async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        let free = editor.popoverPresentationController?.passthroughViews ?? []
-        for panel in [views(LayersPanelView.self, in: controller.view).first, views(ToolRailView.self, in: controller.view).first,
-                      views(ToolOptionsBar.self, in: controller.view).first] as [UIView?] {
-            let panel = try #require(panel)
-            #expect(free.contains { $0 === panel }, "\(type(of: panel))")
+        if entry == "Stroke" {
+            try add(.stroke, in: controller)
+        } else {
+            controller.perform(#selector(EditorWindowController.levels(_:)), with: nil)
         }
-        #expect(free.count == 4)
-        try press(UIKeyCommand.inputEscape, in: controller)
-        try await closes(controller)
-
-        controller.perform(#selector(EditorWindowController.levels(_:)), with: nil)
         try await eventually { controller.presentedViewController is AdjustmentEditorController }
-        let levels = try #require(controller.presentedViewController as? AdjustmentEditorController)
-        #expect(levels.popoverPresentationController?.passthroughViews?.count == 1)
-        #expect(levels.popoverPresentationController?.passthroughViews?.contains { $0 is LayersPanelView } == false)
-        session.cancelLevels()
-        try await closes(controller)
-    }
-
-    /// Another edit's editor takes the place of an effect's panel, from wherever it's opened, the effect kept as its
-    /// OK keeps it: the iPad shows one at a time.
-    @Test(arguments: ["Gaussian Blur", "Levels", "Curves", "Hue/Saturation", "Levels layer"])
-    func anotherEditorTakesItsPlace(_ entry: String) async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let effect = try await effectEditor(for: .stroke, over: controller)
-        try row("Size", in: effect).onChange(7)
-        switch entry {
-        case "Gaussian Blur":
-            let command = UICommand(title: "Gaussian Blur…", action: #selector(EditorWindowController.applyFilter(_:)),
-                                    propertyList: FilterKind.gaussianBlur.rawValue)
-            try #require(controller.canPerformAction(command.action, withSender: command))
-            controller.perform(command.action, with: command)
-        case "Levels", "Curves", "Hue/Saturation":
-            let action = entry == "Levels" ? #selector(EditorWindowController.levels(_:))
-                : entry == "Curves" ? #selector(EditorWindowController.curves(_:)) : #selector(EditorWindowController.hueSaturation(_:))
-            try #require(controller.canPerformAction(action, withSender: nil))
-            controller.perform(action, with: nil)
-        default:
-            let button = try #require(views(UIButton.self, in: controller.view).first { $0.accessibilityLabel == "New adjustment layer" })
-            // In the first of the menu's groups, as on the Mac.
-            let levels = try #require(button.menu?.children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { $0 as? UIAction }
-                .first { $0.title == "Levels" })
-            levels.performWithSender(nil, target: nil)
-        }
-        try await eventually {
-            controller.presentedViewController is AdjustmentEditorController && !(controller.presentedViewController is EffectEditorController)
-        }
-        let editor = try #require(controller.presentedViewController as? AdjustmentEditorController)
-        #expect(!(editor is EffectEditorController))
-        #expect(session.effectsEditing == nil)
-        #expect(session.document?.layers.contains { $0.effects?.stroke?.size == 7 } == true)
+        let editor = try #require(controller.presentedViewController)
+        let free = editor.popoverPresentationController?.passthroughViews ?? []
+        let canvas = try #require(views(PadCanvasView.self, in: controller.view).first)
+        #expect(free.count == 1)
+        #expect(free.allSatisfy { canvas.isDescendant(of: $0) })
+        #expect(canvas.editHoldsTheLayers)
         try press(UIKeyCommand.inputEscape, in: controller)
         try await closes(controller)
-        #expect(session.document?.layers.contains { $0.effects?.stroke?.size == 7 } == true)
-    }
-
-    /// So does anything else the window shows, as the rail's color picker and Layer › Rename's question, which can't
-    /// come over the panel.
-    @Test func whatElseTheWindowShowsTakesItsPlace() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let effect = try await effectEditor(for: .stroke, over: controller)
-        try row("Size", in: effect).onChange(7)
-        let rail = try #require(views(ToolRailView.self, in: controller.view).first)
-        rail.chooseColor(background: false)
-        try await eventually { controller.presentedViewController is UIColorPickerViewController }
-        #expect(controller.presentedViewController is UIColorPickerViewController)
-        #expect(session.effectsEditing == nil && session.activeLayer?.effects?.stroke?.size == 7)
-        controller.dismiss(animated: false)
-        try await closes(controller)
-
-        try add(.shadow, in: controller)
-        _ = try await effectEditor(for: .shadow, over: controller)
-        let rename = #selector(EditorWindowController.renameLayer(_:))
-        try #require(controller.canPerformAction(rename, withSender: nil))
-        controller.perform(rename, with: nil)
-        try await eventually { controller.presentedViewController is UIAlertController }
-        #expect((controller.presentedViewController as? UIAlertController)?.title == "Rename Layer")
-        #expect(session.effectsEditing == nil && session.activeLayer?.effects?.shadow != nil)
-        controller.dismiss(animated: false)
-        try await closes(controller)
-    }
-
-    /// Going to another tab, the panel goes with the tab it edits, OK'd, as when anything else takes its place, rather
-    /// than staying over the new tab, bound to a layer that isn't there.
-    @Test func thePanelGoesWhenAnotherTabComesForward() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        try row("Size", in: editor).onChange(9)
-        controller.newCanvasTab(nil)
-        try await closes(controller)
-        #expect(session.effectsEditing == nil && session.activeLayer?.effects?.stroke?.size == 9)
-        #expect(controller.activeTab?.session !== session)
-    }
-
-    /// Something the editor asks the window to say, as an error, takes the panel's place too, OK'd; while the panel's
-    /// color picker is up, it waits, rather than being lost.
-    @Test func aMessageWaitsForThePickerThenTakesThePanelsPlace() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.shadow, in: controller)
-        let editor = try await effectEditor(for: .shadow, over: controller)
-        try #require(views(SwatchButton.self, in: editor.view).first).sendActions(for: .primaryActionTriggered)
-        try await eventually { editor.presentedViewController is UIColorPickerViewController }
-        session.brushError = "The brush ran out of room."
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(session.brushError != nil && editor.presentedViewController is UIColorPickerViewController)
-        try press(UIKeyCommand.inputEscape, in: controller)
-        try await eventually { controller.presentedViewController is UIAlertController }
-        #expect((controller.presentedViewController as? UIAlertController)?.title == "Couldn’t paint")
-        #expect(session.brushError == nil && session.effectsEditing == nil && session.activeLayer?.effects?.shadow != nil)
-        controller.dismiss(animated: false)
-        try await closes(controller)
+        #expect(session.effectsEditing == nil && session.levels == nil)
+        #expect(!canvas.editHoldsTheLayers)
     }
 
     /// The panel stays with the layer it was opened on, as the Mac's: another layer chosen in the Layers panel, its
@@ -920,27 +777,6 @@ import UIKit
         controller.perform(merge, with: nil)
         try await closes(controller)
         #expect(session.effectsEditing == nil)
-    }
-
-    /// Beside an effect's panel, Escape and Return go to an edit of the canvas's own first: a crop, then a transform.
-    /// The panel has them once it's done.
-    @Test func escapeAndReturnGoToTheCanvasFirst() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        session.selectTool(.crop)
-        try #require(session.cropRect != nil)
-        try press(UIKeyCommand.inputEscape, in: controller)
-        #expect(session.cropRect == nil && session.effectsEditing != nil && controller.presentedViewController === editor)
-        session.selectTool(.move)
-        session.transformCommand()
-        try #require(session.transformEdit != nil)
-        try press("\r", in: controller)
-        #expect(session.transformEdit == nil && session.effectsEditing != nil && controller.presentedViewController === editor)
-        try press(UIKeyCommand.inputEscape, in: controller)
-        try await closes(controller)
-        #expect(session.effectsEditing == nil && session.activeLayer?.effects == nil)
     }
 
     /// The panel keeps working while a crop, a transform or text is under way, as the Mac's does: its rows set the
@@ -1030,7 +866,7 @@ import UIKit
         try await closes(controller)
     }
 
-    /// The Layers panel stays free beside the panel, and an effect edited there while a slider is held, hidden with its
+    /// An effect edited in the Layers panel while a slider is held, as the project still lets it be, hidden with its
     /// eye or dropped onto another layer, ends the drag first, as a Pencil stroke does, so it keeps a step of its own
     /// rather than going into the drag's.
     @Test(arguments: ["Hide Stroke", "Copy Stroke"])
@@ -1240,52 +1076,6 @@ import UIKit
         #expect(undo.redoActionName == "" && undo.redoMenuItemTitle == "Redo")
         slider?.sendActions(for: .touchUpInside)
         #expect(undo.undoMenuItemTitle == "Undo Import" && undo.redoMenuItemTitle == "Redo Layer Opacity")
-    }
-
-    /// Beside an effect's panel the toolbar's Undo and Redo take a finger, as the Layers panel and the tools do, but
-    /// nothing else on the toolbar does, nor the tabs, which would leave the panel over another tab. They undo and redo
-    /// what the panel did, the panel showing it, and an Undo that takes the effect away closes the panel.
-    @Test func theToolbarsUndoAndRedoWorkBesideThePanel() async throws {
-        let (window, controller, session) = try await shownWindow(withToolbar: true)
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        try await eventually { !editor.isBeingPresented }
-        controller.updatePropertiesIfNeeded()
-        let bar = try #require(controller.navigationController?.navigationBar)
-        let free = editor.popoverPresentationController?.passthroughViews ?? []
-        /// Whether a finger at `point`, in the window, lands on something left free beside the panel.
-        func takesAFinger(at point: CGPoint) -> Bool {
-            let landed = bar.hitTest(bar.convert(point, from: window), with: nil)
-            return free.contains { landed?.isDescendant(of: $0) == true }
-        }
-        let items = (controller.navigationItem.leadingItemGroups + controller.navigationItem.trailingItemGroups)
-            .flatMap(\.barButtonItems).filter { !$0.isHidden }
-        try #require(items.count == 7)
-        for item in items {
-            let frame = try #require(item.frame(in: window), "\(item.accessibilityLabel ?? "")")
-            let leftFree = ["Undo", "Redo"].contains(item.accessibilityLabel)
-            #expect(takesAFinger(at: CGPoint(x: frame.midX, y: frame.midY)) == leftFree, "\(item.accessibilityLabel ?? "")")
-        }
-        let strip = try #require(views(TabStripView.self, in: bar).first)
-        let tab = try #require(views(UIControl.self, in: strip).first { !($0 is UIButton) })
-        #expect(!takesAFinger(at: tab.convert(CGPoint(x: tab.bounds.midX, y: tab.bounds.midY), to: window)))
-        #expect(!free.contains { strip.isDescendant(of: $0) })
-
-        let id = try #require(session.activeLayerID)
-        func size() -> CGFloat? { session.document?.layers.first { $0.id == id }?.effects?.stroke?.size }
-        let field = try #require(views(NumberField.self, in: try row("Size", in: editor)).first)
-        try drag(views(UISlider.self, in: try row("Size", in: editor)).first, through: [6, 9, 12])
-        try toolbarItem("Undo", in: controller).primaryAction?.performWithSender(nil, target: nil)
-        editor.updatePropertiesIfNeeded()
-        #expect(size() == 4 && controller.presentedViewController === editor && field.field.text == "4")
-        try toolbarItem("Redo", in: controller).primaryAction?.performWithSender(nil, target: nil)
-        editor.updatePropertiesIfNeeded()
-        #expect(size() == 12 && field.field.text == "12")
-        try toolbarItem("Undo", in: controller).primaryAction?.performWithSender(nil, target: nil)
-        try toolbarItem("Undo", in: controller).primaryAction?.performWithSender(nil, target: nil)
-        try await closes(controller)
-        #expect(session.activeLayer?.effects == nil && session.effectsEditing == nil)
     }
 
     // MARK: Selecting

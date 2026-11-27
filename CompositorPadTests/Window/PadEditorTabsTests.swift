@@ -126,6 +126,14 @@ import UIKit
                 : entry == "Curves" ? #selector(Window.curves(_:)) : #selector(Window.hueSaturation(_:))
             try #require(controller.canPerformAction(action, withSender: nil))
             controller.perform(action, with: nil)
+        case "Stroke":
+            // The Layers panel as the tab in front has it, as a frame drawn since a tab came forward would show it.
+            controller.updatePropertiesIfNeeded()
+            for panel in views(LayersPanelView.self, in: controller.view) { panel.updatePropertiesIfNeeded() }
+            let effects = try #require(views(UIButton.self, in: controller.view).first { $0.accessibilityLabel == "Layer effects" })
+            let stroke = try #require(effects.menu?.children.compactMap { $0 as? UIAction }
+                .first { $0.title == LayerEffectKind.stroke.rawValue + "…" })
+            stroke.performWithSender(nil, target: nil)
         default:
             for panel in views(LayersPanelView.self, in: controller.view) { panel.updatePropertiesIfNeeded() }
             let button = try #require(views(UIButton.self, in: controller.view).first { $0.accessibilityLabel == "New adjustment layer" })
@@ -139,7 +147,7 @@ import UIKit
     /// The adjustment's editor over the window, once it shows.
     private func editor(over controller: EditorWindowController) async throws -> AdjustmentEditorController {
         func shown() -> AdjustmentEditorController? {
-            (controller.presentedViewController as? AdjustmentEditorController).flatMap { $0 is EffectEditorController ? nil : $0 }
+            controller.presentedViewController as? AdjustmentEditorController
         }
         try await eventually { shown() != nil && shown()?.isBeingPresented == false }
         let editor = try #require(shown())
@@ -251,10 +259,10 @@ import UIKit
         for close in closes { #expect(close.isEnabled == free, "\(close.accessibilityLabel ?? "")", sourceLocation: sourceLocation) }
     }
 
-    /// While an adjustment's editor is open, from the moment it's asked for (an adjustment layer's, before it has the
+    /// While an editor is open, an effect's panel as any other, from the moment it's asked for (an adjustment layer's, before it has the
     /// pixels beneath it and shows), what would bring another tab forward or close one is dimmed, as on the Mac, and so
     /// is what would have to show over it; all of it is back once OK or Cancel ends the editor.
-    @Test(arguments: ["Levels", "Curves", "Hue/Saturation", "Gaussian Blur", "Levels layer"], [true, false])
+    @Test(arguments: ["Levels", "Curves", "Hue/Saturation", "Gaussian Blur", "Levels layer", "Stroke"], [true, false])
     func whatWouldLeaveTheEditorIsDimmed(_ entry: String, ok: Bool) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
@@ -270,32 +278,6 @@ import UIKit
         try await end(editor, ok: ok, over: controller)
         #expect(controller.activeTab === tab)
         try expectTabs(free: true, in: controller, front: tab)
-        await cleanUp(controller)
-    }
-
-    /// Beside an effect's panel nothing waits: the panel gives way to another tab, its effect kept as its OK keeps
-    /// it, as before.
-    @Test func anEffectsPanelStillGivesWayToAnotherTab() async throws {
-        let (window, controller, tab) = try await shownWindow()
-        defer { window.isHidden = true }
-        _ = try tabBehind(in: controller)
-        for panel in views(LayersPanelView.self, in: controller.view) { panel.updatePropertiesIfNeeded() }
-        let effects = try #require(views(UIButton.self, in: controller.view).first { $0.accessibilityLabel == "Layer effects" })
-        let stroke = try #require(effects.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == LayerEffectKind.stroke.rawValue + "…" })
-        stroke.performWithSender(nil, target: nil)
-        try await eventually { controller.presentedViewController is EffectEditorController }
-        try #require(controller.presentedViewController is EffectEditorController)
-        try expectTabs(free: true, in: controller, front: tab)
-
-        let url = try savedProject()
-        defer { remove(url) }
-        controller.open([url])
-        let opened = try #require(controller.tabs.last)
-        #expect(opened.url == url && controller.activeTab === opened)
-        try await eventually { controller.presentedViewController == nil }
-        #expect(controller.presentedViewController == nil)
-        #expect(tab.session.effectsEditing == nil && tab.session.document?.layers.contains { $0.effects?.stroke != nil } == true)
-        try await eventually { opened.document != nil }
         await cleanUp(controller)
     }
 
@@ -433,7 +415,8 @@ import UIKit
 
     /// Another window opening a project open in this one, as it does for a project from Files, waits as well: the
     /// project's tab here comes forward once this window's editor is done, and the other window opens nothing.
-    @Test func anotherWindowsOpenWaitsForTheEditor() async throws {
+    @Test(arguments: ["Gaussian Blur", "Stroke"])
+    func anotherWindowsOpenWaitsForTheEditor(_ entry: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
         let url = try savedProject()
@@ -442,7 +425,7 @@ import UIKit
         let behind = try #require(controller.activeTab)
         try await eventually { behind.document != nil }
         controller.select(tab.id)
-        try open("Gaussian Blur", in: controller)
+        try open(entry, in: controller)
         let editor = try await editor(over: controller)
 
         let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
@@ -560,7 +543,8 @@ import UIKit
 
     /// A tab whose save failed as it closed waits for an editor open over another tab meanwhile to be done: then it
     /// comes forward, saying why, as it would have at once.
-    @Test func aClosingTabsFailedSaveWaitsForTheEditor() async throws {
+    @Test(arguments: ["Levels", "Stroke"])
+    func aClosingTabsFailedSaveWaitsForTheEditor(_ entry: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
         let url = try savedProject()
@@ -576,7 +560,7 @@ import UIKit
         controller.close(closing.id)
         try tabStrip(of: controller).strip.onSelect(tab.id)
         try #require(controller.activeTab === tab)
-        try open("Levels", in: controller)
+        try open(entry, in: controller)
         let editor = try await editor(over: controller)
         // Its save fails meanwhile.
         try await eventually { closing.document?.documentState.contains(.savingError) == true || controller.activeTab !== tab }

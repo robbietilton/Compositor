@@ -18,7 +18,7 @@ final class ToolOptionsBar: UIView {
     /// Opens the font picker, or the text color's, from the Type bar.
     var onChooseFont: (UIView) -> Void = { _ in }
     var onChooseTextColor: (UIView) -> Void = { _ in }
-    /// Whether the window can show the pickers now: not while it shows anything else but an effect's panel, nor while
+    /// Whether the window can show the pickers now: not while it shows anything else, nor while
     /// an export is under way, as its commands that show something wait then: asked the moment they're asked for, as
     /// the window may have changed since it last looked.
     var canPresent: () -> Bool = { true }

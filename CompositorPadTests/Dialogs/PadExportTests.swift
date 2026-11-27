@@ -453,31 +453,6 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         await cleanUp(controller)
     }
 
-    /// An effect's panel goes as an export begins, its effect kept as the panel's OK keeps it, as it goes for anything
-    /// else the window shows: the export takes the project as the panel left it, and holds it meanwhile.
-    @Test(arguments: ["Export PNG", "Export JPEG"])
-    func anEffectsPanelGoesAsAnExportBegins(_ export: String) async throws {
-        let (window, controller, tab) = try await shownWindow()
-        defer { window.isHidden = true }
-        let session = tab.session
-        let effects = try layersButton("Layer effects", in: controller)
-        let stroke = try #require(effects.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == LayerEffectKind.stroke.rawValue + "…" })
-        stroke.performWithSender(nil, target: nil)
-        let panel = try await shown(over: controller)
-        try #require(panel is EffectEditorController)
-        let size = try #require(views(SliderField.self, in: panel.view).first { views(UILabel.self, in: $0).first?.text == "Size" })
-        size.onChange(9)
-
-        try start(export, in: controller)
-        #expect(session.effectsEditing == nil && session.activeLayer?.effects?.stroke?.size == 9)
-        try await eventually { !(controller.presentedViewController is EffectEditorController) }
-        let shown = try await shown(over: controller)
-        #expect(export == "Export JPEG" ? shown is JPEGExportController : shown is UIActivityViewController)
-        #expect(session.activeLayer?.effects?.stroke?.size == 9)
-        try await dismissExport(shown)
-        await cleanUp(controller)
-    }
-
     // MARK: The Export card
 
     private typealias Line = LoadingProgress.Line

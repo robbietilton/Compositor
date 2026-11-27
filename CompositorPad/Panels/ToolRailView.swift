@@ -6,7 +6,7 @@ final class ToolRailView: UIView, UIColorPickerViewControllerDelegate {
     var session: EditorSession? { didSet { if session !== oldValue { setNeedsUpdateProperties() } } }
     /// Shows the color picker and the mask's color choice over the window.
     weak var presenter: UIViewController?
-    /// Whether the window can show them now: not while it shows anything else but an effect's panel, nor while an
+    /// Whether the window can show them now: not while it shows anything else, nor while an
     /// export is under way, as its commands that show something wait then: asked the moment they're asked for, as the
     /// window may have changed since it last looked.
     var canPresent: () -> Bool = { true }

@@ -310,12 +310,6 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         let session = tab.session
         // An effect undone, or gone with its layer, takes its editing with it.
         session.endEffectsEditingIfGone()
-        // Another edit's editor takes the place of an effect's panel, the effect kept as its OK keeps it: the iPad shows
-        // one at a time, where the Mac's panels stay side by side.
-        if session.effectsEditing != nil,
-           session.adjustmentEditingID != nil || session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil {
-            session.finishEffectsEditing(commit: true)
-        }
         let shown = presentedViewController as? AdjustmentEditorController
         if let shown, !shown.isOpen {
             guard !shown.isBeingDismissed else { return }
@@ -364,11 +358,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             popover.sourceView = layersPanel
             point(popover, for: session)
             popover.permittedArrowDirections = .right
-            // Beside an effect's panel the Layers panel, the tools and their options stay free too, as beside the Mac's,
-            // and the toolbar's Undo and Redo, which take back what the panel did; not the tabs or the rest of the
-            // toolbar, which would leave it over another tab.
-            popover.passthroughViews = editor is EffectEditorController
-                ? [canvasHost, layersPanel, rail, optionsBar] + [undoItem, redoItem].compactMap(barView) : [canvasHost]
+            // Every editor, an effect's panel as any other, takes the window over but for the canvas, to move and zoom.
+            popover.passthroughViews = [canvasHost]
         }
         present(editor, animated: true)
     }
@@ -383,22 +374,13 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         if popover.sourceRect != shown { popover.sourceRect = shown }
     }
 
-    /// The view the toolbar shows `item` in, which UIKit doesn't hand out: what the bar has under the item's middle, if it
-    /// covers no more than the item.
-    private func barView(_ item: UIBarButtonItem) -> UIView? {
-        guard let bar = navigationController?.navigationBar, !item.isHidden, let frame = item.frame(in: bar), !frame.isEmpty,
-              let view = bar.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil) else { return nil }
-        return frame.insetBy(dx: -1, dy: -1).contains(view.convert(view.bounds, to: bar)) ? view : nil
-    }
-
     private func presentEditorRequests(for tab: EditorTab) {
         guard tab.id == activeID else { return }
         let session = tab.session
         guard isClear else {
             // A failed save or a change made elsewhere comes whenever it comes: it waits for what's over the window to
-            // go, checked twice a second; so does anything else beside an effect's panel, for what's over the panel.
-            if session.saveError != nil || (session.changedOnDisk && presentedViewController !== changeQuestion)
-                || presentedViewController is EffectEditorController {
+            // go, checked twice a second.
+            if session.saveError != nil || (session.changedOnDisk && presentedViewController !== changeQuestion) {
                 recheckRequests()
             }
             return
@@ -409,16 +391,16 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             presentSheet(RawDevelopController(session: session, url: develop.url, settings: develop.settings))
         } else if let message = session.importError {
             session.importError = nil
-            showMessage("Import couldn’t finish", message, overWhatsShown: false)
+            showMessage("Import couldn’t finish", message)
         } else if let message = session.brushError {
             session.brushError = nil
-            showMessage("Couldn’t paint", message, overWhatsShown: false)
+            showMessage("Couldn’t paint", message)
         } else if let message = session.cropError {
             session.cropError = nil
-            showMessage("Couldn’t crop", message, overWhatsShown: false)
+            showMessage("Couldn’t crop", message)
         } else if let message = session.saveError {
             session.saveError = nil
-            showMessage("Couldn’t save the project", message, overWhatsShown: false)
+            showMessage("Couldn’t save the project", message)
         } else if session.changedOnDisk, let document = tab.document {
             askAboutChange(to: tab, document: document)
         } else if let operation = session.selectionAmountOperation {
@@ -443,19 +425,13 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     /// The question a change made elsewhere asks, while it's shown.
     private weak var changeQuestion: UIAlertController?
 
-    /// Nothing over the window, or only an effect's panel, which leaves the window free as the Mac's does and gives way
-    /// to whatever the window shows next; not while the panel shows something itself, its color picker, or is going;
-    /// nor while what's asked for has yet to come up, as UIKit readies a share sheet or a picker, or an export makes
-    /// the image its dialog or share sheet is to show.
+    /// Nothing over the window, nor asked for and yet to come up, as UIKit readies a share sheet or a picker, nor on its
+    /// way while an export makes the image its dialog or share sheet is to show.
     private var isClear: Bool { exporting == nil && showsNothingElse }
 
-    /// Nothing over the window but an effect's panel, as `isClear` asks, whether or not an export is under way: what the
-    /// export shows once its image is made waits for this.
-    private var showsNothingElse: Bool {
-        guard presenting == nil || presenting is EffectEditorController else { return false }
-        guard let presented = presentedViewController else { return true }
-        return presented is EffectEditorController && presented.presentedViewController == nil && !presented.isBeingDismissed
-    }
+    /// Nothing over the window, as `isClear` asks, whether or not an export is under way: what the export shows once its
+    /// image is made waits for this.
+    private var showsNothingElse: Bool { presenting == nil && presentedViewController == nil }
 
     /// Dims what shows something over the window from the tools and their options while the window isn't clear, as the
     /// commands that show something are dimmed: whenever the window looks again, as it does when it asks for something
@@ -473,29 +449,28 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     }
 
     /// The tab the window is held on, which no other tab comes forward over: the tab in front while the window shows
-    /// anything over it but an effect's panel, a dialog, an alert, a sheet, a picker or a menu, from the moment it's
-    /// asked for until it has gone, and while an export makes its image, until what it shows can come up; an
-    /// adjustment's editor's, bound to its tab's project; and the tab in front while Levels, Curves, Hue/Saturation or
-    /// a filter is open, or an adjustment layer from the moment it's chosen for editing. Each keeps its tab in front, as
+    /// anything over it, a dialog, an alert, a sheet, a picker or a menu, from the moment it's asked for until it has
+    /// gone, and while an export makes its image, until what it shows can come up; an editor's, an effect's panel's as
+    /// any other's, bound to its tab's project; and the tab in front while Levels, Curves, Hue/Saturation, a filter or
+    /// an effect is open, or an adjustment layer from the moment it's chosen for editing. Each keeps its tab in front, as
     /// the Mac's sheets and panels keep theirs. Not a closing tab for its editor, which goes with it, though its
-    /// question holds it; nor an effect's panel's, which gives way to another tab.
+    /// question holds it.
     private var holdingTab: EditorTab? {
-        // What's asked for comes first: an effect's panel may still be going to make way for it.
         let shown: EditorTab? = switch presenting ?? presentedViewController {
-        case nil, is EffectEditorController: nil
+        case nil: nil
         case let editor as AdjustmentEditorController: tabs.first { $0.session === editor.session && !closing.contains($0.id) }
         default: activeTab
         }
         let editing = activeTab.flatMap { tab -> EditorTab? in
             let session = tab.session
             return session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil
-                || session.adjustmentEditingID != nil ? tab : nil
+                || session.adjustmentEditingID != nil || session.effectsEditing != nil ? tab : nil
         }
         return shown ?? exporting?.tab ?? editing.flatMap { closing.contains($0.id) ? nil : $0 }
     }
 
     /// Whether another tab may come forward, or a tab close, as the Mac's `canSwitch` asks: not while the window is
-    /// held on its tab, nor while anything but an effect's panel is over the window.
+    /// held on its tab, nor while anything is over the window.
     private var canSwitch: Bool { isClear && holdingTab == nil }
 
     /// The tab asked for last while the window was held, to come forward once it's free.
@@ -522,9 +497,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
-    /// An effect's panel gives way to anything else the window shows, its effect kept as its OK keeps it: the iPad shows
-    /// one at a time, where the Mac's panel stays beside a dialog or another panel. What's shown holds the window from
-    /// the moment it's asked for, as UIKit readies a popover or a picker before it shows.
+    /// What's shown holds the window from the moment it's asked for, as UIKit readies a popover or a picker before it
+    /// shows.
     override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         presenting = controller
         setNeedsUpdateProperties()
@@ -532,12 +506,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             if self?.presenting === controller { self?.presenting = nil }
             completion?()
         }
-        guard let panel = presentedViewController as? EffectEditorController, controller !== panel else {
-            super.present(controller, animated: animated, completion: shown)
-            return
-        }
-        panel.session.finishEffectsEditing(commit: true)
-        dismiss(animated: false) { super.present(controller, animated: animated, completion: shown) }
+        super.present(controller, animated: animated, completion: shown)
     }
     /// What the window has asked to show, until it's up.
     private weak var presenting: UIViewController?
@@ -558,7 +527,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     /// A check for what the editor asks is due, once what's over the window may have gone.
     private var rechecksRequests = false
     /// Looks at what the editor asks, and what holds the window, again in half a second, for what goes without the
-    /// window's tint saying so: a menu, and what an effect's panel shows over itself.
+    /// window's tint saying so: a menu, and what an editor shows over itself.
     private func recheckRequests() {
         guard !rechecksRequests else { return }
         rechecksRequests = true
@@ -615,15 +584,9 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             return
         }
         heldSwitch = nil
-        // An effect's panel is bound to its tab's layer: it goes with that tab, OK'd, as when anything else takes its
-        // place; a tab closing cancels its own as it settles.
-        if let panel = presentedViewController as? EffectEditorController, panel.session !== tab.session,
-           tabs.contains(where: { $0.session === panel.session }), !panel.isBeingDismissed {
-            panel.session.finishEffectsEditing(commit: true)
-            dismiss(animated: true)
-        } else if let editor = presentedViewController as? AdjustmentEditorController, editor.session !== tab.session,
+        if let editor = presentedViewController as? AdjustmentEditorController, editor.session !== tab.session,
                   !editor.isBeingDismissed {
-            // Any other editor left is a closing tab's, which goes with it, cancelled as the tab settles.
+            // An editor left is a closing tab's, which goes with it, cancelled as the tab settles.
             dismiss(animated: true) { [weak self] in self?.setNeedsUpdateProperties() }
         }
         // Keys held go with the canvas that had them: one let up after the switch never reaches this window.
@@ -726,8 +689,6 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Don’t Save", style: .destructive) { [weak self] _ in self?.closeWithoutSaving(tab.id) })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        // From the window itself, which nothing holds now: an effect's panel, all it may still show, gives way to the
-        // question, as it may be doing already for the tab that came forward.
         present(alert, animated: true)
     }
 
@@ -1077,11 +1038,9 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         return true
     }
 
-    /// The project as an export takes it. An effect's panel gives way to the export, its effect kept as its OK keeps it,
-    /// as it gives way to anything else the window shows: the export holds the project while it makes its image.
+    /// The project as an export takes it: the export holds the project while it makes its image.
     private func exportSnapshot(of session: EditorSession) -> ProjectSnapshot? {
         guard beginProjectOperation(on: session) else { return nil }
-        session.finishEffectsEditing(commit: true)
         return session.projectSnapshot()
     }
 
@@ -1268,8 +1227,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     /// else that came up over the window meanwhile to go, as a menu. The export holds the window on its tab until then.
     private var exportShows: (() -> Void)?
 
-    /// Shows what the export under way made, `show` or what waits already, once nothing else is over the window but an
-    /// effect's panel: now, or as the window looks again once what's over it has gone.
+    /// Shows what the export under way made, `show` or what waits already, once nothing else is over the window: now, or
+    /// as the window looks again once what's over it has gone.
     private func showExportWhenClear(_ show: (() -> Void)? = nil) {
         if let show { exportShows = show }
         guard let shows = exportShows, showsNothingElse else { return }
@@ -1567,8 +1526,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             return session?.canModifySelection ?? false
         case #selector(fillWithForeground(_:)), #selector(fillWithBackground(_:)): return session?.canEditPixels ?? false
         case #selector(clearSelectionPixels(_:)): return session.map { $0.selection != nil && $0.canEditPixels } ?? false
-        // An adjustment's editor can't come over anything but an effect's panel, as an alert can't come over another, so
-        // none is opened under anything else, where it would hold the window on its tab with nothing to show yet.
+        // An adjustment's editor can't come over anything else, as an alert can't come over another, so none is opened
+        // under anything else, where it would hold the window on its tab with nothing to show yet.
         case #selector(newAdjustmentLayer(_:)):
             // The kinds the iPad has an editor for, and Invert, which has nothing to set.
             guard let name = (sender as? UICommand)?.propertyList as? String, let kind = AdjustmentKind(rawValue: name),
@@ -1874,11 +1833,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                 editor.session.closeColorPicker(commit: false)
                 return
             }
-            // Beside an effect's panel, an edit of the canvas's own first, as on the Mac once the canvas is clicked.
-            if !(editor is EffectEditorController && canvasTakes(#selector(escapeKey(_:)))) {
-                editor.cancel()
-                return
-            }
+            editor.cancel()
+            return
         }
         guard let tab = activeTab else { return }
         let session = tab.session, input = tab.canvas.input
@@ -1909,10 +1865,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                 editor.session.closeColorPicker(commit: true)
                 return
             }
-            if !(editor is EffectEditorController && canvasTakes(#selector(returnKey(_:)))) {
-                editor.commit()
-                return
-            }
+            editor.commit()
+            return
         }
         guard let tab = activeTab else { return }
         let session = tab.session
@@ -2057,13 +2011,12 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
 
     private func showError(_ title: String, _ error: any Error) { showMessage(title, error.localizedDescription) }
 
-    /// Says `message` over whatever the window shows, or, `overWhatsShown` false, from the window itself, so an
-    /// effect's panel gives way to it as to anything else; from the window itself too over what's going, as an
-    /// effect's panel making way for another tab, which it couldn't come up over.
-    private func showMessage(_ title: String, _ message: String, overWhatsShown: Bool = true) {
+    /// Says `message` over whatever the window shows, or from the window itself over what's going, which it couldn't
+    /// come up over.
+    private func showMessage(_ title: String, _ message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        let shown = overWhatsShown ? presentedViewController.flatMap { $0.isBeingDismissed ? nil : $0 } : nil
+        let shown = presentedViewController.flatMap { $0.isBeingDismissed ? nil : $0 }
         (shown ?? self).present(alert, animated: true)
     }
 

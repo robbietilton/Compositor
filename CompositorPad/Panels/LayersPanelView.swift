@@ -20,7 +20,7 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
     var isOpening = false { didSet { if isOpening != oldValue { setNeedsUpdateProperties() } } }
     /// Shows the rename prompt.
     weak var presenter: UIViewController?
-    /// Whether the window can show it now: not while it shows anything else but an effect's panel, nor while an export
+    /// Whether the window can show it now: not while it shows anything else, nor while an export
     /// is under way, as its commands that show something wait then. Asked the moment Rename… is chosen, as a menu's
     /// choice comes once the menu has gone, before the window looks again; Rename… is dimmed in a menu made meanwhile.
     var canPresent: () -> Bool = { true }
