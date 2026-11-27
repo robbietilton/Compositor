@@ -172,6 +172,8 @@ class AdjustmentEditorController: UIViewController {
             self.view.addSubview(view)
         }
         body.translatesAutoresizingMaskIntoConstraints = false
+        // Inside the safe area, which keeps clear of the popover's arrow where it's drawn inside the editor, as on
+        // iPadOS 26.
         let guide = view.safeAreaLayoutGuide
         // As tall as the controls when there's room; less, scrolling, when there isn't: below the controls' own resistance
         // to being squashed, so they scroll rather than shrink.
@@ -179,11 +181,11 @@ class AdjustmentEditorController: UIViewController {
         fits.priority = .defaultLow
         NSLayoutConstraint.activate([
             heading.topAnchor.constraint(equalTo: guide.topAnchor, constant: 18),
-            heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            heading.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            heading.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
+            heading.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
             scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 18),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            scroll.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
+            scroll.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
             fits,
             body.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             body.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
@@ -192,12 +194,12 @@ class AdjustmentEditorController: UIViewController {
             body.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             body.widthAnchor.constraint(equalToConstant: Self.width),
             line.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 14),
-            line.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            line.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            line.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
+            line.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
             line.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)),
             footer.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 14),
-            footer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            footer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            footer.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
+            footer.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
             footer.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -18),
         ])
     }

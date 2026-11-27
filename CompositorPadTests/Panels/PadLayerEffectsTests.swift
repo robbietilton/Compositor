@@ -212,6 +212,28 @@ import UIKit
         #expect(session.activeLayer?.effects?.stroke?.inside == true)
     }
 
+    /// The panel's controls keep clear of its arrow: as far in from the edge the arrow is on as from the other, though
+    /// iPadOS 26 draws the arrow inside the panel.
+    @Test func thePanelKeepsClearOfItsArrow() async throws {
+        let (window, controller, _) = try await shownWindow()
+        defer { window.isHidden = true }
+        try add(.stroke, in: controller)
+        let editor = try await effectEditor(for: .stroke, over: controller)
+        try await eventually { editor.view.bounds.height > 0 }
+        editor.view.layoutIfNeeded()
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: editor.view) }
+        let shown = editor.view.bounds.inset(by: editor.view.safeAreaInsets)
+        let title = try #require(views(UILabel.self, in: editor.view).first { $0.text == "Stroke" })
+        let swatch = try #require(views(SwatchButton.self, in: editor.view).first)
+        let ok = try button("OK", in: editor)
+        let left = frame(title).minX - shown.minX
+        #expect(left >= 20)
+        #expect(abs(shown.maxX - frame(swatch).maxX - left) < 1, "\(shown) \(frame(swatch))")
+        #expect(abs(shown.maxX - frame(ok).maxX - left) < 1)
+        try press("\r", in: controller)
+        try await closes(controller)
+    }
+
     // MARK: Color
 
     /// The effect's swatch beside its name takes a finger from 18 points above or below its middle.
