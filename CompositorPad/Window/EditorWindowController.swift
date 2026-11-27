@@ -346,7 +346,11 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             }
             return
         }
-        guard shown == nil else { return }
+        if let shown {
+            // Kept pointing at its effect's row as the Layers panel changes.
+            if let popover = shown.popoverPresentationController, !shown.isBeingDismissed { point(popover, for: session) }
+            return
+        }
         guard presentedViewController == nil else {
             // An edit begun while something else was over the window, as a question that came up while an adjustment
             // layer got the pixels beneath it, gets its editor once that has gone; it holds the window on its tab
@@ -358,7 +362,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         editor.modalPresentationStyle = .popover
         if let popover = editor.popoverPresentationController {
             popover.sourceView = layersPanel
-            popover.sourceRect = CGRect(x: 0, y: 140, width: 1, height: 1)
+            point(popover, for: session)
             popover.permittedArrowDirections = .right
             // Beside an effect's panel the Layers panel, the tools and their options stay free too, as beside the Mac's,
             // and the toolbar's Undo and Redo, which take back what the panel did; not the tabs or the rest of the
@@ -367,6 +371,16 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                 ? [canvasHost, layersPanel, rail, optionsBar] + [undoItem, redoItem].compactMap(barView) : [canvasHost]
         }
         present(editor, animated: true)
+    }
+
+    /// Points an editor beside the Layers panel at the row of what it edits, as it opens and as the panel changes: an
+    /// effect's at the effect's row, any other at the row of the layer it edits, the adjustment layer or the active
+    /// layer; at the panel's upper part while that has no row.
+    private func point(_ popover: UIPopoverPresentationController, for session: EditorSession) {
+        let place = session.effectsEditing.flatMap { layersPanel.pointer(to: $0.layerID, effect: $0.kind) }
+            ?? (session.adjustmentEditingID ?? session.activeLayerID).flatMap { layersPanel.pointer(to: $0) }
+        let shown = place ?? CGRect(x: 0, y: 140, width: 1, height: 1)
+        if popover.sourceRect != shown { popover.sourceRect = shown }
     }
 
     /// The view the toolbar shows `item` in, which UIKit doesn't hand out: what the bar has under the item's middle, if it

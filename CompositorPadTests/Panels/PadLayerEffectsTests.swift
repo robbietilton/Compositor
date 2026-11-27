@@ -234,6 +234,54 @@ import UIKit
         try await closes(controller)
     }
 
+    /// Every editor's arrow points at the row in the Layers panel of what it edits: an effect's at the effect's row, the
+    /// second effect's below the first's; an adjustment layer's at the layer's own row; Levels' at the active layer's own
+    /// row, above its effects'.
+    @Test(arguments: ["Stroke", "Levels layer", "Levels"])
+    func everyEditorPointsAtItsRow(_ entry: String) async throws {
+        let (window, controller, _) = try await shownWindow()
+        defer { window.isHidden = true }
+        try add(.shadow, in: controller)
+        _ = try await effectEditor(for: .shadow, over: controller)
+        try press("\r", in: controller)
+        try await closes(controller)
+        let panel = try #require(views(LayersPanelView.self, in: controller.view).first)
+        /// The layer named `name`'s own row, above its effects'.
+        func layerRow(_ name: String) throws -> UIView {
+            var cell = try #require(views(UILabel.self, in: panel).first { $0.text == name }).superview
+            while let view = cell, !(view is LayerRowCell) { cell = view.superview }
+            return try #require(cell)
+        }
+        let row: CGRect
+        switch entry {
+        case "Stroke":
+            try add(.stroke, in: controller)
+            _ = try await effectEditor(for: .stroke, over: controller)
+            let effect = try #require(views(UILabel.self, in: panel).first { $0.text == "Stroke" }?.superview)
+            row = effect.convert(effect.bounds, to: window)
+        case "Levels layer":
+            let button = try #require(views(UIButton.self, in: controller.view).first { $0.accessibilityLabel == "New adjustment layer" })
+            let levels = try #require(button.menu?.children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { $0 as? UIAction }
+                .first { $0.title == "Levels" })
+            levels.performWithSender(nil, target: nil)
+            try await eventually { controller.presentedViewController is AdjustmentEditorController }
+            let cell = try layerRow("Levels")
+            row = cell.convert(CGRect(x: 0, y: 0, width: cell.bounds.width, height: LayerRowCell.height), to: window)
+        default:
+            controller.perform(#selector(EditorWindowController.levels(_:)), with: nil)
+            try await eventually { controller.presentedViewController is AdjustmentEditorController }
+            let cell = try layerRow("Gray")
+            row = cell.convert(CGRect(x: 0, y: 0, width: cell.bounds.width, height: LayerRowCell.height), to: window)
+        }
+        let editor = try #require(controller.presentedViewController)
+        let popover = try #require(editor.popoverPresentationController)
+        let source = try #require(popover.sourceView)
+        let points = source.convert(popover.sourceRect, to: window)
+        #expect(row.minY <= points.midY && points.midY <= row.maxY, "\(row) \(points)")
+        try press(UIKeyCommand.inputEscape, in: controller)
+        try await closes(controller)
+    }
+
     // MARK: Color
 
     /// The effect's swatch beside its name takes a finger from 18 points above or below its middle.

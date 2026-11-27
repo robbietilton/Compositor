@@ -258,6 +258,25 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
         dataSource.apply(snapshot, animatingDifferences: reordered && !old.isEmpty && window != nil)
     }
 
+    /// Where an editor beside this panel points to show what it edits: the row of `effect` on `layerID`, or with none,
+    /// the layer's own row, above its effects'; at the row's middle, kept within the part of the list that shows, on the
+    /// panel's leading edge. Nil while the layer has no row.
+    func pointer(to layerID: UUID, effect: LayerEffectKind? = nil) -> CGRect? {
+        updatePropertiesIfNeeded()
+        layoutIfNeeded()
+        list.layoutIfNeeded()
+        guard let indexPath = dataSource.indexPath(for: layerID),
+              var row = list.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+        row.size.height = LayerRowCell.height
+        if let effect, let cell = list.cellForItem(at: indexPath) as? LayerRowCell {
+            cell.layoutIfNeeded()
+            if let frame = cell.frame(of: effect) { row = list.convert(frame, from: cell.contentView) }
+        }
+        let shows = list.bounds
+        let y = convert(CGPoint(x: 0, y: min(max(row.midY, shows.minY), shows.maxY)), from: list).y
+        return CGRect(x: 0, y: y.rounded(), width: 1, height: 1)
+    }
+
     // MARK: Selecting
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
