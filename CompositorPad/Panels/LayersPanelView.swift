@@ -503,22 +503,19 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
         return indexPath.item
     }
 
-    /// Where a drop at `point` goes, as the Mac's list places it: above the row it's over (or below, past the row's
-    /// middle), or into a folder when it's over a folder's middle.
-    private func dropTarget(at point: CGPoint) -> (row: Int, intoFolder: Bool) {
-        guard !rows.isEmpty else { return (0, false) }
-        if let indexPath = list.indexPathForItem(at: point), let frame = list.layoutAttributesForItem(at: indexPath)?.frame {
-            let fraction = (point.y - frame.minY) / max(1, frame.height)
-            if rows[indexPath.item].layer.isGroup, fraction > 0.25, fraction < 0.75 { return (indexPath.item, true) }
-            return (fraction < 0.5 ? indexPath.item : indexPath.item + 1, false)
-        }
-        let top = list.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame.minY ?? 0
-        return (point.y < top ? 0 : rows.count, false)
+    /// Where a drop of `ids` at `point` goes, as the Mac's list places it: above the row it's over (or below, past the
+    /// row's middle), into a folder over a folder's middle, and in the gaps under a folder's last layer and over the top
+    /// of a clipping group, the way nearer the row it goes with.
+    private func dropTarget(at point: CGPoint, for ids: [UUID]) -> LayerDropTarget {
+        LayerDropTarget.at(point.y, rows: rows.map(\.layer), frame: { [list] in
+            list.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame ?? .zero
+        }, dragging: ids)
     }
 
-    private func accepts(_ ids: [UUID], at target: (row: Int, intoFolder: Bool)) -> Bool {
+    private func accepts(_ ids: [UUID], at target: LayerDropTarget) -> Bool {
         guard let session, session.canEditLayers, !ids.isEmpty else { return false }
-        let parent = target.intoFolder ? rows[target.row].id : (rows.indices.contains(target.row) ? rows[target.row].layer.parentID : nil)
+        let parent = target.intoFolder ? rows[target.row].id
+            : target.bottomOf ?? (rows.indices.contains(target.row) ? rows[target.row].layer.parentID : nil)
         return ids.allSatisfy { session.canPlaceLayer($0, in: parent) }
     }
 
@@ -530,11 +527,11 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
                 showDropTarget(nil)
                 return UICollectionViewDropProposal(operation: .forbidden)
             }
-            showDropTarget((row, true))
+            showDropTarget(LayerDropTarget(row: row, intoFolder: true))
             return UICollectionViewDropProposal(operation: .copy, intent: .unspecified)
         }
-        let target = dropTarget(at: dropSession.location(in: list))
-        guard let ids = draggedIDs(dropSession), accepts(ids, at: target) else {
+        guard let ids = draggedIDs(dropSession),
+              case let target = dropTarget(at: dropSession.location(in: list), for: ids), accepts(ids, at: target) else {
             showDropTarget(nil)
             return UICollectionViewDropProposal(operation: .forbidden)
         }
@@ -549,9 +546,9 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
             session?.copyEffect(effect.kind, from: effect.layerID, to: rows[row].id)
             return
         }
-        let target = dropTarget(at: coordinator.session.location(in: list))
-        guard let ids = draggedIDs(coordinator.session), accepts(ids, at: target) else { return }
-        place(ids, at: target.row, intoFolder: target.intoFolder)
+        guard let ids = draggedIDs(coordinator.session),
+              case let target = dropTarget(at: coordinator.session.location(in: list), for: ids), accepts(ids, at: target) else { return }
+        place(ids, at: target)
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: UIDropSession) { showDropTarget(nil) }
@@ -559,7 +556,7 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
 
     /// A line where the layers will go, or an outline around the folder they'll go into or the layer an effect will go
     /// onto, as the Mac's list shows.
-    private func showDropTarget(_ target: (row: Int, intoFolder: Bool)?) {
+    private func showDropTarget(_ target: LayerDropTarget?) {
         dropLine.isHidden = target == nil || target?.intoFolder == true
         dropFolder.isHidden = target?.intoFolder != true
         guard let target, !rows.isEmpty else { return }
@@ -567,22 +564,27 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
         if target.intoFolder {
             dropFolder.frame = frame(target.row).insetBy(dx: 4, dy: 1)
         } else {
+            // Indented to the depth the layers would land at, in line with the layers there: inside a folder, or
+            // clipped.
             let y = target.row < rows.count ? frame(target.row).minY : frame(rows.count - 1).maxY
-            let depth = rows.indices.contains(target.row) ? rows[target.row].depth : 0
-            let indent = 8 + CGFloat(min(depth, 8)) * 20
+            let indent = 8 + CGFloat(min(target.depth(among: rows.map(\.layer)), 8)) * 20
             dropLine.frame = CGRect(x: indent, y: y - 1, width: list.bounds.width - indent - 8, height: 2)
         }
     }
 
-    /// Moves the layers to the drop: above the row, into the folder, or to the bottom. The layers that moved stay
-    /// selected, so they can be dragged on together.
-    @discardableResult private func place(_ ids: [UUID], at row: Int, intoFolder: Bool) -> Bool {
+    /// Moves the layers to the drop: above the row, into the folder, to the bottom of a folder, or to the bottom, and
+    /// over the top of a clipping group, clipped or not as the drop says. The layers that moved stay selected, so they
+    /// can be dragged on together.
+    @discardableResult private func place(_ ids: [UUID], at target: LayerDropTarget) -> Bool {
         guard let session else { return false }
+        let row = target.row, intoFolder = target.intoFolder
         // Where the drop lands is worked out once: each layer placed shifts the rows beneath it.
         let current = session.layerRows
         let parent: UUID?, above: UUID?, atBottom: Bool
         if intoFolder {
             parent = rows[row].id; above = nil; atBottom = false
+        } else if let folder = target.bottomOf {
+            parent = folder; above = nil; atBottom = true
         } else if row >= current.count {
             parent = nil; above = nil; atBottom = true
         } else {
@@ -593,11 +595,21 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
         // top down; dropped into a folder each lands on top, so they go in from the bottom up.
         let order = intoFolder ? Array(ids.reversed()) : ids
         session.beginEdit(ids.count > 1 ? "Move Layers" : "Move Layer")
-        var placed = false
-        for id in order { placed = session.placeLayer(id, in: parent, above: above, atBottom: atBottom) || placed }
-        if placed { session.selectLayers(Set(ids), primary: ids.first) }
+        var placed: [UUID] = []
+        for id in order {
+            if session.placeLayer(id, in: parent, above: above, atBottom: atBottom) { placed.append(id) }
+        }
+        // Over the top of a clipping group, the drop said which side: joining the group, or above it, unclipped.
+        if target.clippedTo != nil || target.unclipped {
+            for id in placed {
+                guard let index = session.document?.layers.firstIndex(where: { $0.id == id }),
+                      session.document?.layers[index].isGroup == false else { continue }
+                session.document?.layers[index].maskSourceID = target.clippedTo
+            }
+        }
+        if !placed.isEmpty { session.selectLayers(Set(ids), primary: ids.first) }
         session.endEdit()
-        return placed
+        return !placed.isEmpty
     }
 }
 
