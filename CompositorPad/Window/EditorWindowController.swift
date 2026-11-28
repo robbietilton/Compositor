@@ -1273,7 +1273,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
 
     /// A switch in the View menu: which of the window's settings it turns on and off.
     enum ViewSwitch: String {
-        case pixelGrid, transformControls, grid, guides, rulers, snap, snapToGuides, snapToGrid, snapToLayers,
+        case pixelGrid, transformControls, grid, guides, distances, rulers, snap, snapToGuides, snapToGrid, snapToLayers,
              snapToDocumentBounds, lockGuides
 
         var setting: ReferenceWritableKeyPath<EditorSession, Bool> {
@@ -1282,6 +1282,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             case .transformControls: \.showsTransformControls
             case .grid: \.showsGrid
             case .guides: \.showsGuides
+            case .distances: \.showsDistances
             case .rulers: \.showsRulers
             case .snap: \.snapEnabled
             case .snapToGuides: \.snapToGuides

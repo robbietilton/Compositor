@@ -210,7 +210,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 ]),
             ]),
             UIMenu(options: .displayInline, children: [
-                UIMenu(title: "Show", children: [toggle("Grid", .grid, "'"), toggle("Guides", .guides, ";")]),
+                UIMenu(title: "Show", children: [toggle("Grid", .grid, "'"), toggle("Guides", .guides, ";"), toggle("Distances", .distances)]),
                 UIAction(title: "Grid Settings…", attributes: .disabled) { _ in },
                 toggle("Rulers", .rulers, "r"),
             ]),

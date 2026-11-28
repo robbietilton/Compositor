@@ -1,9 +1,9 @@
 import Observation
 import UIKit
 
-/// What's drawn over the canvas: the transform box and its handles, guides, the crop frame, marching ants and the
-/// lines a move snaps to, drawn by the editor's own `CanvasOverlay`, as the Mac's canvas draws them; a box being
-/// dragged out for new text; the size of what's being dragged, beside the touch; and the brush cursor.
+/// What's drawn over the canvas: the transform box and its handles, guides, the crop frame, marching ants, the lines
+/// a move snaps to and the distances around it, and the size of what's being dragged, drawn by the editor's own
+/// `CanvasOverlay` as the Mac's canvas draws them; a box being dragged out for new text; and the brush cursor.
 final class PadOverlayView: UIView {
     let overlay: CanvasOverlay
     /// A box being dragged out for new text, in document pixels.
@@ -59,13 +59,14 @@ final class PadOverlayView: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Draws, and draws again when anything it read from the editor changes. The lines a move snaps to aren't
-    /// observed; the canvas asks for those itself as it drags.
+    /// Draws, and draws again when anything it read from the editor changes. The lines a move snaps to and the
+    /// distances around it aren't observed; the canvas asks for those itself as it drags.
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         let marching = withObservationTracking {
             overlay.draw(in: context, bounds: bounds, deviceScale: traitCollection.displayScale)
             drawTextBox(in: context)
+            overlay.drawDistances(in: context)
             overlay.drawDragOutSize(in: context, bounds: bounds, offset: Self.dragOutSizeOffset)
             return overlay.session.displayedSelection?.isEmpty == false
         } onChange: { [weak self] in

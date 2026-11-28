@@ -381,9 +381,9 @@ import UIKit
                                                 "Lock Guides", "Clear Guides", "Customize Toolbar…"])
         #expect(view.submenus.map(\.title) == ["CMYK", "Show", "Snap To"])
         #expect(view.submenus[0].submenus.map(\.title) == ["Profile"])
-        #expect(view.submenus[1].commands.map(\.title) == ["Grid", "Guides"])
+        #expect(view.submenus[1].commands.map(\.title) == ["Grid", "Guides", "Distances"])
         #expect(view.submenus[2].commands.map(\.title) == ["Guides", "Grid", "Layers", "Document Bounds"])
-        #expect(view.commands.map(shortcut) == ["⌘0", "⌘1", "⌘=", "⌘-", "", "", "⌘'", "⌘;", "⌘R", "⇧⌘;", "", "", "", "",
+        #expect(view.commands.map(shortcut) == ["⌘0", "⌘1", "⌘=", "⌘-", "", "", "⌘'", "⌘;", "", "⌘R", "⇧⌘;", "", "", "", "",
                                                 "⌥⌘;", "", ""])
     }
 
@@ -396,12 +396,13 @@ import UIKit
         let session = try #require(controller.activeTab?.session)
         let switches: [(UICommand, ReferenceWritableKeyPath<EditorSession, Bool>)] = [
             (view.submenus[1].commands[0], \.showsGrid), (view.submenus[1].commands[1], \.showsGuides),
-            (view.commands[9], \.snapEnabled), (view.submenus[2].commands[0], \.snapToGuides),
+            (view.submenus[1].commands[2], \.showsDistances), (view.commands[10], \.snapEnabled),
+            (view.submenus[2].commands[0], \.snapToGuides),
             (view.submenus[2].commands[1], \.snapToGrid), (view.submenus[2].commands[2], \.snapToLayers),
             (view.submenus[2].commands[3], \.snapToDocumentBounds),
         ]
         // None without a project, as on the Mac.
-        #expect(switches.map { takes($0.0, in: controller) } == Array(repeating: false, count: 7))
+        #expect(switches.map { takes($0.0, in: controller) } == Array(repeating: false, count: 8))
         session.createNewProject(width: 200, height: 100)
         for (command, setting) in switches {
             let was = session[keyPath: setting]
