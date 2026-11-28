@@ -1043,17 +1043,19 @@ final class EditorSession {
             && !isImporting && !showsNewDocument && !showsImporter && renamingLayerID == nil
             && transformEdit?.persistent != true && cropRect == nil && gradientEdit == nil
             && hueSaturation == nil && levels == nil && filterEdit == nil && adjustmentEditingID == nil
+            && effectsEditing == nil
     }
     var canEditLayers: Bool { transformEdit == nil && canEditLayersOnceTransformCommitted }
     /// As `canEditLayers`, but for a command that commits a pending transform first, so a move in progress doesn't
-    /// stop it.
+    /// stop it. A layer effect's open panel holds the layers, as Hue/Saturation or Levels does; its own edits and its
+    /// Cancel check `canEditBesideCanvasEdits` instead.
     var canEditLayersOnceTransformCommitted: Bool {
-        textDraft == nil && cropRect == nil && gradientEdit == nil && canEditBesideCanvasEdits
+        effectsEditing == nil && textDraft == nil && cropRect == nil && gradientEdit == nil && canEditBesideCanvasEdits
     }
     /// `canEditLayers`, but with text being typed, a transform, a crop or a gradient waiting for Apply open on the
-    /// canvas: none of them changes a layer's effects, and each is applied to the layer as it is then, so the effect
-    /// panel, which floats beside the canvas, keeps working through them. Transform Selection, whose Cancel puts back
-    /// the whole project, OKs the panel as it starts instead.
+    /// canvas: none of them changes a layer's effects, and each is applied to the layer as it is then. The effect panel
+    /// holds the layers, so of them only a crop, its tool chosen beside the panel, can start while it's open; the
+    /// panel's own edits and its Cancel check this, so they keep working through it.
     var canEditBesideCanvasEdits: Bool {
         _ = showsBusy
         return selectionAmountOperation == nil && colorRange == nil && document != nil && brushStroke == nil && warpStroke == nil && !isProjectBusy && !isImporting && !showsNewDocument && !showsImporter && renamingLayerID == nil && pixelMove == nil && hueSaturation == nil && levels == nil && filterEdit == nil && adjustmentEditingID == nil

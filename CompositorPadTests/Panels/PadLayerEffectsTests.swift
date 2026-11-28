@@ -526,33 +526,13 @@ import UIKit
         #expect(session.history.undoName == "Edit Stroke")
     }
 
-    /// Adding another effect while one's panel is open cancels that one, as on the Mac, and its panel gives way to the
-    /// new one's.
-    @Test func anotherEffectsPanelTakesOver() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        let stroke = try await effectEditor(for: .stroke, over: controller)
-        session.addEffect(.outerGlow)
-        let glow = try await effectEditor(for: .outerGlow, over: controller)
-        #expect(glow !== stroke)
-        #expect(session.activeLayer?.effects?.stroke == nil && session.activeLayer?.effects?.outerGlow != nil)
-        #expect(captions(of: glow) == ["Size", "Opacity"])
-        try press(UIKeyCommand.inputEscape, in: controller)
-        try await closes(controller)
-    }
-
-    /// Choosing the effect whose panel is open leaves it as it is; choosing one the layer has opens its panel without a
-    /// step, and Cancel leaves the effect as it was.
+    /// Choosing an effect the layer has opens its panel without a step, and Cancel leaves the effect as it was.
     @Test func choosingAnEffectTheLayerHasAddsNoStep() async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
         try add(.stroke, in: controller)
         let editor = try await effectEditor(for: .stroke, over: controller)
         try row("Size", in: editor).onChange(9)
-        let steps = session.history.undoCount
-        try add(.stroke, in: controller)
-        #expect(session.history.undoCount == steps && controller.presentedViewController === editor)
         try press("\r", in: controller)
         try await closes(controller)
 
@@ -576,21 +556,23 @@ import UIKit
         #expect(session.activeLayer?.effects == nil && session.effectsEditing == nil)
     }
 
-    /// Layer › Delete names the effect whose panel is open, and deleting it closes the panel.
-    @Test func deletingTheEffectClosesThePanel() async throws {
+    /// The Layer menu waits for the panel, as it does for an adjustment's editor: Delete, which would name the effect,
+    /// and Merge can't be chosen while it's open.
+    @Test func theLayerMenuWaitsForThePanel() async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
+        session.duplicateActiveLayer()
+        let layers = session.document?.layers
         try add(.stroke, in: controller)
         _ = try await effectEditor(for: .stroke, over: controller)
-        let layers = session.document?.layers.count
-        let delete = UICommand(title: "Delete Layer", action: #selector(EditorWindowController.deleteLayer(_:)))
-        let shown = try #require(delete.copy() as? UICommand)
-        controller.validate(shown)
-        #expect(shown.title == "Delete Stroke")
-        try #require(controller.canPerformAction(delete.action, withSender: delete))
-        controller.perform(delete.action, with: delete)
+        for action in [#selector(EditorWindowController.deleteLayer(_:)), #selector(EditorWindowController.mergeLayers(_:))] {
+            #expect(!controller.canPerformAction(action, withSender: nil), "\(action)")
+        }
+        #expect(!session.layersLookEditable && !session.canEditLayers)
+        try press(UIKeyCommand.inputEscape, in: controller)
         try await closes(controller)
-        #expect(session.activeLayer?.effects == nil && session.document?.layers.count == layers && session.effectsEditing == nil)
+        #expect(session.document?.layers == layers && session.canEditLayers)
+        #expect(controller.canPerformAction(#selector(EditorWindowController.mergeLayers(_:)), withSender: nil))
     }
 
     // MARK: Keys
@@ -626,9 +608,9 @@ import UIKit
                 places["field widths", default: []].insert(field.bounds.width.rounded())
             }
             for (column, at) in places { #expect(at.count == 1, "\(kind) \(column): \(at.sorted())") }
+            session.finishEffectsEditing(commit: false)
+            try await closes(controller)
         }
-        session.finishEffectsEditing(commit: false)
-        try await closes(controller)
     }
 
     /// A slider moved while its row's field has the keyboard shows its value in the field, and leaving the field
@@ -766,21 +748,8 @@ import UIKit
         try await closes(controller)
     }
 
-    /// Merging its layer away closes the panel, which has nothing left to edit.
-    @Test func mergingItsLayerAwayClosesThePanel() async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        try add(.stroke, in: controller)
-        _ = try await effectEditor(for: .stroke, over: controller)
-        let merge = #selector(EditorWindowController.mergeLayers(_:))
-        try #require(controller.canPerformAction(merge, withSender: nil))
-        controller.perform(merge, with: nil)
-        try await closes(controller)
-        #expect(session.effectsEditing == nil)
-    }
-
-    /// The panel keeps working while a crop, a transform or text is under way, as the Mac's does: its rows set the
-    /// effect, and its Cancel takes a new one away.
+    /// The panel keeps working beside a crop, as the Mac's does: its rows set the effect, and its Cancel takes a new
+    /// one away.
     @Test func itKeepsWorkingBesideACrop() async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
@@ -862,51 +831,6 @@ import UIKit
         #expect(size() == 10 && session.history.undoName == "Add Inner Glow")
         #expect(controller.presentedViewController === editor)
         #expect(try views(NumberField.self, in: row("Size", in: editor)).first?.field.text == "10")
-        try press(UIKeyCommand.inputEscape, in: controller)
-        try await closes(controller)
-    }
-
-    /// An effect edited in the Layers panel while a slider is held, as the project still lets it be, hidden with its
-    /// eye or dropped onto another layer, ends the drag first, as a Pencil stroke does, so it keeps a step of its own
-    /// rather than going into the drag's.
-    @Test(arguments: ["Hide Stroke", "Copy Stroke"])
-    func anEffectEditedInTheLayersPanelWhileASliderIsHeldKeepsItsOwnStep(_ edit: String) async throws {
-        let (window, controller, session) = try await shownWindow()
-        defer { window.isHidden = true }
-        let id = try #require(session.activeLayerID)
-        // A second layer, to drop the Stroke on.
-        session.duplicateActiveLayer()
-        let other = try #require(session.activeLayerID)
-        try #require(other != id)
-        session.selectLayers([id], primary: id)
-        try add(.stroke, in: controller)
-        let editor = try await effectEditor(for: .stroke, over: controller)
-        func size() -> CGFloat? { session.document?.layers.first { $0.id == id }?.effects?.stroke?.size }
-        let count = session.history.undoCount
-        let slider = try #require(views(UISlider.self, in: try row("Size", in: editor)).first)
-        try drag(slider, through: [12], holds: true)
-        let panel = try #require(views(LayersPanelView.self, in: controller.view).first)
-        if edit == "Hide Stroke" {
-            let eye = try #require(views(UIButton.self, in: try cell(for: id, in: panel)).first { $0.accessibilityLabel == edit })
-            #expect(eye.isEnabled)
-            eye.sendActions(for: .primaryActionTriggered)
-        } else {
-            let list = try #require(views(UICollectionView.self, in: panel).first)
-            let item = UIDragItem(itemProvider: NSItemProvider())
-            item.localObject = LayersPanelView.EffectDrag(layerID: id, kind: .stroke)
-            let drop = FakeDropSession(items: [item], at: try point(on: other, in: panel, list: list), in: list)
-            panel.collectionView(list, performDropWith: FakeDropCoordinator(session: drop))
-        }
-        slider.value = 13
-        slider.sendActions(for: .valueChanged)
-        slider.sendActions(for: .touchUpInside)
-        #expect(size() == 13 && controller.presentedViewController === editor)
-        #expect(session.history.undoCount == count + 3)
-        for (name, value) in [("Edit Stroke", 12.0), (edit, 12), ("Edit Stroke", 4)] {
-            #expect(session.history.undoName == name)
-            session.undo()
-            #expect(size() == CGFloat(value))
-        }
         try press(UIKeyCommand.inputEscape, in: controller)
         try await closes(controller)
     }
@@ -1180,8 +1104,7 @@ import UIKit
         #expect(try delete().accessibilityLabel == "Delete layer mask" && delete().accessibilityHint == nil)
     }
 
-    /// A double tap on an effect's row opens its panel rather than renaming the layer; one on another effect gives way
-    /// to that one's.
+    /// A double tap on an effect's row opens its panel rather than renaming the layer.
     @Test func aDoubleTapEdits() async throws {
         let (window, controller, session, _, cell, layer) = try await rowWithTwoEffects()
         defer { window.isHidden = true }
@@ -1190,9 +1113,6 @@ import UIKit
         #expect(session.effectsEditing == LayerEffectSelection(layerID: layer, kind: .stroke))
         _ = try await effectEditor(for: .stroke, over: controller)
         #expect(!(controller.presentedViewController is UIAlertController))
-        cell.doubleTap(at: effectPoint(1, in: cell))
-        _ = try await effectEditor(for: .shadow, over: controller)
-        #expect(session.document?.layers.first { $0.id == layer }?.effects?.stroke != nil)
         try press(UIKeyCommand.inputEscape, in: controller)
         try await closes(controller)
     }
@@ -1324,24 +1244,6 @@ import UIKit
         #expect(effects(copy)?.shadow?.distance == 42 && effects(copy)?.shadow == effects(source)?.shadow)
         #expect(session.history.undoName == "Copy Drop Shadow")
         #expect(session.selectedEffect == LayerEffectSelection(layerID: copy, kind: .shadow))
-    }
-
-    /// Dropped on a layer whose same effect's panel is open, the panel is OK'd first, so its Cancel can't take back the
-    /// copy, as on the Mac.
-    @Test func droppingOntoAnOpenEffectOKsItFirst() async throws {
-        let (window, controller, session, panel, list, source) = try await layersToDropOn()
-        defer { window.isHidden = true }
-        let copy = try #require(session.document?.layers.first { $0.id != source && !$0.isGroup && $0.asset != nil }?.id)
-        session.selectLayers([copy], primary: copy)
-        try add(.shadow, in: controller)
-        _ = try await effectEditor(for: .shadow, over: controller)
-        let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = LayersPanelView.EffectDrag(layerID: source, kind: .shadow)
-        let drop = FakeDropSession(items: [item], at: try point(on: copy, in: panel, list: list), in: list)
-        panel.collectionView(list, performDropWith: FakeDropCoordinator(session: drop))
-        try await closes(controller)
-        #expect(session.effectsEditing == nil)
-        #expect(session.document?.layers.first { $0.id == copy }?.effects?.shadow?.distance == 42)
     }
 }
 

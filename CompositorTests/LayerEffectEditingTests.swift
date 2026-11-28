@@ -55,8 +55,7 @@ import Testing
         #expect(session.activeLayer?.effects?.stroke == nil)
     }
 
-    /// An effect's editing ends when the effect goes, undone, with its color picker; it stays while the effect does, and
-    /// ends when the layer goes too.
+    /// An effect's editing ends when the effect goes, undone, with its color picker; it stays while the effect does.
     @Test func editingEndsWhenItsEffectGoes() throws {
         let session = try session()
         session.addEffect(.stroke)
@@ -68,11 +67,5 @@ import Testing
         try #require(session.activeLayer?.effects?.stroke == nil)
         session.endEffectsEditingIfGone()
         #expect(session.effectsEditing == nil && session.effectsEditingOriginal == nil && session.colorPicker == nil)
-
-        session.addEffect(.shadow)
-        session.deleteActiveLayer()
-        try #require(session.document?.layers.isEmpty == true)
-        session.endEffectsEditingIfGone()
-        #expect(session.effectsEditing == nil)
     }
 }

@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import Compositor
 
-/// A layer effect's panel undoes a slider's drag, or a color picked for the effect, in one step, an edit made meanwhile
-/// keeping its own, and nothing that ends the panel's editing leaves a drag holding Undo back.
+/// A layer effect's panel undoes a slider's drag, or a color picked for the effect, in one step, and nothing that ends
+/// the panel's editing leaves a drag holding Undo back. The panel holds the layers, so no other edit comes in between.
 @MainActor struct EffectUndoTests {
     /// A 200 × 100 document with one gray layer, active, in `session` or a new one.
     private func session(_ session: EditorSession? = nil) throws -> EditorSession {
@@ -29,6 +29,15 @@ import Testing
             session.colorPicker?.hsb.setRGB(color)
             session.previewEffectColor()
         }
+    }
+
+    /// Applies a crop, the edit that can still come in beside the open panel and its picker: the Crop tool can be
+    /// chosen beside it, as Image Size, Canvas Size and Trim can run beside it.
+    private func crop(_ session: EditorSession) async {
+        session.selectTool(.crop)
+        session.cropRect = CGRect(x: 0, y: 0, width: 100, height: 50)
+        await session.commitCrop()
+        session.selectTool(.idle)
     }
 
     /// A drag of Inner Glow's Size slider sets the size many times a second; the drag is one step, and one Undo puts
@@ -119,21 +128,22 @@ import Testing
 
     /// An edit made beside the open picker isn't folded into the picking's step: the picking before it and the picking
     /// after it are a step each.
-    @Test func anEditBesideThePickerKeepsItsOwnStep() throws {
+    @Test func anEditBesideThePickerKeepsItsOwnStep() async throws {
         let session = try session()
         session.addEffect(.stroke)
         session.openEffectColorPicker(.stroke)
         pick(session, Array(blues[..<10]))
-        session.setLayerOpacity(0.5)
+        await crop(session)
+        #expect(session.colorPicker != nil)
         pick(session, Array(blues[10...]))
         session.closeColorPicker(commit: true)
         #expect(session.history.undoName == "Edit Stroke")
         session.undo()
         #expect(stroke(session)?.color == blues[9])
-        #expect(session.activeLayer?.opacity == 0.5)
-        #expect(session.history.undoName == "Layer Opacity")
+        #expect(session.document?.size == CGSize(width: 100, height: 50))
+        #expect(session.history.undoName == "Crop")
         session.undo()
-        #expect(session.activeLayer?.opacity == 1)
+        #expect(session.document?.size == CGSize(width: 200, height: 100))
         #expect(session.history.undoName == "Edit Stroke")
         session.undo()
         #expect(stroke(session)?.color == .white)
@@ -160,12 +170,12 @@ import Testing
 
     /// Cancel puts back the color the effect had before the picking, through an Undo that left that color alone; once
     /// Undo has taken the effect back to a color from before the picking, Cancel leaves it there and Redo stays.
-    @Test func cancelAfterAnUndoPutsBackOnlyWhatThePickingDid() throws {
+    @Test func cancelAfterAnUndoPutsBackOnlyWhatThePickingDid() async throws {
         let session = try session()
         session.addEffect(.stroke)
         session.openEffectColorPicker(.stroke)
         pick(session, blues)
-        session.setLayerOpacity(0.5)
+        await crop(session)
         session.undo()
         #expect(stroke(session)?.color == blues.last)
         session.closeColorPicker(commit: false)
@@ -218,19 +228,19 @@ import Testing
 
     /// So too with an edit made beside the picker in between, the picking a step before it and a step after it: an Undo
     /// of the step after it leaves Cancel putting back the color from before the whole picking.
-    @Test func cancelAfterAnUndoOfThePickingsLaterStepPutsBackTheColorFromBeforeIt() throws {
+    @Test func cancelAfterAnUndoOfThePickingsLaterStepPutsBackTheColorFromBeforeIt() async throws {
         let session = try session()
         session.addEffect(.stroke)
         session.openEffectColorPicker(.stroke)
         pick(session, Array(blues[..<10]))
-        session.setLayerOpacity(0.5)
+        await crop(session)
         pick(session, Array(blues[10...]))
         session.undo()
         #expect(stroke(session)?.color == blues[9])
         #expect(session.colorPicker?.color == blues[9])
         session.closeColorPicker(commit: false)
         #expect(stroke(session)?.color == .white)
-        #expect(session.activeLayer?.opacity == 0.5)
+        #expect(session.document?.size == CGSize(width: 100, height: 50))
     }
 
     /// An effect's color can be finer than the picker's 8-bit steps, as in a project written by hand or by a script. The
@@ -274,13 +284,12 @@ import Testing
 
     /// What ends a drag in an effect's panel from outside the drag itself.
     enum WayOut: String, CaseIterable {
-        case ok, cancel, effectRemoved, layerDeleted, anotherEffectAdded, anotherEffectOpened, settled, settledWhileBusy, saved
+        case ok, cancel, settled, settledWhileBusy, saved
     }
 
     /// Everything that ends an effect's editing ends a drag still held in its panel, so Undo isn't left waiting for it:
-    /// OK, Cancel (the drag a step of its own before Cancel's), the effect removed, or gone with its layer, another
-    /// effect added or opened, settling the project for Quit or closing it, which cancels the panel, or leaves it open
-    /// while the project is busy, and saving it.
+    /// OK, Cancel (the drag a step of its own before Cancel's), settling the project for Quit or closing it, which
+    /// cancels the panel, or leaves it open while the project is busy, and saving it.
     @Test(arguments: WayOut.allCases) func everyWayOutEndsADrag(_ wayOut: WayOut) async throws {
         let workspace = ProjectWorkspace()
         let session = try session(workspace.current.session)
@@ -298,12 +307,6 @@ import Testing
         switch wayOut {
         case .ok: session.finishEffectsEditing(commit: true)
         case .cancel: session.finishEffectsEditing(commit: false)
-        case .effectRemoved: session.removeSelectedEffect()
-        case .layerDeleted:
-            session.deleteActiveLayer()
-            session.endEffectsEditingIfGone()
-        case .anotherEffectAdded: session.addEffect(.innerGlow)
-        case .anotherEffectOpened: session.selectEffect(.shadow, on: id, editing: true)
         case .settled: await session.settlePendingEdits()
         case .settledWhileBusy:
             session.isProjectBusy = true
@@ -323,163 +326,17 @@ import Testing
             #expect(session.history.undoName == "Edit Stroke")
             session.undo()
             #expect(stroke(session)?.size == 4)
-        case .cancel, .settled, .effectRemoved:
-            #expect(session.history.undoName == (wayOut == .effectRemoved ? "Remove Stroke" : "Cancel Stroke"))
+        case .cancel, .settled:
+            #expect(session.history.undoName == "Cancel Stroke")
             session.undo()
             #expect(stroke(session)?.size == 12)
             #expect(session.history.undoName == "Edit Stroke")
             session.undo()
             #expect(stroke(session)?.size == 4)
-        case .layerDeleted:
-            // The deletion goes into the drag's step, as it does into Layer Opacity's: one Undo brings the layer back
-            // as it was before the drag.
-            #expect(session.effectsEditing == nil)
-            #expect(session.history.undoName == "Edit Stroke")
-            session.undo()
-            #expect(session.activeLayerID == id)
-            #expect(stroke(session)?.size == 4)
-        case .anotherEffectAdded, .anotherEffectOpened:
-            #expect(session.history.undoName == (wayOut == .anotherEffectAdded ? "Add Inner Glow" : "Cancel Stroke"))
-            #expect(session.effectsEditing?.kind == (wayOut == .anotherEffectAdded ? .innerGlow : .shadow))
         }
     }
 
-    /// A drag in an effect's panel and a drag of Layer Opacity are a step each, whichever starts while the other is held.
-    @Test func effectAndOpacityDragsKeepTheirOwnSteps() throws {
-        let session = try session()
-        session.addEffect(.stroke)
-        let count = session.history.undoCount
-        session.beginOpacityEdit()
-        session.setLayerOpacity(0.5)
-        session.setLayerOpacity(0.4)
-        session.beginEffectsChange()
-        session.changeEffects { $0.stroke?.size = 12 }
-        session.changeEffects { $0.stroke?.size = 13 }
-        session.finishEffectsChange()
-        session.finishOpacityEdit()
-        session.beginEffectsChange()
-        session.changeEffects { $0.stroke?.size = 14 }
-        session.changeEffects { $0.stroke?.size = 15 }
-        session.beginOpacityEdit()
-        session.setLayerOpacity(0.3)
-        session.setLayerOpacity(0.2)
-        session.finishOpacityEdit()
-        session.finishEffectsChange()
-        #expect(session.history.undoCount == count + 4)
-        for (name, size, opacity) in [("Layer Opacity", 15.0, 0.4), ("Edit Stroke", 13, 0.4), ("Edit Stroke", 4, 0.4),
-                                      ("Layer Opacity", 4, 1)] {
-            #expect(session.history.undoName == name)
-            session.undo()
-            #expect(stroke(session)?.size == CGFloat(size))
-            #expect(session.activeLayer?.opacity == opacity)
-        }
-    }
-
-    /// An edit made while a drag in an effect's panel is held, on the canvas beside the panel, from the keyboard or in
-    /// the Layers panel, which the iPad's effect panel leaves free, and the step it makes.
-    enum EditMeanwhile: String, CaseIterable {
-        case brushStroke = "Brush Stroke", smudge = "Smudge", gradient = "Gradient", fill = "Fill"
-        case blendMode = "Layer Blend Mode", hide = "Hide Stroke", copy = "Copy Stroke", add = "Add Inner Glow"
-    }
-
-    /// An edit made while a drag in an effect's panel is held ends the drag first, as it does Layer Opacity's, so it's
-    /// a step of its own rather than going into the drag's.
-    @Test(arguments: EditMeanwhile.allCases) func anEditMeanwhileKeepsItsOwnStep(_ edit: EditMeanwhile) async throws {
-        let session = try session()
-        let id = try #require(session.activeLayerID)
-        // A second layer, to copy the Stroke to.
-        session.insert(try #require(session.activeLayer?.asset))
-        let other = try #require(session.activeLayerID)
-        session.selectLayer(id)
-        session.selectTool(edit == .smudge ? .blur : edit == .gradient ? .gradient : .brush)
-        session.blurMode = .smudge
-        session.addEffect(.stroke)
-        let count = session.history.undoCount
-        session.beginEffectsChange()
-        session.changeEffects { $0.stroke?.size = 12 }
-        switch edit {
-        case .brushStroke, .smudge:
-            session.beginBrush(at: CGPoint(x: 20, y: 40))
-            session.continueBrush(at: CGPoint(x: 120, y: 40))
-            #expect(session.finishBrushImmediately())
-        case .gradient:
-            session.beginGradient(at: CGPoint(x: 20, y: 40))
-            session.moveGradient(end: CGPoint(x: 120, y: 40))
-            session.endGradientDrag()
-            await session.commitGradient()
-        case .fill: await session.fillSelection(with: .foreground)
-        case .blendMode: session.cycleBlendMode(forward: true)
-        case .hide: session.toggleEffect(.stroke, on: id)
-        case .copy: session.copyEffect(.stroke, from: id, to: other)
-        case .add: session.addEffect(.innerGlow)
-        }
-        session.changeEffects { $0.stroke?.size = 13 }
-        session.finishEffectsChange()
-        #expect(session.history.undoCount == count + 3)
-        // Another effect added cancels the panel, the drag a step of its own before Cancel's, which takes off the
-        // Stroke added in it, so the rest of the drag sets nothing.
-        let steps: [(String, CGFloat?)] = edit == .add
-            ? [(edit.rawValue, nil), ("Cancel Stroke", 12), ("Edit Stroke", 4)]
-            : [("Edit Stroke", 12), (edit.rawValue, 12), ("Edit Stroke", 4)]
-        for (name, size) in steps {
-            #expect(session.history.undoName == name)
-            session.undo()
-            #expect(session.document?.layers.first { $0.id == id }?.effects?.stroke?.size == size)
-        }
-    }
-
-    /// A crop, a transform, text or a gradient waiting for Apply, which the effect's panel works beside, and the step it
-    /// makes once it's applied.
-    enum CanvasEdit: String, CaseIterable {
-        case crop = "Crop", transform = "Transform Layer", text = "New Text Layer", gradient = "Gradient"
-    }
-
-    /// A drag in the effect's panel is one step beside a crop, a transform, text or a gradient waiting for Apply too,
-    /// which the panel works beside; the canvas's edit applied while the drag is held ends the drag first, so each keeps
-    /// a step of its own.
-    @Test(arguments: CanvasEdit.allCases) func aCanvasEditAppliedMeanwhileKeepsItsOwnStep(_ edit: CanvasEdit) async throws {
-        let session = try session()
-        let id = try #require(session.activeLayerID)
-        func size() -> CGFloat? { session.document?.layers.first { $0.id == id }?.effects?.stroke?.size }
-        session.addEffect(.stroke)
-        switch edit {
-        case .crop:
-            session.selectTool(.crop)
-            session.cropRect = CGRect(x: 0, y: 0, width: 100, height: 50)
-        case .transform: session.transformCommand()
-        case .text:
-            session.selectTool(.type)
-            session.beginText(at: CGPoint(x: 10, y: 10), newLayer: true)
-            session.textDraft?.style.content = "Text"
-        case .gradient:
-            session.selectTool(.gradient)
-            session.beginGradient(at: CGPoint(x: 20, y: 40))
-            session.moveGradient(end: CGPoint(x: 120, y: 40))
-            session.endGradientDrag()
-        }
-        let count = session.history.undoCount
-        session.beginEffectsChange()
-        session.changeEffects { $0.stroke?.size = 12 }
-        session.changeEffects { $0.stroke?.size = 13 }
-        switch edit {
-        case .crop: await session.commitCrop()
-        case .transform:
-            session.transformEdit?.draft.origin.x += 20
-            session.commitTransform()
-        case .text: #expect(session.finishText())
-        case .gradient: await session.commitGradient()
-        }
-        session.changeEffects { $0.stroke?.size = 14 }
-        session.finishEffectsChange()
-        #expect(session.history.undoCount == count + 3)
-        for (name, value) in [("Edit Stroke", 13.0), (edit.rawValue, 13), ("Edit Stroke", 4)] {
-            #expect(session.history.undoName == name)
-            session.undo()
-            #expect(size() == CGFloat(value))
-        }
-    }
-
-    /// Layer Opacity's drag is ended the same way: a brush stroke made while it's held is a step of its own.
+    /// An edit made while Layer Opacity's drag is held ends the drag first: a brush stroke is a step of its own.
     @Test func aBrushStrokeWhileOpacityIsDraggedKeepsItsOwnStep() throws {
         let session = try session()
         session.selectTool(.brush)

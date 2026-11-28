@@ -35,9 +35,6 @@ extension EditorSession {
             }
             lifted = pixels
         } catch { brushError = error.localizedDescription; return }
-        // OK the effect panel first, keeping what it shows: Cancel puts back the project as it is here, so edits made
-        // in the panel during the transform would be lost with it.
-        finishEffectsEditing(commit: true)
         guard let before = document else { return }
         let beforeActive = activeLayerID
         // Outer edit: closed by commitTransform (merge) or cancelTransform (restore).

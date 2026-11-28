@@ -55,8 +55,8 @@ import Testing
     }
 
     /// An effect's panel left open used to have its changes saved on Quit though they were never OK'd; quitting
-    /// cancels it as its Cancel button would, so a new Stroke comes off again and a Drop Shadow keeps its distance, even
-    /// with Color Range open beside the panel, which keeps layers from being edited until it's closed.
+    /// cancels it as its Cancel button would, so a new Stroke comes off again and a Drop Shadow keeps its distance,
+    /// though the open panel keeps layers from being edited until it's closed.
     @Test func quittingCancelsAnOpenEffectsPanel() async throws {
         let workspace = ProjectWorkspace()
         let session = workspace.current.session
@@ -65,9 +65,8 @@ import Testing
         let id = try #require(session.activeLayerID)
         func saved() -> LayerEffects? { session.projectSnapshot()?.manifest.layers.first { $0.id == id }?.effects }
         session.addEffect(.stroke)
-        session.beginColorRange()
         #expect(saved()?.stroke != nil)
-        #expect(session.colorRange != nil)
+        #expect(!session.canEditLayers)
         await session.settlePendingEdits()
         #expect(session.effectsEditing == nil)
         #expect(saved() == nil)
