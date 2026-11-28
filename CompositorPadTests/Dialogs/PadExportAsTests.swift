@@ -304,6 +304,94 @@ import UIKit
         #expect(showsLabel("Brighter than white kept · Transparency kept", in: dialog))
     }
 
+    // MARK: CMYK
+
+    /// Restores the CMYK profile last chosen, which these tests set.
+    private func keepingTheProfile(_ work: () async throws -> Void) async throws {
+        let defaults = UserDefaults.standard, saved = defaults.object(forKey: "cmykProfile")
+        defer { defaults.set(saved, forKey: "cmykProfile") }
+        try await work()
+    }
+
+    /// The color model of the image in `data`.
+    private func colorModel(of data: Data) throws -> String? {
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        return properties[kCGImagePropertyColorModel] as? String
+    }
+
+    /// Chooses RGB or CMYK from the Color menu.
+    private func chooseColor(_ title: String, in dialog: ExportAsController) throws {
+        let menu = try #require(views(PopUpButton.self, in: dialog.view).first { $0.accessibilityLabel == "Color" })
+        try #require(shows(menu))
+        let items = try #require(menu.menu).children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { $0 as? UIAction }
+        #expect(items.map(\.title) == ["RGB", "CMYK"])
+        try #require(items.first { $0.title == title }).performWithSender(nil, target: nil)
+    }
+
+    /// JPEG, TIFF and PDF can be written in a printer's inks, through the profile chosen, macOS's and iPadOS's own
+    /// Generic CMYK to begin with, as on the Mac; RGB each time the dialog opens. In CMYK a TIFF fills its transparent
+    /// areas, as ink has none; PNG has no choice.
+    @Test func cmykWritesAPrintersInks() async throws {
+        try await keepingTheProfile {
+            UserDefaults.standard.removeObject(forKey: "cmykProfile")
+            let dialog = try await dialog(.jpeg)
+            #expect(dialog.profile?.name == "Generic CMYK Profile" && !dialog.wantsCMYK)
+            #expect(try colorModel(of: try #require(dialog.result?.data)) == "RGB" && !shows(dialog.loadProfileButton))
+            try chooseColor("CMYK", in: dialog)
+            await dialog.encoding?.value
+            #expect(try colorModel(of: try #require(dialog.result?.data)) == "CMYK")
+            #expect(showsLabel("CMYK – Generic CMYK Profile", in: dialog) && shows(dialog.loadProfileButton))
+
+            try choose(.tiff, in: dialog)
+            await dialog.encoding?.value
+            #expect(try colorModel(of: try #require(dialog.result?.data)) == "CMYK")
+            #expect(shows(try #require(views(UIColorWell.self, in: dialog.view).first)))
+            try choose(.pdf, in: dialog)
+            await dialog.encoding?.value
+            #expect(dialog.settings.cmyk?.name == "Generic CMYK Profile" && dialog.result?.data.starts(with: Array("%PDF".utf8)) == true)
+            try choose(.png, in: dialog)
+            #expect(dialog.settings.cmyk == nil && !showsLabel("CMYK – Generic CMYK Profile", in: dialog))
+            #expect(views(PopUpButton.self, in: dialog.view).first { $0.accessibilityLabel == "Color" }.map(shows) == false)
+
+            try choose(.jpeg, in: dialog)
+            try chooseColor("RGB", in: dialog)
+            await dialog.encoding?.value
+            #expect(try colorModel(of: try #require(dialog.result?.data)) == "RGB" && showsLabel("sRGB", in: dialog))
+        }
+    }
+
+    /// Load Profile… opens Files on the ICC profiles; the one picked is kept and chosen, for this export and the next.
+    @Test func loadProfileTakesThePrintersProfile() async throws {
+        try await keepingTheProfile {
+            let (window, controller, tab) = try await shownWindow()
+            defer { window.isHidden = true }
+            tab.exportedFormat = .jpeg
+            let dialog = try await exportAs(in: controller)
+            try chooseColor("CMYK", in: dialog)
+            dialog.loadProfileButton.sendActions(for: .primaryActionTriggered)
+            try await eventually { (dialog.presentedViewController as? UIDocumentPickerViewController)?.isBeingPresented == false }
+            let picker = try #require(dialog.presentedViewController as? UIDocumentPickerViewController)
+            picker.dismiss(animated: false)
+            try await eventually { dialog.presentedViewController == nil }
+
+            let generic = try #require(CMYK.generic)
+            let url = FileManager.default.temporaryDirectory.appending(path: "Test Press \(UUID().uuidString).icc")
+            try generic.data.write(to: url)
+            let kept = CMYK.loadedFolder.appending(path: url.lastPathComponent)
+            defer { for file in [url, kept] { try? FileManager.default.removeItem(at: file) } }
+            dialog.documentPicker(picker, didPickDocumentsAt: [url])
+            let name = url.deletingPathExtension().lastPathComponent
+            #expect(dialog.profile?.name == name && tab.session.proofProfile?.name == name && CMYK.chosen?.name == name)
+            #expect(dialog.settings.cmyk?.name == name && showsLabel("CMYK – \(name)", in: dialog))
+            await dialog.encoding?.value
+            #expect(dialog.isReady)
+            dialog.cancel()
+            try await eventually { controller.presentedViewController == nil }
+            for tab in controller.tabs { await tab.close() }
+        }
+    }
+
     // MARK: The window
 
     private func eventually(_ condition: () -> Bool) async throws {

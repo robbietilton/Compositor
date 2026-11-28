@@ -1,11 +1,12 @@
 import UIKit
+import UniformTypeIdentifiers
 
 /// File › Export As…, as the Mac's sheet: the flattened canvas in a format and at a size, as it will be written, to look
 /// over up to 800% before exporting. JPEG and PNG side by side, the other formats in a menu beside them. Handed the image
 /// `encoded` already, it opens with it and its settings, ready to export. Export… offers the file in the share sheet
 /// `share` makes of it and its format, which the dialog shows over itself from the button: whoever makes it sees to what
 /// sharing the file does, and a sheet put away leaves the dialog as it was, to export again. `cancelled` hears Cancel.
-final class ExportAsController: UIViewController, UIScrollViewDelegate {
+final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocumentPickerDelegate {
     /// JPEG's quality from the last export, which the next one starts from, as on the Mac.
     static let qualityKey = "jpegExportQuality"
     /// The zooms the buttons and the View menu step through, as the Mac's preview has them. 1 is 100%: one pixel of the
@@ -105,6 +106,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         var sixteenBit = false
         /// Channel Pack's red, green, blue and alpha, in that order.
         var channels: [ChannelPack.Source] = []
+        /// In this CMYK profile's inks, for print (JPEG, TIFF and PDF); nil for RGB.
+        var cmyk: CMYKProfile?
 
         /// `format`, with the options the next export starts from, at `raster`'s size.
         init(format: ExportFormat, options: JPEGOptions = ExportAsController.startingOptions, raster: ExportRaster) {
@@ -120,6 +123,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
             var settings = self
             settings.sixteenBit = sixteenBit && format == .png && sources.hasDeep
             if format != .channelPack { settings.channels = [] }
+            if !format.takesCMYK { settings.cmyk = nil }
             return settings
         }
     }
@@ -155,17 +159,23 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
             : settings.sixteenBit ? try await sources.deepRaster() : sources.raster
         let sized = try await exporter.resized(source, width: settings.width, height: settings.height)
         if settings.format == .jpeg {
-            let encoded = try await exporter.jpeg(sized, options: options, progress: progress)
+            let encoded = try await exporter.jpeg(sized, options: options, cmyk: settings.cmyk, progress: progress)
             return Encoded(settings: settings, data: encoded.data, preview: encoded.preview)
         }
         progress?(.encoding)
         let data: Data, preview: CGImage
         switch settings.format {
-        case .tiff: (data, preview) = try await exporter.tiffData(sized)
+        case .tiff:
+            let matte = CGColor(srgbRed: options.red, green: options.green, blue: options.blue, alpha: 1)
+            (data, preview) = try await exporter.tiffData(sized, cmyk: settings.cmyk, matte: matte)
         case .pdf:
             let background = CGColor(srgbRed: options.red, green: options.green, blue: options.blue, alpha: 1)
-            data = try await exporter.pdfData(sized, background: background)
-            preview = try await exporter.flattened(sized, over: background)
+            data = try await exporter.pdfData(sized, background: background, cmyk: settings.cmyk)
+            if let cmyk = settings.cmyk {
+                preview = try CMYK.convert(sized.image, to: cmyk, over: background)
+            } else {
+                preview = try await exporter.flattened(sized, over: background)
+            }
         // Shown as everything is, brighter than white as white.
         case .exr: (data, preview) = (try await exporter.exrData(sized), try DeepLayer.dithered(sized.image))
         default: (data, preview) = (try await exporter.pngData(sized), sized.image)
@@ -175,6 +185,13 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
 
     let sources: Sources
     var raster: ExportRaster { sources.raster }
+    /// The project's editor, whose View › CMYK › Profile CMYK goes through, as on the Mac; without one, the profile
+    /// last chosen.
+    private weak var session: EditorSession?
+    /// CMYK for print, through `profile`: off each time, as most exports are for screens.
+    private(set) var wantsCMYK = false
+    /// The CMYK profile, as View › CMYK › Profile sets it, or as Load Profile… here does.
+    var profile: CMYKProfile? { session?.proofProfile ?? CMYK.chosen }
     private let share: (Data, ExportFormat) -> UIViewController?
     private let cancelled: () -> Void
     /// The settings as chosen, some of which the format may not read.
@@ -227,6 +244,9 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
     private let status = OptionControls.caption("")
     private lazy var sixteenBit = OptionControls.checkbox("16 bits per channel") { [weak self] on in self?.chooseSixteenBit(on) }
     private let changes = OptionControls.caption("", color: .secondaryLabel)
+    /// RGB or CMYK: one small menu, as few need CMYK.
+    private let colorButton = PopUpButton()
+    private(set) lazy var loadProfileButton = OptionControls.button("Load Profile…") { [weak self] in self?.loadProfile() }
     /// Channel Pack's red, green, blue and alpha, each a menu of the layers and black and white.
     private let channelButtons: [UIButton] = ChannelPack.Channel.allCases.map { channel in
         let button = PopUpButton()
@@ -235,16 +255,17 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
                        hint: "Shows the layers.")
         return button
     }
-    private var sizeRow = UIView(), qualityRow = UIView(), depthRow = UIView(), changesRow = UIView(), channelRows: [UIView] = [],
-                backgroundRow = UIView(), pageRow = UIView()
+    private var sizeRow = UIView(), qualityRow = UIView(), depthRow = UIView(), changesRow = UIView(), colorRow = UIView(),
+                channelRows: [UIView] = [], backgroundRow = UIView(), pageRow = UIView()
     private lazy var fitButton = OptionControls.button("Fit") { [weak self] in self?.fitCanvas(nil) }
     private lazy var zoomInButton = OptionControls.button(symbol: "plus.magnifyingglass", label: "Zoom In") { [weak self] in self?.zoomIn(nil) }
     private lazy var zoomOutButton = OptionControls.button(symbol: "minus.magnifyingglass", label: "Zoom Out") { [weak self] in self?.zoomOut(nil) }
     private lazy var exportButton = OptionControls.button("Export…", prominent: true) { [weak self] in self?.export() }
 
-    init(sources: Sources, format: ExportFormat, encoded: Encoded? = nil,
+    init(sources: Sources, session: EditorSession? = nil, format: ExportFormat, encoded: Encoded? = nil,
          share: @escaping (Data, ExportFormat) -> UIViewController?, cancelled: @escaping () -> Void) {
         self.sources = sources
+        self.session = session
         self.share = share
         self.cancelled = cancelled
         chosen = sources.startingSettings(format)
@@ -306,7 +327,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         preview.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         // The settings, captions in a column as the Mac's grid has them; each format shows the rows it reads.
-        let captions = ["Format", "Size", "Background", "Page", "Depth", "Changes"].map { OptionControls.caption($0) }
+        let captions = ["Format", "Size", "Background", "Page", "Depth", "Changes", "Color"].map { OptionControls.caption($0) }
         let channelCaptions = ChannelPack.Channel.allCases.map { OptionControls.caption($0.rawValue) }
         let formats = sources.formats
         moreButton.setHelp("Other formats: TIFF and PDF" + (formats.contains(.exr) ? ", EXR to keep light brighter than white" : "")
@@ -343,9 +364,15 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         changes.text = sources.snapshot.flatMap { PSDWriter.summary(PSDWriter.notes(for: $0)) }
         changesRow = OptionControls.row([captions[5], changes], spacing: 12)
         (changesRow as? UIStackView)?.alignment = .firstBaseline
+        colorButton.accessibilityLabel = "Color"
+        colorButton.setHelp("CMYK writes a printer's inks through the profile in View › CMYK › Profile", hint: "Shows RGB and CMYK.")
+        colorButton.onChoose = { [weak self] choice in self?.chooseCMYK(choice == "CMYK") }
+        loadProfileButton.setHelp("Use a CMYK ICC profile, such as the one your printer gave you", hint: "Opens the files to choose a profile.")
+        colorRow = OptionControls.row([captions[6], colorButton, loadProfileButton, UIView()], spacing: 12)
+        (colorRow as? UIStackView)?.setCustomSpacing(10, after: colorButton)
         channelRows = zip(channelCaptions, channelButtons).map { OptionControls.row([$0, $1, UIView()], spacing: 12) }
         SliderField.alignCaptions([quality], with: captions + channelCaptions)
-        let settingsRows = UIStackView(arrangedSubviews: [formatRow, sizeRow, changesRow, qualityRow, depthRow] + channelRows
+        let settingsRows = UIStackView(arrangedSubviews: [formatRow, sizeRow, changesRow, qualityRow, depthRow, colorRow] + channelRows
                                        + [backgroundRow, pageRow])
         settingsRows.axis = .vertical
         settingsRows.spacing = 12
@@ -476,6 +503,35 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         encode()
     }
 
+    /// CMYK through the profile, or RGB.
+    func chooseCMYK(_ on: Bool) {
+        wantsCMYK = on
+        chosen.cmyk = on ? profile : nil
+        if settings != result?.settings { encode() } else { refresh() }
+    }
+
+    /// Load Profile…: a CMYK ICC profile from Files, such as the one a printer gave, as on the Mac.
+    func loadProfile() {
+        guard presentedViewController == nil else { return }
+        let types = ["icc", "icm"].map { UTType(filenameExtension: $0) ?? .data }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        do {
+            let loaded = try CMYK.load(url)
+            session?.proofProfile = loaded
+            chosen.cmyk = wantsCMYK ? loaded : nil
+            encode()
+        } catch {
+            failure = error.localizedDescription
+            refresh()
+        }
+    }
+
     /// Fills Channel Pack's `channel` from `source`.
     func choose(_ source: ChannelPack.Source, for channel: ChannelPack.Channel) {
         guard let index = ChannelPack.Channel.allCases.firstIndex(of: channel), chosen.channels.count == 4,
@@ -552,18 +608,22 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         qualityRow.isHidden = format != .jpeg
         depthRow.isHidden = format != .png || !sources.hasDeep
         sixteenBit.isSelected = chosen.sixteenBit
+        colorRow.isHidden = !format.takesCMYK
+        colorButton.show([["RGB", "CMYK"]], chosen: wantsCMYK ? "CMYK" : "RGB")
+        loadProfileButton.isHidden = !wantsCMYK
         for (index, row) in channelRows.enumerated() {
             row.isHidden = format != .channelPack
             if format == .channelPack { showChannel(index) }
         }
-        // JPEG has no transparency, and a PDF's page shows through it, so both fill it with a color.
-        backgroundRow.isHidden = format != .jpeg && format != .pdf
+        // JPEG has no transparency, a PDF's page shows through it, and ink has none either, so they fill it with a color.
+        backgroundRow.isHidden = format != .jpeg && format != .pdf && !(format == .tiff && wantsCMYK)
         pageRow.isHidden = format != .pdf
         pageSize.text = page
         summary.text = switch format {
         case .psd: "Layers, folders and masks kept · sRGB"
         case .channelPack: "Each channel from a layer, read as grayscale · PNG"
         case .exr: "Brighter than white kept · Transparency kept"
+        case _ where format.takesCMYK && wantsCMYK: "CMYK – \(profile?.name ?? "No profile")"
         case .png, .tiff: "Transparency kept · sRGB"
         default: "sRGB"
         }
@@ -674,4 +734,9 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         zoomInButton.isEnabled = Self.steps.contains { $0 > zoom * 1.001 }
         zoomOutButton.isEnabled = Self.steps.contains { $0 < zoom * 0.999 }
     }
+}
+
+extension ExportFormat {
+    /// Whether it can be written in a printer's inks: JPEG, TIFF and PDF.
+    var takesCMYK: Bool { self == .jpeg || self == .tiff || self == .pdf }
 }

@@ -1193,7 +1193,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                     dialogSession = session
                     // Once the dialog has gone, however it goes, the canvas has the keyboard again, which UIKit gives
                     // back to nothing once a share sheet has been over the dialog.
-                    let dialog = ExportAsController(sources: sources, format: format, encoded: encoded) { [weak self] data, format in
+                    let dialog = ExportAsController(sources: sources, session: session, format: format, encoded: encoded) { [weak self] data, format in
                         // Export…: the file, offered over the dialog. Shared, the dialog goes with the share sheet, as the
                         // Mac's goes once the file is saved; put away, the sheet leaves the dialog, to export again. The
                         // format is the one Export As opens on next, as on the Mac, once it's chosen.
