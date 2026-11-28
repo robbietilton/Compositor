@@ -1563,6 +1563,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             if (sender as? UIKeyCommand)?.modifierFlags.contains(.command) == true {
                 return session.selection?.isEmpty == false && session.lassoDraft == nil
             }
+            // Option moves a copy of the layer, with the Move tool only.
+            if (sender as? UIKeyCommand)?.modifierFlags.contains(.alternate) == true { return session.tool == .move }
             return session.tool == .move || (session.tool.isSelectionTool && session.selection?.isEmpty == false && session.lassoDraft == nil)
         default: return super.canPerformAction(action, withSender: sender)
         }
@@ -1760,8 +1762,10 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         ]
         let arrows: [UIKeyCommand] = [("Left", UIKeyCommand.inputLeftArrow), ("Right", UIKeyCommand.inputRightArrow),
                                       ("Up", UIKeyCommand.inputUpArrow), ("Down", UIKeyCommand.inputDownArrow)].flatMap { name, arrow in
+            // Option moves a copy of the layer, as on the Mac, whose list of keys doesn't name it.
             [([], "Nudge \(name) 1 px"), (.shift, "Nudge \(name) 10 px"), (.command, "Move selected pixels \(name) 1 px"),
-             ([.command, .shift], "Move selected pixels \(name) 10 px")].map { (flags: UIKeyModifierFlags, title: String) in
+             ([.command, .shift], "Move selected pixels \(name) 10 px"), (.alternate, ""),
+             ([.alternate, .shift], "")].map { (flags: UIKeyModifierFlags, title: String) in
                 UIKeyCommand(title: title, action: #selector(arrowKey(_:)), input: arrow, modifierFlags: flags)
             }
         }
@@ -1888,6 +1892,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         let dx = arrow == UIKeyCommand.inputLeftArrow ? -step : arrow == UIKeyCommand.inputRightArrow ? step : 0
         let dy = arrow == UIKeyCommand.inputUpArrow ? -step : arrow == UIKeyCommand.inputDownArrow ? step : 0
         if command.modifierFlags.contains(.command) { Task { await session.nudgePixels(dx: dx, dy: dy) } }
+        else if command.modifierFlags.contains(.alternate) { session.duplicateAndNudgeLayer(dx: dx, dy: dy) }
         else if session.tool.isSelectionTool { session.nudgeSelection(dx: dx, dy: dy) }
         else { session.nudgeLayer(dx: dx, dy: dy) }
     }

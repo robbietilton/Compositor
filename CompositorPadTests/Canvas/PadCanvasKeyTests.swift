@@ -442,6 +442,37 @@ import UIKit
         #expect(tab.canvas.overlayView.brushCursor != nil)
     }
 
+    // MARK: Arrows
+
+    /// With the Move tool, Option and an arrow moves a copy of the layer 1 px, or 10 px with Shift, leaving the layer
+    /// where it was, as one step to undo, as on the Mac since 1.6.12. With a selection tool they don't.
+    @Test func optionArrowMovesACopyOfTheLayer() throws {
+        let (controller, tab) = try window()
+        let session = tab.session
+        let original = try #require(session.activeLayerID)
+        let origin = session.editedTransform(for: try #require(session.activeLayer)).origin
+        session.selectTool(.move)
+        let undoCount = session.history.undoCount, count = try #require(session.document?.layers.count)
+
+        press(try command(UIKeyCommand.inputRightArrow, .alternate, in: controller), in: controller)
+        #expect(session.document?.layers.count == count + 1)
+        let copy = try #require(session.activeLayerID)
+        #expect(copy != original)
+        #expect(session.editedTransform(for: try #require(session.activeLayer)).origin == CGPoint(x: origin.x + 1, y: origin.y))
+        let kept = try #require(session.document?.layers.first { $0.id == original })
+        #expect(session.editedTransform(for: kept).origin == origin, "the layer stays where it was")
+        #expect(session.history.undoCount == undoCount + 1)
+
+        press(try command(UIKeyCommand.inputDownArrow, [.alternate, .shift], in: controller), in: controller)
+        #expect(session.document?.layers.count == count + 2)
+        #expect(session.editedTransform(for: try #require(session.activeLayer)).origin == CGPoint(x: origin.x + 1, y: origin.y + 10))
+        session.undo()
+        #expect(session.document?.layers.count == count + 1)
+
+        session.selectTool(.marquee)
+        #expect(!takes(try command(UIKeyCommand.inputRightArrow, .alternate, in: controller), in: controller))
+    }
+
     // MARK: Names
 
     /// The canvas's keys go by the names the Mac's Keyboard Shortcuts list gives them, and are made once.
