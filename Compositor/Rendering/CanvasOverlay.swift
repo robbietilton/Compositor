@@ -326,6 +326,51 @@ struct TransformOverlayGeometry: Equatable {
         context.restoreGState()
     }
 
+    /// The Move tool's pixel gaps, while View › Show › Distances is on: a line with an end bar at each side, and its
+    /// length in a label on it, the same size at any zoom.
+    func drawDistances(in context: CGContext) {
+        let lines = session.distanceLines
+        guard !lines.isEmpty, let transform = documentToView else { return }
+        let color = PlatformColor.systemPink
+        func ends(_ line: DistanceLine) -> (CGPoint, CGPoint) {
+            ((line.horizontal ? CGPoint(x: line.from, y: line.across) : CGPoint(x: line.across, y: line.from)).applying(transform),
+             (line.horizontal ? CGPoint(x: line.to, y: line.across) : CGPoint(x: line.across, y: line.to)).applying(transform))
+        }
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(1)
+        for line in lines {
+            let (start, end) = ends(line)
+            context.move(to: start)
+            context.addLine(to: end)
+            for point in [start, end] {
+                context.move(to: line.horizontal ? CGPoint(x: point.x, y: point.y - 4) : CGPoint(x: point.x - 4, y: point.y))
+                context.addLine(to: line.horizontal ? CGPoint(x: point.x, y: point.y + 4) : CGPoint(x: point.x + 4, y: point.y))
+            }
+        }
+        context.strokePath()
+        context.restoreGState()
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: PlatformFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: PlatformColor.white,
+        ]
+        Platform.pushGraphicsContext(context)
+        for line in lines {
+            let (start, end) = ends(line)
+            let text = NSAttributedString(string: "\(Int(line.length.rounded())) px", attributes: attributes)
+            let size = text.size()
+            let label = CGRect(x: (start.x + end.x) / 2 - size.width / 2 - 5, y: (start.y + end.y) / 2 - size.height / 2 - 2,
+                               width: size.width + 10, height: size.height + 4)
+            color.setFill()
+            #if os(macOS)
+            NSBezierPath(roundedRect: label, xRadius: 4, yRadius: 4).fill()
+            #else
+            UIBezierPath(roundedRect: label, cornerRadius: 4).fill()
+            #endif
+            text.draw(at: CGPoint(x: label.minX + 5, y: label.minY + 2))
+        }
+        Platform.popGraphicsContext()
+    }
+
     /// A Marquee's or shape's size, a line's length, or a resized layer's size or rotated layer's angle, as it's
     /// dragged: in a dark label above and right of the point being dragged, `offset` points off it, the other side of it
     /// near the edge of `bounds`. The Mac's pointer leaves it 14 points off; a fingertip covers more.

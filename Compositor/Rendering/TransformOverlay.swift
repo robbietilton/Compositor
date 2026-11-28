@@ -42,51 +42,7 @@ final class TransformOverlay: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         overlay.draw(in: context, bounds: bounds, deviceScale: window?.backingScaleFactor ?? 2)
-        drawDistances()
+        overlay.drawDistances(in: context)
         overlay.drawDragOutSize(in: context, bounds: bounds)
-    }
-
-    /// The Move tool's pixel gaps: a line with an end bar at each side, and its length in a label on it, the same
-    /// size at any zoom.
-    private func drawDistances() {
-        let lines = session.distanceLines
-        guard !lines.isEmpty, let transform = documentToView, let context = NSGraphicsContext.current?.cgContext else { return }
-        let color = NSColor.systemPink
-        context.saveGState()
-        context.setStrokeColor(color.cgColor)
-        context.setLineWidth(1)
-        for line in lines {
-            let start = (line.horizontal ? CGPoint(x: line.from, y: line.across) : CGPoint(x: line.across, y: line.from)).applying(transform)
-            let end = (line.horizontal ? CGPoint(x: line.to, y: line.across) : CGPoint(x: line.across, y: line.to)).applying(transform)
-            context.move(to: start)
-            context.addLine(to: end)
-            for point in [start, end] {
-                context.move(to: line.horizontal ? CGPoint(x: point.x, y: point.y - 4) : CGPoint(x: point.x - 4, y: point.y))
-                context.addLine(to: line.horizontal ? CGPoint(x: point.x, y: point.y + 4) : CGPoint(x: point.x + 4, y: point.y))
-            }
-        }
-        context.strokePath()
-        context.restoreGState()
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white,
-        ]
-        for line in lines {
-            let start = (line.horizontal ? CGPoint(x: line.from, y: line.across) : CGPoint(x: line.across, y: line.from)).applying(transform)
-            let end = (line.horizontal ? CGPoint(x: line.to, y: line.across) : CGPoint(x: line.across, y: line.to)).applying(transform)
-            let text = NSAttributedString(string: "\(Int(line.length.rounded())) px", attributes: attributes)
-            let size = text.size()
-            let label = CGRect(x: (start.x + end.x) / 2 - size.width / 2 - 5, y: (start.y + end.y) / 2 - size.height / 2 - 2,
-                               width: size.width + 10, height: size.height + 4)
-            color.setFill()
-            NSBezierPath(roundedRect: label, xRadius: 4, yRadius: 4).fill()
-            text.draw(at: CGPoint(x: label.minX + 5, y: label.minY + 2))
-        }
-    }
-
-    private var documentToView: CGAffineTransform? {
-        guard let document = session.document else { return nil }
-        let origin = session.viewport.documentRect(document.size).origin
-        let scale = session.viewport.pointsPerPixel
-        return CGAffineTransform(translationX: origin.x, y: origin.y).scaledBy(x: scale, y: scale)
     }
 }
