@@ -326,6 +326,31 @@ struct TransformOverlayGeometry: Equatable {
         context.restoreGState()
     }
 
+    /// A Marquee's or shape's size, a line's length, or a resized layer's size or rotated layer's angle, as it's
+    /// dragged: in a dark label above and right of the point being dragged, `offset` points off it, the other side of it
+    /// near the edge of `bounds`. The Mac's pointer leaves it 14 points off; a fingertip covers more.
+    func drawDragOutSize(in context: CGContext, bounds: CGRect, offset: CGFloat = 14) {
+        guard let size = session.dragOutSize, let transform = documentToView else { return }
+        let corner = size.corner.applying(transform)
+        let text = NSAttributedString(string: size.text, attributes: [
+            .font: PlatformFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: PlatformColor.white,
+        ])
+        let textSize = text.size()
+        var label = CGRect(x: corner.x + offset, y: corner.y - offset - (textSize.height + 6),
+                           width: textSize.width + 12, height: textSize.height + 6)
+        if label.maxX > bounds.maxX - 4 { label.origin.x = corner.x - offset - label.width }
+        if label.minY < bounds.minY + 4 { label.origin.y = corner.y + offset }
+        Platform.pushGraphicsContext(context)
+        PlatformColor(white: 0.12, alpha: 0.9).setFill()
+        #if os(macOS)
+        NSBezierPath(roundedRect: label, xRadius: 4, yRadius: 4).fill()
+        #else
+        UIBezierPath(roundedRect: label, cornerRadius: 4).fill()
+        #endif
+        text.draw(at: CGPoint(x: label.minX + 6, y: label.minY + 3))
+        Platform.popGraphicsContext()
+    }
+
     private var documentToView: CGAffineTransform? {
         guard let document = session.document else { return nil }
         let origin = session.viewport.documentRect(document.size).origin
