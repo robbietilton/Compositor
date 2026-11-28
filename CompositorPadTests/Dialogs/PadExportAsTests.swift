@@ -129,6 +129,181 @@ import UIKit
         #expect(dialog.settings.width >= 1 && dialog.settings.height >= 1)
     }
 
+    // MARK: The formats that read the layers
+
+    /// A 64 × 48 project with a layer, and what `build` adds, as an export takes it.
+    private func project(_ build: (EditorSession) throws -> Void = { _ in }) throws -> ProjectSnapshot {
+        let session = EditorSession()
+        _ = session.createNewProject(width: 64, height: 48)
+        try build(session)
+        return try #require(session.projectSnapshot())
+    }
+
+    /// A 64 × 48 layer named `name`, filled with `gray`.
+    private func layer(_ name: String, gray: CGFloat) throws -> ImportedImage {
+        let context = try BrushRaster.context(width: 64, height: 48, mask: false)
+        context.setFillColor(red: gray, green: gray, blue: gray, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        let image = try #require(context.makeImage())
+        return ImportedImage(image: image, thumbnail: image, name: name)
+    }
+
+    /// A 16-bit layer of a gray ramp a few 8-bit steps wide.
+    private func deepLayer() throws -> ImportedImage {
+        let context = try DeepLayer.context(width: 64, height: 48)
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt16.self)
+        for y in 0..<48 { for x in 0..<64 {
+            let value = UInt16(((100 + 4 * Double(x) / 63) / 255 * 65535).rounded()), i = (y * 64 + x) * 4
+            pixels[i] = value; pixels[i + 1] = value; pixels[i + 2] = value; pixels[i + 3] = 65535
+        } }
+        return try DeepLayer.asset(try #require(context.makeImage()), name: "16-Bit")
+    }
+
+    /// An HDR layer: a gray ramp in linear light rising to four times white.
+    private func hdrLayer() throws -> ImportedImage {
+        var floats = [Float](repeating: 1, count: 64 * 48 * 4)
+        for y in 0..<48 { for x in 0..<64 {
+            let value = Float(x) / 63 * 4, i = (y * 64 + x) * 4
+            floats[i] = value; floats[i + 1] = value; floats[i + 2] = value
+        } }
+        let data = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+        let provider = try #require(CGDataProvider(data: data as CFData))
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+            | CGBitmapInfo.byteOrder32Little.rawValue)
+        let image = try #require(CGImage(width: 64, height: 48, bitsPerComponent: 32, bitsPerPixel: 128, bytesPerRow: 64 * 16,
+            space: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!, bitmapInfo: info, provider: provider, decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent))
+        return try DeepLayer.wideAsset(image, name: "HDR")
+    }
+
+    /// A dialog on `format` for `snapshot`, laid out, its first encoding done.
+    private func dialog(_ format: ExportFormat, for snapshot: ProjectSnapshot,
+                        shared: @escaping (Data, ExportFormat) -> Void = { _, _ in }) async throws -> ExportAsController {
+        let sources = ExportAsController.Sources(raster: try await ImageExporter.shared.render(snapshot), snapshot: snapshot)
+        let dialog = ExportAsController(sources: sources, format: format, share: { shared($0, $1); return nil }, cancelled: {})
+        dialog.loadViewIfNeeded()
+        dialog.view.frame = CGRect(x: 0, y: 0, width: 660, height: 720)
+        dialog.view.layoutIfNeeded()
+        await dialog.encoding?.value
+        return dialog
+    }
+
+    private func moreTitles(_ dialog: ExportAsController) throws -> [String] { try #require(dialog.moreButton.menu).children.map(\.title) }
+
+    /// Whether `text` is on a label that shows.
+    private func showsLabel(_ text: String, in dialog: ExportAsController) -> Bool {
+        views(UILabel.self, in: dialog.view).contains { $0.text == text && shows($0) }
+    }
+
+    /// The formats that read the layers come with the project, as on the Mac: Channel Pack and PSD, and EXR only with
+    /// an HDR layer, the only format that keeps light brighter than white.
+    @Test func theLayersFormatsComeWithTheProject() async throws {
+        #expect(try moreTitles(try await dialog(.png)) == ["TIFF", "PDF"])
+        let eight = try project()
+        #expect(try moreTitles(try await dialog(.png, for: eight)) == ["TIFF", "PDF", "Channel Pack", "PSD"])
+        let hdr = try project { $0.insert(try hdrLayer()) }
+        #expect(try moreTitles(try await dialog(.png, for: hdr)) == ["TIFF", "PDF", "EXR", "Channel Pack", "PSD"])
+        #expect(ExportAsController.Sources.offered(.exr, for: eight) == .png)
+        #expect(ExportAsController.Sources.offered(.exr, for: hdr) == .exr)
+        #expect(ExportAsController.Sources.offered(.psd, for: nil) == .png)
+    }
+
+    /// PSD keeps the layers at the document's size, so the size row goes; the line under it says what Photoshop gets
+    /// otherwise than Compositor has it.
+    @Test func psdKeepsTheLayersAtTheDocumentsSize() async throws {
+        let snapshot = try project { session in
+            session.insert(try layer("Gray", gray: 0.5))
+            session.addAdjustment(.levels)
+        }
+        let dialog = try await dialog(.png, for: snapshot)
+        dialog.setWidth(32)
+        try choose(.psd, in: dialog)
+        await dialog.encoding?.value
+        let data = try #require(dialog.result?.data)
+        #expect(data.starts(with: Array("8BPS".utf8)))
+        let columns = data[18..<22].reduce(0) { $0 << 8 | Int($1) }
+        #expect(columns == 64, "the document's width")
+        #expect(!views(UITextField.self, in: dialog.view).contains(where: shows))
+        #expect(showsLabel("Adjustment layers left out: “Levels”", in: dialog))
+        #expect(showsLabel("Layers, folders and masks kept · sRGB", in: dialog))
+        try choose(.png, in: dialog)
+        #expect(!showsLabel("Adjustment layers left out: “Levels”", in: dialog))
+        #expect(views(UITextField.self, in: dialog.view).contains(where: shows))
+    }
+
+    /// Channel Pack fills each channel from a layer, a layer named for a channel taking it to begin with, or black, and
+    /// white for alpha; another layer chosen is kept for the document's next Channel Pack, as on the Mac.
+    @Test func channelPackFillsEachChannelFromALayer() async throws {
+        let snapshot = try project { session in
+            session.insert(try layer("R", gray: 1))
+            session.insert(try layer("Mask", gray: 0.25))
+        }
+        defer { ExportAsController.channelChoices[snapshot.manifest.documentID] = nil }
+        let mask = try #require(snapshot.manifest.layers.first { $0.name == "Mask" }?.id)
+        let red = try #require(snapshot.manifest.layers.first { $0.name == "R" }?.id)
+        var shared: Data?
+        let dialog = try await dialog(.png, for: snapshot) { data, _ in shared = data }
+        try choose(.channelPack, in: dialog)
+        let buttons = ChannelPack.Channel.allCases.compactMap { channel in
+            views(PopUpButton.self, in: dialog.view).first { $0.accessibilityLabel == channel.rawValue }
+        }
+        try #require(buttons.count == 4 && buttons.allSatisfy(shows))
+        #expect(buttons.map { $0.configuration?.title } == ["R", "Black", "Black", "White"])
+        #expect(dialog.settings.channels == [.layer(red), .black, .black, .white])
+
+        let items = try #require(buttons[1].menu).children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { $0 as? UIAction }
+        #expect(items.map(\.title).prefix(2) == ["Black", "White"])
+        try #require(items.first { $0.title == "Mask" }).performWithSender(nil, target: nil)
+        #expect(buttons[1].configuration?.title == "Mask" && dialog.settings.channels[1] == .layer(mask))
+        await dialog.encoding?.value
+        #expect(try #require(dialog.result?.data).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect(showsLabel("Each channel from a layer, read as grayscale · PNG", in: dialog))
+        dialog.export()
+        #expect(shared != nil)
+
+        let again = try await self.dialog(.channelPack, for: snapshot)
+        #expect(again.settings.channels == [.layer(red), .layer(mask), .black, .white])
+        try choose(.png, in: again)
+        let channels = views(PopUpButton.self, in: again.view).filter { ["Red", "Green", "Blue", "Alpha"].contains($0.accessibilityLabel) }
+        #expect(again.settings.channels.isEmpty && channels.count == 4 && !channels.contains(where: shows))
+    }
+
+    /// A PNG of a project with a 16-bit layer can keep its 16 bits a channel, off to begin with; the 16-bit flattening
+    /// is made only once it's asked for. Without a 16-bit layer, or in another format, there's no choice.
+    @Test func aPNGKeepsSixteenBitsWhenAsked() async throws {
+        let snapshot = try project { $0.insert(try deepLayer()) }
+        let dialog = try await dialog(.png, for: snapshot)
+        let depth = try #require(views(UIButton.self, in: dialog.view).first { $0.configuration?.title == "16 bits per channel" })
+        #expect(shows(depth) && !depth.isSelected && !dialog.sources.madeDeep)
+        let properties = { (data: Data) throws -> [CFString: Any] in
+            let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+            return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        }
+        #expect(try properties(try #require(dialog.result?.data))[kCGImagePropertyDepth] as? Int == 8)
+
+        // As a tap does: UIKit checks the box, then tells it.
+        depth.isSelected.toggle()
+        depth.sendActions(for: .primaryActionTriggered)
+        #expect(depth.isSelected && dialog.settings.sixteenBit)
+        await dialog.encoding?.value
+        #expect(try properties(try #require(dialog.result?.data))[kCGImagePropertyDepth] as? Int == 16 && dialog.sources.madeDeep)
+        try choose(.jpeg, in: dialog)
+        #expect(!shows(depth) && !dialog.settings.sixteenBit)
+
+        let eight = try await self.dialog(.png, for: try project())
+        let none = views(UIButton.self, in: eight.view).first { $0.configuration?.title == "16 bits per channel" }
+        #expect(none.map(shows) == false)
+    }
+
+    /// EXR keeps the HDR layer's light brighter than white.
+    @Test func exrKeepsLightBrighterThanWhite() async throws {
+        let dialog = try await dialog(.png, for: try project { $0.insert(try hdrLayer()) })
+        try choose(.exr, in: dialog)
+        await dialog.encoding?.value
+        #expect(try #require(dialog.result?.data).starts(with: [0x76, 0x2F, 0x31, 0x01]))
+        #expect(showsLabel("Brighter than white kept · Transparency kept", in: dialog))
+    }
+
     // MARK: The window
 
     private func eventually(_ condition: () -> Bool) async throws {
@@ -220,6 +395,29 @@ import UIKit
             #expect(try await exportAndCancel(dialog, in: controller).lastPathComponent == "Sky Edit.tiff")
             for tab in controller.tabs { await tab.close() }
         }
+    }
+
+    /// Export As opens on a format that reads the layers, PSD here, the card saying so as the file is made; on one the
+    /// project can't be written as, EXR without an HDR layer, it opens on PNG, as on the Mac.
+    @Test func exportAsOpensOnALayersFormat() async throws {
+        let (window, controller, tab) = try await shownWindow()
+        defer { window.isHidden = true }
+        tab.exportedFormat = .psd
+        controller.exportAs(nil)
+        controller.updatePropertiesIfNeeded()
+        let card = try #require(views(ProgressCardView.self, in: controller.view).first { $0.progress is ExportProgress })
+        #expect((card.progress as? ExportProgress)?.title == "Exporting “Untitled” as PSD…")
+        try await eventually { (controller.presentedViewController as? ExportAsController)?.isBeingPresented == false }
+        let dialog = try #require(controller.presentedViewController as? ExportAsController)
+        #expect(dialog.format == .psd && dialog.isReady && dialog.result?.data.starts(with: Array("8BPS".utf8)) == true)
+        dialog.cancel()
+        try await eventually { controller.presentedViewController == nil }
+
+        tab.exportedFormat = .exr
+        #expect(try await exportAs(in: controller).format == .png)
+        controller.presentedViewController.flatMap { $0 as? ExportAsController }?.cancel()
+        try await eventually { controller.presentedViewController == nil }
+        for tab in controller.tabs { await tab.close() }
     }
 
     /// ⌥⇧⌘W opens Export As too, Photoshop's newer key for it, as on the Mac.

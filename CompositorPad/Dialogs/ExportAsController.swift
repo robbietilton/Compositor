@@ -20,10 +20,79 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         return start
     }
 
-    /// The formats the dialog writes, in the Mac's order.
-    static let formats: [ExportFormat] = [.png, .jpeg, .tiff, .pdf]
-    /// The format a dialog opens on: `format`, or PNG for one it doesn't write, as the Mac's opens.
-    static func offered(_ format: ExportFormat) -> ExportFormat { formats.contains(format) ? format : .png }
+    /// What the dialog writes from: the flattened canvas and the project. The 16-bit flattening a PNG at 16 bits is
+    /// written from, and the HDR one an EXR is, are made the first time they're asked for, rather than as the dialog
+    /// opens as on the Mac, so a large project doesn't hold three flattenings to export one.
+    final class Sources {
+        let raster: ExportRaster
+        /// The layers, which Channel Pack and PSD read; without them, neither is offered.
+        let snapshot: ProjectSnapshot?
+        /// Whether the project has a 16-bit layer to keep, which a PNG can, at 16 bits a channel.
+        let hasDeep: Bool
+        /// Whether the project has an HDR layer: only then is EXR offered, the only format that keeps light brighter
+        /// than white.
+        let hasHDR: Bool
+        private var deep: Task<ExportRaster, any Error>?
+        private var hdr: Task<ExportRaster, any Error>?
+        /// Whether the 16-bit flattening has been asked for. Tests read it.
+        var madeDeep: Bool { deep != nil }
+
+        init(raster: ExportRaster, snapshot: ProjectSnapshot? = nil) {
+            self.raster = raster
+            self.snapshot = snapshot
+            hasDeep = snapshot?.images.values.contains { $0.deep != nil } ?? false
+            hasHDR = snapshot?.images.values.contains { $0.isHDR } ?? false
+        }
+
+        /// The project flattened at 16 bits a channel, made once.
+        func deepRaster() async throws -> ExportRaster {
+            guard let snapshot, hasDeep else { return raster }
+            let task = deep ?? Task { try await ImageExporter.shared.render(snapshot, sixteenBit: true) }
+            deep = task
+            return try await task.value
+        }
+
+        /// The project flattened in half floats, light brighter than white kept, made once.
+        func hdrRaster() async throws -> ExportRaster {
+            guard let snapshot, hasHDR else { return raster }
+            let task = hdr ?? Task { try await ImageExporter.shared.render(snapshot, sixteenBit: true, hdr: true) }
+            hdr = task
+            return try await task.value
+        }
+
+        /// The formats these can be written as, in the Mac's order.
+        var formats: [ExportFormat] { Self.formats(for: snapshot) }
+        /// The formats a flattening of `snapshot`, or of a canvas alone, can be written as: EXR only with an HDR layer,
+        /// Channel Pack and PSD only from the layers.
+        static func formats(for snapshot: ProjectSnapshot?) -> [ExportFormat] {
+            let hasHDR = snapshot?.images.values.contains { $0.isHDR } ?? false
+            return ExportFormat.allCases.filter { $0 != .gif && ($0 != .exr || hasHDR) && (($0 != .channelPack && $0 != .psd) || snapshot != nil) }
+        }
+        /// The format a dialog opens on: `format`, or PNG for one these can't be written as, as the Mac's opens.
+        func offered(_ format: ExportFormat) -> ExportFormat { Self.offered(format, for: snapshot) }
+        static func offered(_ format: ExportFormat, for snapshot: ProjectSnapshot?) -> ExportFormat {
+            formats(for: snapshot).contains(format) ? format : .png
+        }
+
+        /// Each channel of Channel Pack's from the source chosen last for this document while the app is open, or a
+        /// layer named for it, as on the Mac.
+        var channels: [ChannelPack.Source] {
+            let layers = snapshot?.manifest.layers ?? []
+            let remembered = snapshot.flatMap { ExportAsController.channelChoices[$0.manifest.documentID] }?
+                .filter { if case .layer(let id) = $0 { layers.contains { $0.id == id } } else { true } }
+            return remembered?.count == 4 ? remembered! : ChannelPack.Channel.allCases.map { ChannelPack.defaultSource(for: $0, in: layers) }
+        }
+
+        /// What a dialog opens with, on `format` or the one it falls back to.
+        func startingSettings(_ format: ExportFormat) -> Settings {
+            var settings = Settings(format: offered(format), raster: raster)
+            settings.channels = channels
+            return settings
+        }
+    }
+
+    /// Each document's last Channel Pack choices, while the app is open, as on the Mac.
+    static var channelChoices: [UUID: [ChannelPack.Source]] = [:]
 
     /// What's written depends on these, as on the Mac; a change makes a new preview.
     struct Settings: Equatable {
@@ -32,6 +101,10 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         var options: JPEGOptions
         var width: Int
         var height: Int
+        /// A PNG at 16 bits a channel, from a project with a 16-bit layer.
+        var sixteenBit = false
+        /// Channel Pack's red, green, blue and alpha, in that order.
+        var channels: [ChannelPack.Source] = []
 
         /// `format`, with the options the next export starts from, at `raster`'s size.
         init(format: ExportFormat, options: JPEGOptions = ExportAsController.startingOptions, raster: ExportRaster) {
@@ -39,6 +112,15 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
             self.options = options
             width = raster.image.width
             height = raster.image.height
+        }
+
+        /// The settings `format` reads, as the Mac's sheet counts them: 16 bits only for a PNG of a project with a 16-bit
+        /// layer, and the channels only for Channel Pack.
+        func read(by sources: Sources) -> Settings {
+            var settings = self
+            settings.sixteenBit = sixteenBit && format == .png && sources.hasDeep
+            if format != .channelPack { settings.channels = [] }
+            return settings
         }
     }
 
@@ -52,9 +134,26 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
     /// `raster` written with `settings`. `progress` hears it encode.
     static func encode(_ raster: ExportRaster, _ settings: Settings,
                        progress: (@Sendable (ImageExporter.Progress) -> Void)? = nil) async throws -> Encoded {
+        try await encode(Sources(raster: raster), settings, progress: progress)
+    }
+
+    /// The file `settings` write from `sources`. `progress` hears it encode.
+    static func encode(_ sources: Sources, _ settings: Settings,
+                       progress: (@Sendable (ImageExporter.Progress) -> Void)? = nil) async throws -> Encoded {
         let exporter = ImageExporter.shared
-        let sized = try await exporter.resized(raster, width: settings.width, height: settings.height)
+        let settings = settings.read(by: sources)
         let options = settings.options
+        // The layers' formats, from the project.
+        if settings.format == .psd || settings.format == .channelPack {
+            guard let snapshot = sources.snapshot else { throw ExportError.render }
+            progress?(.encoding)
+            let written = settings.format == .psd ? try await exporter.psdData(snapshot)
+                : try await exporter.channelPack(snapshot, sources: settings.channels, width: settings.width, height: settings.height)
+            return Encoded(settings: settings, data: written.data, preview: written.preview)
+        }
+        let source = settings.format == .exr ? try await sources.hdrRaster()
+            : settings.sixteenBit ? try await sources.deepRaster() : sources.raster
+        let sized = try await exporter.resized(source, width: settings.width, height: settings.height)
         if settings.format == .jpeg {
             let encoded = try await exporter.jpeg(sized, options: options, progress: progress)
             return Encoded(settings: settings, data: encoded.data, preview: encoded.preview)
@@ -67,15 +166,21 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
             let background = CGColor(srgbRed: options.red, green: options.green, blue: options.blue, alpha: 1)
             data = try await exporter.pdfData(sized, background: background)
             preview = try await exporter.flattened(sized, over: background)
+        // Shown as everything is, brighter than white as white.
+        case .exr: (data, preview) = (try await exporter.exrData(sized), try DeepLayer.dithered(sized.image))
         default: (data, preview) = (try await exporter.pngData(sized), sized.image)
         }
         return Encoded(settings: settings, data: data, preview: preview)
     }
 
-    let raster: ExportRaster
+    let sources: Sources
+    var raster: ExportRaster { sources.raster }
     private let share: (Data, ExportFormat) -> UIViewController?
     private let cancelled: () -> Void
-    private(set) var settings: Settings
+    /// The settings as chosen, some of which the format may not read.
+    private var chosen: Settings
+    /// What's written: the settings the format reads.
+    var settings: Settings { chosen.read(by: sources) }
     var options: JPEGOptions { settings.options }
     var format: ExportFormat { settings.format }
     /// The latest encoding, and the settings it was made with.
@@ -109,7 +214,6 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         }
         let button = UIButton(configuration: configuration)
         button.showsMenuAsPrimaryAction = true
-        button.setHelp("Other formats: TIFF and PDF", hint: "Shows the other formats.")
         return button
     }()
     private lazy var widthField = sizeField("Width") { [weak self] in self?.setWidth($0) }
@@ -121,23 +225,43 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
     private let pageSize = OptionControls.caption("", color: .secondaryLabel)
     private let summary = OptionControls.caption("", color: .secondaryLabel)
     private let status = OptionControls.caption("")
-    private var sizeRow = UIView(), qualityRow = UIView(), backgroundRow = UIView(), pageRow = UIView()
+    private lazy var sixteenBit = OptionControls.checkbox("16 bits per channel") { [weak self] on in self?.chooseSixteenBit(on) }
+    private let changes = OptionControls.caption("", color: .secondaryLabel)
+    /// Channel Pack's red, green, blue and alpha, each a menu of the layers and black and white.
+    private let channelButtons: [UIButton] = ChannelPack.Channel.allCases.map { channel in
+        let button = PopUpButton()
+        button.accessibilityLabel = channel.rawValue
+        button.setHelp("What fills the \(channel.rawValue.lowercased()) channel: a layer or group read as grayscale, or solid black or white",
+                       hint: "Shows the layers.")
+        return button
+    }
+    private var sizeRow = UIView(), qualityRow = UIView(), depthRow = UIView(), changesRow = UIView(), channelRows: [UIView] = [],
+                backgroundRow = UIView(), pageRow = UIView()
     private lazy var fitButton = OptionControls.button("Fit") { [weak self] in self?.fitCanvas(nil) }
     private lazy var zoomInButton = OptionControls.button(symbol: "plus.magnifyingglass", label: "Zoom In") { [weak self] in self?.zoomIn(nil) }
     private lazy var zoomOutButton = OptionControls.button(symbol: "minus.magnifyingglass", label: "Zoom Out") { [weak self] in self?.zoomOut(nil) }
     private lazy var exportButton = OptionControls.button("Export…", prominent: true) { [weak self] in self?.export() }
 
-    init(raster: ExportRaster, format: ExportFormat, encoded: Encoded? = nil,
+    init(sources: Sources, format: ExportFormat, encoded: Encoded? = nil,
          share: @escaping (Data, ExportFormat) -> UIViewController?, cancelled: @escaping () -> Void) {
-        self.raster = raster
+        self.sources = sources
         self.share = share
         self.cancelled = cancelled
-        settings = encoded?.settings ?? Settings(format: Self.offered(format), raster: raster)
+        chosen = sources.startingSettings(format)
+        if let encoded {
+            let channels = chosen.channels
+            chosen = encoded.settings
+            if chosen.channels.isEmpty { chosen.channels = channels }
+        }
         result = encoded
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .formSheet
         isModalInPresentation = true
-        preferredContentSize = CGSize(width: 660, height: 680)
+        preferredContentSize = CGSize(width: 660, height: 720)
+    }
+    convenience init(raster: ExportRaster, format: ExportFormat, encoded: Encoded? = nil,
+                     share: @escaping (Data, ExportFormat) -> UIViewController?, cancelled: @escaping () -> Void) {
+        self.init(sources: Sources(raster: raster), format: format, encoded: encoded, share: share, cancelled: cancelled)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -182,7 +306,12 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         preview.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         // The settings, captions in a column as the Mac's grid has them; each format shows the rows it reads.
-        let captions = ["Format", "Size", "Background", "Page"].map { OptionControls.caption($0) }
+        let captions = ["Format", "Size", "Background", "Page", "Depth", "Changes"].map { OptionControls.caption($0) }
+        let channelCaptions = ChannelPack.Channel.allCases.map { OptionControls.caption($0.rawValue) }
+        let formats = sources.formats
+        moreButton.setHelp("Other formats: TIFF and PDF" + (formats.contains(.exr) ? ", EXR to keep light brighter than white" : "")
+                           + (formats.contains(.psd) ? ", Channel Pack for game textures, and PSD to keep the layers for Photoshop" : ""),
+                           hint: "Shows the other formats.")
         formatSegments.setHelp(nil, hints: ["Exports a JPEG.", "Exports a PNG."])
         let formatRow = OptionControls.row([captions[0], formatSegments, moreButton, UIView()], spacing: 12)
         widthField.setHelp("Width in pixels; the height follows, keeping the proportions", hint: nil)
@@ -208,8 +337,16 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         }, for: .valueChanged)
         backgroundRow = OptionControls.row([captions[2], matte, UIView()], spacing: 12)
         pageRow = OptionControls.row([captions[3], pageSize, UIView()], spacing: 12)
-        SliderField.alignCaptions([quality], with: captions)
-        let settingsRows = UIStackView(arrangedSubviews: [formatRow, sizeRow, qualityRow, backgroundRow, pageRow])
+        sixteenBit.setHelp("Keep the 16-bit layers' full precision, in a file about twice the size", hint: nil)
+        depthRow = OptionControls.row([captions[4], sixteenBit, UIView()], spacing: 12)
+        changes.numberOfLines = 0
+        changes.text = sources.snapshot.flatMap { PSDWriter.summary(PSDWriter.notes(for: $0)) }
+        changesRow = OptionControls.row([captions[5], changes], spacing: 12)
+        (changesRow as? UIStackView)?.alignment = .firstBaseline
+        channelRows = zip(channelCaptions, channelButtons).map { OptionControls.row([$0, $1, UIView()], spacing: 12) }
+        SliderField.alignCaptions([quality], with: captions + channelCaptions)
+        let settingsRows = UIStackView(arrangedSubviews: [formatRow, sizeRow, changesRow, qualityRow, depthRow] + channelRows
+                                       + [backgroundRow, pageRow])
         settingsRows.axis = .vertical
         settingsRows.spacing = 12
 
@@ -229,7 +366,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
             stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
             stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
         ])
-        layOutPreview(width: settings.width, height: settings.height)
+        layOutPreview(width: format == .psd ? raster.image.width : settings.width,
+                      height: format == .psd ? raster.image.height : settings.height)
         if let result {
             imageView.image = UIImage(cgImage: result.preview)
             refresh()
@@ -286,8 +424,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
 
     /// Writes `format` from now on, at the same size, as the Mac's does when the format changes.
     func choose(_ format: ExportFormat) {
-        guard Self.formats.contains(format), format != settings.format else { refresh(); return }
-        settings.format = format
+        guard sources.formats.contains(format), format != chosen.format else { refresh(); return }
+        chosen.format = format
         setScale(Double(settings.width) / Double(raster.image.width))
         encode()
     }
@@ -295,17 +433,17 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
     func chooseQuality(_ value: Double) {
         // In hundredths, as the Mac's slider steps.
         let quality = (min(1, max(0, value)) * 100).rounded() / 100
-        guard quality != settings.options.quality else { return }
-        settings.options.quality = quality
+        guard quality != chosen.options.quality else { return }
+        chosen.options.quality = quality
         encode()
     }
 
     func chooseMatte(_ color: UIColor) {
         guard let sRGB = color.cgColor.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
               let c = sRGB.components, c.count >= 3 else { return }
-        settings.options.red = min(1, max(0, c[0]))
-        settings.options.green = min(1, max(0, c[1]))
-        settings.options.blue = min(1, max(0, c[2]))
+        chosen.options.red = min(1, max(0, c[0]))
+        chosen.options.green = min(1, max(0, c[1]))
+        chosen.options.blue = min(1, max(0, c[2]))
         encode()
     }
 
@@ -318,8 +456,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
                           (Double(DocumentLimits.maxSurfacePixels) / Double(width * height)).squareRoot())
         let clamped = min(largest, max(0.01, scale.isFinite ? scale : 1))
         let size = (max(1, Int((Double(width) * clamped).rounded())), max(1, Int((Double(height) * clamped).rounded())))
-        guard size != (settings.width, settings.height) else { refresh(); return }
-        (settings.width, settings.height) = size
+        guard size != (chosen.width, chosen.height) else { refresh(); return }
+        (chosen.width, chosen.height) = size
         encode()
     }
     private var scalePercent: Int { Int((Double(settings.width) / Double(raster.image.width) * 100).rounded()) }
@@ -331,11 +469,29 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         return field
     }
 
+    /// A PNG at 16 bits a channel, or 8.
+    func chooseSixteenBit(_ on: Bool) {
+        guard on != chosen.sixteenBit else { return }
+        chosen.sixteenBit = on
+        encode()
+    }
+
+    /// Fills Channel Pack's `channel` from `source`.
+    func choose(_ source: ChannelPack.Source, for channel: ChannelPack.Channel) {
+        guard let index = ChannelPack.Channel.allCases.firstIndex(of: channel), chosen.channels.count == 4,
+              chosen.channels[index] != source else { return }
+        chosen.channels[index] = source
+        encode()
+    }
+
     /// Offers what the preview shows, once it's up to date, in a share sheet over the dialog from its Export… button; not
     /// while the sheet, or anything else, is over the dialog.
     func export() {
         guard let result, isReady, presentedViewController == nil else { return }
         if result.settings.format == .jpeg { UserDefaults.standard.set(result.settings.options.quality, forKey: Self.qualityKey) }
+        if result.settings.format == .channelPack, let snapshot = sources.snapshot {
+            Self.channelChoices[snapshot.manifest.documentID] = result.settings.channels
+        }
         guard let sheet = share(result.data, result.settings.format) else { return }
         sheet.popoverPresentationController?.sourceView = exportButton
         sheet.popoverPresentationController?.sourceRect = exportButton.bounds
@@ -352,16 +508,18 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
     private func encode() {
         encoding?.cancel()
         failure = nil
-        let requested = settings, raster = raster
+        let requested = settings, sources = sources
         encoding = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(200))
-                let encoded = try await Self.encode(raster, requested)
+                let encoded = try await Self.encode(sources, requested)
                 try Task.checkCancellation()
                 guard let self else { return }
                 self.result = encoded
                 self.imageView.image = UIImage(cgImage: encoded.preview)
-                self.layOutPreview(width: requested.width, height: requested.height)
+                // A Photoshop file keeps the document's size, whatever the size row says.
+                self.layOutPreview(width: requested.format == .psd ? raster.image.width : requested.width,
+                                   height: requested.format == .psd ? raster.image.height : requested.height)
             } catch is CancellationError {
                 // A newer setting superseded this one.
             } catch {
@@ -377,10 +535,10 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
     private func refresh() {
         let format = settings.format
         formatSegments.selectedSegmentIndex = format == .jpeg ? 0 : format == .png ? 1 : UISegmentedControl.noSegment
-        let others = Self.formats.filter { $0 != .jpeg && $0 != .png }, chosen = others.contains(format)
-        moreButton.configuration?.title = chosen ? format.rawValue : "More"
-        moreButton.configuration?.baseBackgroundColor = chosen ? .tintColor : nil
-        moreButton.configuration?.baseForegroundColor = chosen ? .white : nil
+        let others = sources.formats.filter { $0 != .jpeg && $0 != .png }, inMenu = others.contains(format)
+        moreButton.configuration?.title = inMenu ? format.rawValue : "More"
+        moreButton.configuration?.baseBackgroundColor = inMenu ? .tintColor : nil
+        moreButton.configuration?.baseForegroundColor = inMenu ? .white : nil
         moreButton.menu = UIMenu(children: others.map { other in
             UIAction(title: other.rawValue, state: other == format ? .on : .off) { [weak self] _ in self?.choose(other) }
         })
@@ -388,12 +546,27 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         heightField.show(Double(settings.height))
         scaleButton.show([[25, 50, 75, 100, 200].map { "\($0)%" }], chosen: "\(scalePercent)%")
         quality.show(settings.options.quality)
+        // A Photoshop file keeps every layer as it is, at the document's size.
+        sizeRow.isHidden = format == .psd
+        changesRow.isHidden = format != .psd || changes.text == nil
         qualityRow.isHidden = format != .jpeg
+        depthRow.isHidden = format != .png || !sources.hasDeep
+        sixteenBit.isSelected = chosen.sixteenBit
+        for (index, row) in channelRows.enumerated() {
+            row.isHidden = format != .channelPack
+            if format == .channelPack { showChannel(index) }
+        }
         // JPEG has no transparency, and a PDF's page shows through it, so both fill it with a color.
         backgroundRow.isHidden = format != .jpeg && format != .pdf
         pageRow.isHidden = format != .pdf
         pageSize.text = page
-        summary.text = format == .png || format == .tiff ? "Transparency kept · sRGB" : "sRGB"
+        summary.text = switch format {
+        case .psd: "Layers, folders and masks kept · sRGB"
+        case .channelPack: "Each channel from a layer, read as grayscale · PNG"
+        case .exr: "Brighter than white kept · Transparency kept"
+        case .png, .tiff: "Transparency kept · sRGB"
+        default: "sRGB"
+        }
 
         if let failure {
             status.text = failure
@@ -407,6 +580,25 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate {
         }
         updating.isHidden = isReady || failure != nil
         exportButton.isEnabled = isReady
+    }
+
+    /// Channel Pack's channel at `index` as chosen: its source's name, in a menu of black, white and the document's
+    /// layers and groups, top first, but adjustment layers.
+    private func showChannel(_ index: Int) {
+        guard chosen.channels.count == 4 else { return }
+        let channel = ChannelPack.Channel.allCases[index], current = chosen.channels[index]
+        let layers = (sources.snapshot?.manifest.layers ?? []).reversed().filter { $0.adjustment == nil }
+        func item(_ title: String, _ source: ChannelPack.Source) -> UIAction {
+            UIAction(title: title, state: source == current ? .on : .off) { [weak self] _ in self?.choose(source, for: channel) }
+        }
+        let button = channelButtons[index]
+        button.menu = UIMenu(children: [UIMenu(options: .displayInline, children: [item("Black", .black), item("White", .white)]),
+                                        UIMenu(options: .displayInline, children: layers.map { item($0.name, .layer($0.id)) })])
+        button.configuration?.title = switch current {
+        case .black: "Black"
+        case .white: "White"
+        case .layer(let id): layers.first { $0.id == id }?.name ?? "Black"
+        }
     }
 
     /// The PDF's page: the export's pixels at the document's resolution, as the Mac says it.

@@ -1160,7 +1160,9 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     @objc func exportAs(_ sender: Any?) {
         guard let tab = activeTab, let snapshot = exportSnapshot(of: tab.session) else { return }
         let session = tab.session, name = tab.title
-        let format = ExportAsController.offered(tab.exportedFormat ?? .starting(source: session.sourceImageURL, projectURL: tab.url))
+        // The formats offered depend on the layers: EXR only with an HDR layer, as on the Mac.
+        let format = ExportAsController.Sources.offered(tab.exportedFormat ?? .starting(source: session.sourceImageURL, projectURL: tab.url),
+                                                        for: snapshot)
         // The project waits while the dialog is open, as on the Mac, and the window waits on its tab from now on, the
         // export's card over its canvas saying how far it has come, while the image the dialog previews is made and
         // encoded at the dialog's settings, until the dialog is up.
@@ -1171,7 +1173,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         makingExport = Task { [weak self] in
             do {
                 let raster = try await ImageExporter.shared.render(snapshot, progress: { progress.said($0) })
-                let encoded = try await ExportAsController.encode(raster, .init(format: format, raster: raster),
+                let sources = ExportAsController.Sources(raster: raster, snapshot: snapshot)
+                let encoded = try await ExportAsController.encode(sources, sources.startingSettings(format),
                                                                   progress: { progress.said($0) })
                 guard let self else {
                     session.isProjectBusy = false
@@ -1190,7 +1193,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                     dialogSession = session
                     // Once the dialog has gone, however it goes, the canvas has the keyboard again, which UIKit gives
                     // back to nothing once a share sheet has been over the dialog.
-                    let dialog = ExportAsController(raster: raster, format: format, encoded: encoded) { [weak self] data, format in
+                    let dialog = ExportAsController(sources: sources, format: format, encoded: encoded) { [weak self] data, format in
                         // Export…: the file, offered over the dialog. Shared, the dialog goes with the share sheet, as the
                         // Mac's goes once the file is saved; put away, the sheet leaves the dialog, to export again. The
                         // format is the one Export As opens on next, as on the Mac, once it's chosen.
