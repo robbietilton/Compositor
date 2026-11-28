@@ -3,7 +3,7 @@ import UIKit
 
 /// What's drawn over the canvas: the transform box and its handles, guides, the crop frame, marching ants and the
 /// lines a move snaps to, drawn by the editor's own `CanvasOverlay`, as the Mac's canvas draws them; a box being
-/// dragged out for new text; and the brush cursor.
+/// dragged out for new text; the size of what's being dragged, beside the touch; and the brush cursor.
 final class PadOverlayView: UIView {
     let overlay: CanvasOverlay
     /// A box being dragged out for new text, in document pixels.
@@ -44,6 +44,10 @@ final class PadOverlayView: UIView {
         }
     }
 
+    /// How far the label with a drag's size sits off the touch, up and to the right: a fingertip covers some 20 points
+    /// around it, where the Mac's pointer covers only its own few.
+    static let dragOutSizeOffset: CGFloat = 30
+
     init(session: EditorSession) {
         overlay = CanvasOverlay(session: session)
         super.init(frame: .zero)
@@ -62,6 +66,7 @@ final class PadOverlayView: UIView {
         let marching = withObservationTracking {
             overlay.draw(in: context, bounds: bounds, deviceScale: traitCollection.displayScale)
             drawTextBox(in: context)
+            overlay.drawDragOutSize(in: context, bounds: bounds, offset: Self.dragOutSizeOffset)
             return overlay.session.displayedSelection?.isEmpty == false
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.setNeedsDisplay() }
