@@ -195,14 +195,14 @@ import UIKit
         views(UILabel.self, in: dialog.view).contains { $0.text == text && shows($0) }
     }
 
-    /// The formats that read the layers come with the project, as on the Mac: Channel Pack and PSD, and EXR only with
+    /// The formats that read the layers come with the project, as on the Mac: GIF, Channel Pack and PSD, and EXR only with
     /// an HDR layer, the only format that keeps light brighter than white.
     @Test func theLayersFormatsComeWithTheProject() async throws {
         #expect(try moreTitles(try await dialog(.png)) == ["TIFF", "PDF"])
         let eight = try project()
-        #expect(try moreTitles(try await dialog(.png, for: eight)) == ["TIFF", "PDF", "Channel Pack", "PSD"])
+        #expect(try moreTitles(try await dialog(.png, for: eight)) == ["TIFF", "PDF", "GIF", "Channel Pack", "PSD"])
         let hdr = try project { $0.insert(try hdrLayer()) }
-        #expect(try moreTitles(try await dialog(.png, for: hdr)) == ["TIFF", "PDF", "EXR", "Channel Pack", "PSD"])
+        #expect(try moreTitles(try await dialog(.png, for: hdr)) == ["TIFF", "PDF", "GIF", "EXR", "Channel Pack", "PSD"])
         #expect(ExportAsController.Sources.offered(.exr, for: eight) == .png)
         #expect(ExportAsController.Sources.offered(.exr, for: hdr) == .exr)
         #expect(ExportAsController.Sources.offered(.psd, for: nil) == .png)
@@ -302,6 +302,70 @@ import UIKit
         await dialog.encoding?.value
         #expect(try #require(dialog.result?.data).starts(with: [0x76, 0x2F, 0x31, 0x01]))
         #expect(showsLabel("Brighter than white kept · Transparency kept", in: dialog))
+    }
+
+    // MARK: GIF
+
+    /// A GIF of a project without frames is the canvas, still: one frame, nothing to loop, transparent areas kept, or
+    /// filled with a color of the GIF's own.
+    @Test func aGIFOfTheStillCanvas() async throws {
+        let dialog = try await dialog(.png, for: try project())
+        try choose(.gif, in: dialog)
+        await dialog.encoding?.value
+        #expect(try #require(dialog.result?.data).starts(with: Array("GIF8".utf8)))
+        #expect(showsLabel("1 frame · Still canvas", in: dialog) && showsLabel("Up to 256 colors · sRGB", in: dialog))
+        let loop = try #require(views(UISegmentedControl.self, in: dialog.view).first { $0.titleForSegment(at: 0) == "Forever" })
+        #expect(shows(loop) && !loop.isEnabled && loop.selectedSegmentIndex == 0)
+        #expect(!shows(dialog.playButton))
+        let keeps = try #require(views(UIButton.self, in: dialog.view).first { $0.configuration?.title == "Keep transparent areas" })
+        let background = try #require(views(UIColorWell.self, in: dialog.view).first)
+        #expect(keeps.isSelected && !shows(background))
+
+        keeps.isSelected.toggle()
+        keeps.sendActions(for: .primaryActionTriggered)
+        #expect(!dialog.settings.gifOptions.keepsTransparency && shows(background))
+        let options = dialog.settings.options
+        dialog.chooseMatte(UIColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        #expect(dialog.settings.gifOptions.blue == 1 && dialog.settings.gifOptions.red == 0)
+        try choose(.jpeg, in: dialog)
+        #expect(dialog.settings.options == options && !shows(loop) && !shows(keeps))
+    }
+
+    /// An animated layer's frames go out as the GIF's, looping forever or once, and play in the preview as they will,
+    /// to pause and play again; played through once, it plays again from the first frame.
+    @Test func anAnimatedGIFPlaysInThePreview() async throws {
+        let gif = try PadGIFFixture.url()
+        defer { try? FileManager.default.removeItem(at: gif) }
+        let session = EditorSession()
+        await session.importImages([gif])
+        let dialog = try await dialog(.gif, for: try #require(session.projectSnapshot()))
+        #expect(dialog.result?.durations.count == 4 && showsLabel("4 frames · 0.52 s", in: dialog))
+        let loop = try #require(views(UISegmentedControl.self, in: dialog.view).first { $0.titleForSegment(at: 0) == "Forever" })
+        #expect(loop.isEnabled)
+        let properties = { (data: Data) throws -> [CFString: Any] in
+            let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+            let all = try #require(CGImageSourceCopyProperties(source, nil) as? [CFString: Any])
+            return all[kCGImagePropertyGIFDictionary] as? [CFString: Any] ?? [:]
+        }
+        #expect(try properties(try #require(dialog.result?.data))[kCGImagePropertyGIFLoopCount] as? Int == 0)
+
+        #expect(shows(dialog.playButton) && dialog.playButton.accessibilityLabel == "Pause animation preview" && dialog.isPlaying)
+        try await eventually { dialog.shownFrame > 0 }
+        #expect(dialog.shownFrame > 0)
+        dialog.playButton.sendActions(for: .primaryActionTriggered)
+        #expect(!dialog.isPlaying && dialog.playButton.accessibilityLabel == "Play animation preview")
+
+        loop.selectedSegmentIndex = 1
+        loop.sendActions(for: .valueChanged)
+        await dialog.encoding?.value
+        // Read back, a GIF that names no loop count plays once.
+        #expect(try properties(try #require(dialog.result?.data))[kCGImagePropertyGIFLoopCount] as? Int != 0)
+        #expect(dialog.isPlaying, "A new GIF plays")
+        await dialog.playing?.value
+        #expect(!dialog.isPlaying && dialog.shownFrame == 3, "Once ends on the last frame")
+        dialog.togglePlaying()
+        #expect(dialog.isPlaying && dialog.shownFrame == 0)
+        dialog.cancel()
     }
 
     // MARK: CMYK

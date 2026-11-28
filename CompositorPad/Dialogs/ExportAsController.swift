@@ -26,7 +26,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
     /// opens as on the Mac, so a large project doesn't hold three flattenings to export one.
     final class Sources {
         let raster: ExportRaster
-        /// The layers, which Channel Pack and PSD read; without them, neither is offered.
+        /// The layers, which GIF, Channel Pack and PSD read; without them, none is offered.
         let snapshot: ProjectSnapshot?
         /// Whether the project has a 16-bit layer to keep, which a PNG can, at 16 bits a channel.
         let hasDeep: Bool
@@ -64,10 +64,16 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         /// The formats these can be written as, in the Mac's order.
         var formats: [ExportFormat] { Self.formats(for: snapshot) }
         /// The formats a flattening of `snapshot`, or of a canvas alone, can be written as: EXR only with an HDR layer,
-        /// Channel Pack and PSD only from the layers.
+        /// GIF, Channel Pack and PSD only from the layers.
         static func formats(for snapshot: ProjectSnapshot?) -> [ExportFormat] {
             let hasHDR = snapshot?.images.values.contains { $0.isHDR } ?? false
-            return ExportFormat.allCases.filter { $0 != .gif && ($0 != .exr || hasHDR) && (($0 != .channelPack && $0 != .psd) || snapshot != nil) }
+            return ExportFormat.allCases.filter { ($0 != .exr || hasHDR) && (![.gif, .channelPack, .psd].contains($0) || snapshot != nil) }
+        }
+
+        /// Whether a layer has frames to play, which a GIF can loop.
+        var hasAnimation: Bool {
+            guard let snapshot else { return false }
+            return snapshot.gifExportLayers.contains { (snapshot.animations[$0.id]?.frames.count ?? 0) > 1 }
         }
         /// The format a dialog opens on: `format`, or PNG for one these can't be written as, as the Mac's opens.
         func offered(_ format: ExportFormat) -> ExportFormat { Self.offered(format, for: snapshot) }
@@ -108,6 +114,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         var channels: [ChannelPack.Source] = []
         /// In this CMYK profile's inks, for print (JPEG, TIFF and PDF); nil for RGB.
         var cmyk: CMYKProfile?
+        /// A GIF's loop, transparency and the color under transparent areas it doesn't keep.
+        var gifOptions = GIFExportOptions()
 
         /// `format`, with the options the next export starts from, at `raster`'s size.
         init(format: ExportFormat, options: JPEGOptions = ExportAsController.startingOptions, raster: ExportRaster) {
@@ -124,6 +132,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
             settings.sixteenBit = sixteenBit && format == .png && sources.hasDeep
             if format != .channelPack { settings.channels = [] }
             if !format.takesCMYK { settings.cmyk = nil }
+            if format != .gif { settings.gifOptions = GIFExportOptions() }
             return settings
         }
     }
@@ -133,6 +142,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         let settings: Settings
         let data: Data
         let preview: CGImage
+        /// A GIF's frames' times, in seconds.
+        var durations: [TimeInterval] = []
     }
 
     /// `raster` written with `settings`. `progress` hears it encode.
@@ -141,12 +152,21 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         try await encode(Sources(raster: raster), settings, progress: progress)
     }
 
-    /// The file `settings` write from `sources`. `progress` hears it encode.
+    /// The file `settings` write from `sources`. `progress` hears it encode, and `frames` a GIF's frames as each is
+    /// encoded, with how many there are.
     static func encode(_ sources: Sources, _ settings: Settings,
-                       progress: (@Sendable (ImageExporter.Progress) -> Void)? = nil) async throws -> Encoded {
+                       progress: (@Sendable (ImageExporter.Progress) -> Void)? = nil,
+                       frames: @escaping @Sendable (Int, Int) async -> Void = { _, _ in }) async throws -> Encoded {
         let exporter = ImageExporter.shared
         let settings = settings.read(by: sources)
         let options = settings.options
+        if settings.format == .gif {
+            guard let snapshot = sources.snapshot else { throw ExportError.render }
+            progress?(.encoding)
+            let encoded = try await GIFExporter.shared.encode(snapshot, width: settings.width, height: settings.height,
+                                                              options: settings.gifOptions, progress: frames)
+            return Encoded(settings: settings, data: encoded.data, preview: encoded.preview, durations: encoded.durations)
+        }
         // The layers' formats, from the project.
         if settings.format == .psd || settings.format == .channelPack {
             guard let snapshot = sources.snapshot else { throw ExportError.render }
@@ -244,6 +264,22 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
     private let status = OptionControls.caption("")
     private lazy var sixteenBit = OptionControls.checkbox("16 bits per channel") { [weak self] on in self?.chooseSixteenBit(on) }
     private let changes = OptionControls.caption("", color: .secondaryLabel)
+    private lazy var loop = OptionControls.segments(["Forever", "Once"]) { [weak self] index in self?.chooseLoop(forever: index == 0) }
+    private lazy var keepsTransparency = OptionControls.checkbox("Keep transparent areas") { [weak self] on in
+        self?.chooseKeepingTransparency(on)
+    }
+    private let frames = OptionControls.caption("", color: .secondaryLabel)
+    /// Plays or pauses the GIF's frames in the preview.
+    private(set) lazy var playButton = OptionControls.button(symbol: "pause.fill", label: "Pause animation preview") { [weak self] in
+        self?.togglePlaying()
+    }
+    /// A GIF's frames playing in the preview, as they will, from `shownFrame`.
+    private(set) var isPlaying = true
+    private(set) var shownFrame = 0
+    /// The GIF's frames as they play. Tests wait for it.
+    private(set) var playing: Task<Void, Never>?
+    /// How far a GIF's encoding has come: the frames done, of how many.
+    private var frameProgress: (completed: Int, total: Int)?
     /// RGB or CMYK: one small menu, as few need CMYK.
     private let colorButton = PopUpButton()
     private(set) lazy var loadProfileButton = OptionControls.button("Load Profile…") { [weak self] in self?.loadProfile() }
@@ -256,7 +292,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         return button
     }
     private var sizeRow = UIView(), qualityRow = UIView(), depthRow = UIView(), changesRow = UIView(), colorRow = UIView(),
-                channelRows: [UIView] = [], backgroundRow = UIView(), pageRow = UIView()
+                channelRows: [UIView] = [], gifRows: [UIView] = [], backgroundRow = UIView(), pageRow = UIView()
     private lazy var fitButton = OptionControls.button("Fit") { [weak self] in self?.fitCanvas(nil) }
     private lazy var zoomInButton = OptionControls.button(symbol: "plus.magnifyingglass", label: "Zoom In") { [weak self] in self?.zoomIn(nil) }
     private lazy var zoomOutButton = OptionControls.button(symbol: "minus.magnifyingglass", label: "Zoom Out") { [weak self] in self?.zoomOut(nil) }
@@ -294,7 +330,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         title.font = .systemFont(ofSize: 22, weight: .bold)
         title.accessibilityTraits.insert(.header)
         fitButton.setHelp("Show the whole image (⌘0)", hint: "Shows the whole image.")
-        let header = OptionControls.row([title, UIView(), fitButton, zoomInButton, zoomOutButton])
+        let header = OptionControls.row([title, UIView(), playButton, fitButton, zoomInButton, zoomOutButton])
 
         imageView.layer.minificationFilter = .trilinear
         scroll.addSubview(imageView)
@@ -327,10 +363,11 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         preview.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         // The settings, captions in a column as the Mac's grid has them; each format shows the rows it reads.
-        let captions = ["Format", "Size", "Background", "Page", "Depth", "Changes", "Color"].map { OptionControls.caption($0) }
+        let captions = ["Format", "Size", "Background", "Page", "Depth", "Changes", "Color", "Loop", "Transparency", "Frames"]
+            .map { OptionControls.caption($0) }
         let channelCaptions = ChannelPack.Channel.allCases.map { OptionControls.caption($0.rawValue) }
         let formats = sources.formats
-        moreButton.setHelp("Other formats: TIFF and PDF" + (formats.contains(.exr) ? ", EXR to keep light brighter than white" : "")
+        moreButton.setHelp("Other formats: " + (formats.contains(.gif) ? "TIFF, PDF and GIF" : "TIFF and PDF") + (formats.contains(.exr) ? ", EXR to keep light brighter than white" : "")
                            + (formats.contains(.psd) ? ", Channel Pack for game textures, and PSD to keep the layers for Photoshop" : ""),
                            hint: "Shows the other formats.")
         formatSegments.setHelp(nil, hints: ["Exports a JPEG.", "Exports a PNG."])
@@ -370,10 +407,15 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         loadProfileButton.setHelp("Use a CMYK ICC profile, such as the one your printer gave you", hint: "Opens the files to choose a profile.")
         colorRow = OptionControls.row([captions[6], colorButton, loadProfileButton, UIView()], spacing: 12)
         (colorRow as? UIStackView)?.setCustomSpacing(10, after: colorButton)
+        loop.setHelp(nil, hints: ["Loops the animation forever.", "Plays the animation once."])
+        keepsTransparency.setHelp("GIF keeps fully transparent or opaque pixels; soft edges use a 50% threshold.", hint: nil)
+        gifRows = [OptionControls.row([captions[7], loop, UIView()], spacing: 12),
+                   OptionControls.row([captions[8], keepsTransparency, UIView()], spacing: 12),
+                   OptionControls.row([captions[9], frames, UIView()], spacing: 12)]
         channelRows = zip(channelCaptions, channelButtons).map { OptionControls.row([$0, $1, UIView()], spacing: 12) }
         SliderField.alignCaptions([quality], with: captions + channelCaptions)
         let settingsRows = UIStackView(arrangedSubviews: [formatRow, sizeRow, changesRow, qualityRow, depthRow, colorRow] + channelRows
-                                       + [backgroundRow, pageRow])
+                                       + gifRows + [backgroundRow, pageRow])
         settingsRows.axis = .vertical
         settingsRows.spacing = 12
 
@@ -401,6 +443,11 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         } else {
             encode()
         }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if presentingViewController == nil { playing?.cancel() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -468,9 +515,16 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
     func chooseMatte(_ color: UIColor) {
         guard let sRGB = color.cgColor.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
               let c = sRGB.components, c.count >= 3 else { return }
-        chosen.options.red = min(1, max(0, c[0]))
-        chosen.options.green = min(1, max(0, c[1]))
-        chosen.options.blue = min(1, max(0, c[2]))
+        // A GIF's color is its own, as on the Mac.
+        if chosen.format == .gif {
+            chosen.gifOptions.red = min(1, max(0, c[0]))
+            chosen.gifOptions.green = min(1, max(0, c[1]))
+            chosen.gifOptions.blue = min(1, max(0, c[2]))
+        } else {
+            chosen.options.red = min(1, max(0, c[0]))
+            chosen.options.green = min(1, max(0, c[1]))
+            chosen.options.blue = min(1, max(0, c[2]))
+        }
         encode()
     }
 
@@ -501,6 +555,58 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         guard on != chosen.sixteenBit else { return }
         chosen.sixteenBit = on
         encode()
+    }
+
+    /// A GIF that loops forever, or plays once.
+    func chooseLoop(forever: Bool) {
+        guard forever != chosen.gifOptions.loopsForever else { return }
+        chosen.gifOptions.loopsForever = forever
+        encode()
+    }
+
+    /// A GIF that keeps its transparent areas, or fills them with the background color.
+    func chooseKeepingTransparency(_ on: Bool) {
+        guard on != chosen.gifOptions.keepsTransparency else { return }
+        chosen.gifOptions.keepsTransparency = on
+        encode()
+    }
+
+    /// Plays the GIF's frames in the preview, from the first again once played through once, or pauses them.
+    func togglePlaying() {
+        guard let result, isReady, result.durations.count > 1 else { return }
+        if !isPlaying, shownFrame == result.durations.count - 1, !result.settings.gifOptions.loopsForever {
+            shownFrame = 0
+            imageView.image = UIImage(cgImage: result.preview)
+        }
+        isPlaying.toggle()
+        play()
+    }
+
+    /// The GIF's frames in the preview, as they'll play, while it's playing and up to date.
+    private func play() {
+        playing?.cancel()
+        playing = nil
+        refresh()
+        guard isPlaying, isReady, let result, result.settings.format == .gif, result.durations.count > 1 else { return }
+        let start = shownFrame
+        playing = Task { [weak self] in
+            do {
+                try await GIFPreviewPlayback.play(durations: result.durations, startingAt: start,
+                                                   loops: result.settings.gifOptions.loopsForever) { [weak self] index in
+                    let image = try await GIFExporter.shared.preview(result.data, index: index)
+                    try Task.checkCancellation()
+                    self?.shownFrame = index
+                    self?.imageView.image = UIImage(cgImage: image)
+                }
+                self?.isPlaying = false
+                self?.refresh()
+            } catch is CancellationError {
+                // A setting changed, playback paused, or the dialog closed.
+            } catch {
+                self?.failure = error.localizedDescription
+                self?.refresh()
+            }
+        }
     }
 
     /// CMYK through the profile, or RGB.
@@ -557,22 +663,34 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
 
     func cancel() {
         encoding?.cancel()
+        playing?.cancel()
         cancelled()
     }
 
     /// Encodes the image with the settings as they are now, a moment after the last change, as the Mac's dialog does.
     private func encode() {
         encoding?.cancel()
+        playing?.cancel()
         failure = nil
+        frameProgress = nil
         let requested = settings, sources = sources
         encoding = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(200))
-                let encoded = try await Self.encode(sources, requested)
+                let encoded = try await Self.encode(sources, requested) { completed, total in
+                    await MainActor.run { [weak self] in
+                        guard let self, self.settings == requested else { return }
+                        self.frameProgress = (completed, total)
+                        self.refresh()
+                    }
+                }
                 try Task.checkCancellation()
                 guard let self else { return }
                 self.result = encoded
                 self.imageView.image = UIImage(cgImage: encoded.preview)
+                // A new GIF plays from its first frame.
+                self.shownFrame = 0
+                self.isPlaying = true
                 // A Photoshop file keeps the document's size, whatever the size row says.
                 self.layOutPreview(width: requested.format == .psd ? raster.image.width : requested.width,
                                    height: requested.format == .psd ? raster.image.height : requested.height)
@@ -582,7 +700,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
                 guard !Task.isCancelled else { return }
                 self?.failure = error.localizedDescription
             }
-            self?.refresh()
+            self?.play()
         }
         refresh()
     }
@@ -608,6 +726,26 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         qualityRow.isHidden = format != .jpeg
         depthRow.isHidden = format != .png || !sources.hasDeep
         sixteenBit.isSelected = chosen.sixteenBit
+        for row in gifRows { row.isHidden = format != .gif }
+        if format == .gif {
+            loop.selectedSegmentIndex = chosen.gifOptions.loopsForever ? 0 : 1
+            loop.isEnabled = sources.hasAnimation
+            keepsTransparency.isSelected = chosen.gifOptions.keepsTransparency
+            frames.text = gifSummary
+        }
+        let animated = format == .gif && (result?.durations.count ?? 0) > 1
+        playButton.isHidden = !animated
+        playButton.isEnabled = isReady
+        playButton.configuration?.image = UIImage(systemName: isPlaying ? "pause.fill" : "play.fill")
+        playButton.accessibilityLabel = isPlaying ? "Pause animation preview" : "Play animation preview"
+        playButton.setHelp(isPlaying ? "Pause the animation preview." : "Play the animation preview.", hint: nil)
+        let color = format == .gif ? (chosen.gifOptions.red, chosen.gifOptions.green, chosen.gifOptions.blue)
+            : (chosen.options.red, chosen.options.green, chosen.options.blue)
+        // Only when it's another color, as the format's changed: the well shows a color picked as it is.
+        let shown = matte.selectedColor.flatMap(SwatchButton.paletteColor)
+        if shown.map({ abs($0.red - color.0) + abs($0.green - color.1) + abs($0.blue - color.2) > 0.003 }) ?? true {
+            matte.selectedColor = UIColor(srgbRed: color.0, green: color.1, blue: color.2, alpha: 1)
+        }
         colorRow.isHidden = !format.takesCMYK
         colorButton.show([["RGB", "CMYK"]], chosen: wantsCMYK ? "CMYK" : "RGB")
         loadProfileButton.isHidden = !wantsCMYK
@@ -617,12 +755,14 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         }
         // JPEG has no transparency, a PDF's page shows through it, and ink has none either, so they fill it with a color.
         backgroundRow.isHidden = format != .jpeg && format != .pdf && !(format == .tiff && wantsCMYK)
+            && !(format == .gif && !chosen.gifOptions.keepsTransparency)
         pageRow.isHidden = format != .pdf
         pageSize.text = page
         summary.text = switch format {
         case .psd: "Layers, folders and masks kept · sRGB"
         case .channelPack: "Each channel from a layer, read as grayscale · PNG"
         case .exr: "Brighter than white kept · Transparency kept"
+        case .gif: "Up to 256 colors · sRGB"
         case _ where format.takesCMYK && wantsCMYK: "CMYK – \(profile?.name ?? "No profile")"
         case .png, .tiff: "Transparency kept · sRGB"
         default: "sRGB"
@@ -635,11 +775,20 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
             status.text = ByteCountFormatter.string(fromByteCount: Int64(result.data.count), countStyle: .file)
             status.textColor = .label
         } else {
-            status.text = "Updating…"
+            status.text = format == .gif ? frameProgress.map { "Encoding frame \(min($0.completed + 1, $0.total)) of \($0.total)…" } ?? "Updating…"
+                : "Updating…"
             status.textColor = .secondaryLabel
         }
         updating.isHidden = isReady || failure != nil
         exportButton.isEnabled = isReady
+    }
+
+    /// The GIF's frames and how long they play, or that it's the still canvas, as the Mac says it.
+    private var gifSummary: String {
+        guard let snapshot = sources.snapshot, !snapshot.gifExportLayers.isEmpty else { return "1 frame · Still canvas" }
+        guard let schedule = try? GIFExportSchedule(snapshot, options: chosen.gifOptions) else { return "—" }
+        let count = "\(schedule.frames.count) \(schedule.frames.count == 1 ? "frame" : "frames")"
+        return "\(count) · \(schedule.durations.reduce(0, +).formatted(.number.precision(.fractionLength(0...2)))) s"
     }
 
     /// Channel Pack's channel at `index` as chosen: its source's name, in a menu of black, white and the document's
