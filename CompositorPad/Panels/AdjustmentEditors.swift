@@ -680,6 +680,7 @@ final class CurvesEditorController: AdjustmentEditorController {
     private let curve = CurveView()
     private let point = OptionControls.caption("", color: .secondaryLabel)
     private let remove = OptionControls.button("Remove point") {}
+    private let resetCurve = OptionControls.button("Reset all") {}
 
     init(session: EditorSession) { super.init(session: session, title: "Curves") }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -697,9 +698,18 @@ final class CurvesEditorController: AdjustmentEditorController {
         guard let edit else { return }
         session.updateFilter(edit.settings, preview: on)
     }
+    /// On RGB, where the color channels show too, every channel back to a line; on a color channel, just that one, as
+    /// the Mac's since 1.8.0.
     override func reset() {
         curve.selected = nil
-        update { $0.channels[$0.channel.index] = [CurvePoint(x: 0, y: 0), CurvePoint(x: 255, y: 255)] }
+        let straight = [CurvePoint(x: 0, y: 0), CurvePoint(x: 255, y: 255)]
+        update { settings in
+            if settings.channel == .rgb {
+                for channel in settings.channels.indices { settings.channels[channel] = straight }
+            } else {
+                settings.channels[settings.channel.index] = straight
+            }
+        }
     }
     override func cancel() { session.cancelFilter() }
     override func commit() {
@@ -724,9 +734,9 @@ final class CurvesEditorController: AdjustmentEditorController {
             self.update { $0.channels[$0.channel.index].remove(at: selected) }
         }, for: .primaryActionTriggered)
         let hint = OptionControls.caption("Tap to add a point. Drag to adjust.", color: .secondaryLabel)
-        // The channel's curve back to a line, among the curve's own controls, as on the Mac.
-        let reset = OptionControls.button("Reset curve") { [weak self] in self?.reset() }
-        for view in [channel, curve, hint, OptionControls.row([point, UIView(), remove]), OptionControls.row([reset, UIView()])] as [UIView] {
+        // The curves back to lines, among the curve's own controls, as on the Mac.
+        resetCurve.addAction(UIAction { [weak self] _ in self?.reset() }, for: .primaryActionTriggered)
+        for view in [channel, curve, hint, OptionControls.row([point, UIView(), remove]), OptionControls.row([resetCurve, UIView()])] as [UIView] {
             content.addArrangedSubview(view)
         }
     }
@@ -735,6 +745,8 @@ final class CurvesEditorController: AdjustmentEditorController {
         guard let settings = edit?.settings.curves else { return }
         channel.selectedSegmentIndex = settings.channel.index
         curve.settings = settings
+        let resetTitle = settings.channel == .rgb ? "Reset all" : "Reset curve"
+        if resetCurve.configuration?.title != resetTitle { resetCurve.configuration?.title = resetTitle }
         let points = settings.channels[settings.channel.index]
         if let selected = curve.selected, points.indices.contains(selected) {
             point.text = "Input \(Int(points[selected].x)) · Output \(Int(points[selected].y))"
@@ -747,8 +759,13 @@ final class CurvesEditorController: AdjustmentEditorController {
     }
 }
 
-/// The curve with its points over a grid, as the Mac draws it, shaped with a finger or Apple Pencil.
+/// The curve with its points over a grid, as the Mac draws it, shaped with a finger or Apple Pencil: each channel's in
+/// its color, a color channel's over a graph from that color to its opposite, and on RGB the color channels that have
+/// been changed behind it, as the Mac's since 1.8.0 and Photoshop's.
 final class CurveView: UIView {
+    /// Each channel's curve color: RGB in white, then red, green and blue, as the Mac's.
+    static let colors = [UIColor.white, UIColor(red: 1, green: 0.27, blue: 0.23, alpha: 1), UIColor(red: 0.2, green: 0.85, blue: 0.3, alpha: 1),
+                         UIColor(red: 0.3, green: 0.55, blue: 1, alpha: 1)]
     var settings = CurvesSettings() { didSet { setNeedsDisplay() } }
     var selected: Int? { didSet { setNeedsDisplay() } }
     var onChange: ([CurvePoint]) -> Void = { _ in }
@@ -771,6 +788,18 @@ final class CurveView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        let current = settings.channel.index
+        // A color channel's graph runs from its color, top left, to its opposite, bottom right: raising the curve adds
+        // the color and lowering it adds the opposite (red and cyan, green and magenta, blue and yellow). Dark, so the
+        // curve and grid stay clear.
+        if settings.channel != .rgb {
+            let color = (0..<3).map { $0 == current - 1 ? 1.0 : 0.0 }
+            func tone(_ c: [Double]) -> CGColor { UIColor(red: c[0] * 0.32, green: c[1] * 0.27, blue: c[2] * 0.36, alpha: 1).cgColor }
+            if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                         colors: [tone(color), tone(color.map { 1 - $0 })] as CFArray, locations: [0, 1]) {
+                context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: bounds.width, y: bounds.height), options: [])
+            }
+        }
         context.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor)
         context.setLineWidth(1)
         for step in 0...4 {
@@ -781,18 +810,31 @@ final class CurveView: UIView {
             context.addLine(to: CGPoint(x: bounds.width, y: fraction * bounds.height))
         }
         context.strokePath()
-        for x in 0...255 {
-            let point = position(CurvePoint(x: Double(x), y: settings.value(Double(x), channel: settings.channel.index)))
-            if x == 0 { context.move(to: point) } else { context.addLine(to: point) }
+        func stroke(_ channel: Int, width: CGFloat) {
+            for x in 0...255 {
+                let point = position(CurvePoint(x: Double(x), y: settings.value(Double(x), channel: channel)))
+                if x == 0 { context.move(to: point) } else { context.addLine(to: point) }
+            }
+            context.setStrokeColor(Self.colors[channel].cgColor)
+            context.setLineWidth(width)
+            context.strokePath()
         }
-        context.setStrokeColor(UIColor.white.cgColor)
-        context.setLineWidth(2)
-        context.strokePath()
+        // On RGB, each color channel that's been changed shows behind it in its own color; one left straight would
+        // only lie on the diagonal.
+        if settings.channel == .rgb {
+            for channel in 1...3 where !Self.isStraight(settings.channels[channel]) { stroke(channel, width: 1.5) }
+        }
+        stroke(current, width: 2)
         for (index, point) in points.enumerated() {
             let center = position(point)
-            context.setFillColor((selected == index ? tintColor : UIColor.white).cgColor)
+            context.setFillColor((selected == index ? tintColor : Self.colors[current]).cgColor)
             context.fillEllipse(in: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
         }
+    }
+
+    /// The untouched diagonal, from black to white.
+    private static func isStraight(_ points: [CurvePoint]) -> Bool {
+        points.count == 2 && points[0].x == 0 && points[0].y == 0 && points[1].x == 255 && points[1].y == 255
     }
 
     /// A touch in the curve's own units.

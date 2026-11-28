@@ -356,7 +356,7 @@ import UIKit
         #expect(try rowTitles(holding: "Preview", in: curves) == ["Preview"])
         #expect(try rowTitles(holding: "OK", in: curves) == ["Cancel", "OK"])
         let titles = buttonTitles(in: curves)
-        #expect(titles.contains("Reset curve") && titles.contains("Remove point") && !titles.contains("Reset"))
+        #expect(titles.contains("Reset all") && titles.contains("Remove point") && !titles.contains("Reset"))
         session.cancelFilter()
         try await eventually { controller.presentedViewController == nil }
     }
@@ -1016,6 +1016,84 @@ import UIKit
         #expect(press("\r", in: controller))
         try await eventually { controller.presentedViewController == nil }
         #expect(!session.hueTargeting)
+    }
+
+    // MARK: Curves' channels
+
+    /// Curves open on `channels`, the one shown `channel`, in an editor laid out 280 points wide.
+    private func curvesEditor(_ channels: [[CurvePoint]], channel: LevelsChannel) throws -> (CurvesEditorController, EditorSession) {
+        let session = try session()
+        session.beginFilter(.curves)
+        var settings = try #require(session.filterEdit?.settings)
+        settings.curves.channels = channels
+        settings.curves.channel = channel
+        session.updateFilter(settings, preview: false)
+        let editor = CurvesEditorController(session: session)
+        editor.loadViewIfNeeded()
+        editor.view.frame = CGRect(x: 0, y: 0, width: 280, height: 600)
+        editor.view.layoutIfNeeded()
+        editor.refresh()
+        return (editor, session)
+    }
+    private static let straight = [CurvePoint(x: 0, y: 0), CurvePoint(x: 255, y: 255)]
+    private static let raised = [CurvePoint(x: 0, y: 0), CurvePoint(x: 128, y: 200), CurvePoint(x: 255, y: 255)]
+
+    /// The curve as it's drawn, at its points' size.
+    private func drawn(_ curve: CurveView) -> UIImage {
+        UIGraphicsImageRenderer(bounds: curve.bounds).image { curve.layer.render(in: $0.cgContext) }
+    }
+
+    /// Each channel's curve is drawn in its color, on RGB in white; a color channel's graph runs from its color, top
+    /// left, to its opposite, bottom right, as the Mac's since 1.8.0 and Photoshop's.
+    @Test func curvesDrawsEachChannelInItsColor() throws {
+        let (editor, session) = try curvesEditor([Self.straight, Self.raised, Self.straight, Self.straight], channel: .red)
+        defer { session.cancelFilter() }
+        let curve = try #require(views(CurveView.self, in: editor.view).first)
+        let width = curve.bounds.width, height = curve.bounds.height
+        try #require(width > 100 && height > 100)
+        var image = drawn(curve)
+        // The raised red curve at input 128, in red.
+        let onRed = try pixel(image, at: CGPoint(x: 128 / 255 * width, y: (1 - 200 / 255) * height))
+        #expect(onRed.red > onRed.green + 0.4 && onRed.red > onRed.blue + 0.4, "red curve \(onRed)")
+        // The graph: red at the top left, cyan at the bottom right.
+        let topLeft = try pixel(image, at: CGPoint(x: 6, y: 20)), bottomRight = try pixel(image, at: CGPoint(x: width - 6, y: height - 20))
+        #expect(topLeft.red > topLeft.green + 0.05 && topLeft.red > topLeft.blue + 0.05, "top left \(topLeft)")
+        #expect(bottomRight.green > bottomRight.red + 0.05 && bottomRight.blue > bottomRight.red + 0.05, "bottom right \(bottomRight)")
+
+        // On RGB, the changed red channel shows behind the white RGB curve; the graph is plain.
+        var settings = try #require(session.filterEdit?.settings)
+        settings.curves.channel = .rgb
+        session.updateFilter(settings, preview: false)
+        editor.refresh()
+        image = drawn(curve)
+        let behind = try pixel(image, at: CGPoint(x: 128 / 255 * width, y: (1 - 200 / 255) * height))
+        #expect(behind.red > behind.green + 0.4, "red curve behind RGB \(behind)")
+        let diagonal = try pixel(image, at: CGPoint(x: width / 2, y: height / 2))
+        #expect(diagonal.red > 0.8 && diagonal.green > 0.8 && diagonal.blue > 0.8, "white RGB curve \(diagonal)")
+        let corner = try pixel(image, at: CGPoint(x: 6, y: 20))
+        #expect(abs(corner.red - corner.green) < 0.02 && abs(corner.green - corner.blue) < 0.02, "plain graph \(corner)")
+    }
+
+    /// The reset button on RGB is Reset all and straightens every channel, the color ones shown there included; on a
+    /// color channel it's Reset curve and straightens just that one, as the Mac's since 1.8.0.
+    @Test func curvesResetsAllOnRGBAndOneChannelOnAColor() throws {
+        let (editor, session) = try curvesEditor([Self.raised, Self.raised, Self.raised, Self.straight], channel: .rgb)
+        defer { session.cancelFilter() }
+        func button(_ title: String) -> UIButton? {
+            views(UIButton.self, in: editor.view).first { $0.configuration?.title == title }
+        }
+        #expect(button("Reset curve") == nil)
+        try #require(button("Reset all")).sendActions(for: .primaryActionTriggered)
+        #expect(session.filterEdit?.settings.curves.channels == Array(repeating: Self.straight, count: 4))
+
+        var settings = try #require(session.filterEdit?.settings)
+        settings.curves.channels = [Self.raised, Self.raised, Self.raised, Self.straight]
+        settings.curves.channel = .green
+        session.updateFilter(settings, preview: false)
+        editor.refresh()
+        #expect(button("Reset all") == nil)
+        try #require(button("Reset curve")).sendActions(for: .primaryActionTriggered)
+        #expect(session.filterEdit?.settings.curves.channels == [Self.raised, Self.raised, Self.straight, Self.straight])
     }
 
     /// The color at `point` in `image`, in its points.
