@@ -3,21 +3,29 @@ import UIKit
 /// What an empty tab shows, as the Mac's does: a new canvas's size, typed or picked from the presets, and the other
 /// ways in, opening a project or bringing in an image. The projects opened lately are listed under it.
 final class NewCanvasView: UIView, UITextFieldDelegate {
-    var onCreate: (Int, Int) -> Void = { _, _ in }
+    /// Makes the canvas, saying whether it did.
+    var onCreate: (Int, Int) -> Bool = { _, _ in false }
     var onOpen: () -> Void = {}
     var onImportPhotos: () -> Void = {}
     var onImportFiles: () -> Void = {}
     var onOpenRecent: (URL) -> Void = { _ in }
 
-    private let width = NewCanvasView.field("1920")
-    private let height = NewCanvasView.field("1080")
+    private let width = NewCanvasView.field()
+    private let height = NewCanvasView.field()
+    /// Where the size of the canvas made last is kept, as the Mac's sheet keeps it.
+    private let defaults: UserDefaults
+    private static let widthKey = "newCanvas.width", heightKey = "newCanvas.height"
     private let caption = UILabel()
     private let create = UIButton(configuration: .prominentGlass())
     private let recent = UIStackView()
     private let recentTitle = UILabel()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    /// Its fields start at the size of the canvas made last, or 1920 × 1080 the first time.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init(frame: .zero)
+        width.text = String(defaults.object(forKey: Self.widthKey) as? Int ?? 1920)
+        height.text = String(defaults.object(forKey: Self.heightKey) as? Int ?? 1080)
         let card = Self.card()
 
         let title = UILabel()
@@ -156,7 +164,9 @@ final class NewCanvasView: UIView, UITextFieldDelegate {
     private func createCanvas() {
         endEditing(true)
         guard let size else { return }
-        onCreate(size.0, size.1)
+        guard onCreate(size.0, size.1) else { return }
+        defaults.set(size.0, forKey: Self.widthKey)
+        defaults.set(size.1, forKey: Self.heightKey)
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -164,9 +174,8 @@ final class NewCanvasView: UIView, UITextFieldDelegate {
         return true
     }
 
-    private static func field(_ value: String) -> UITextField {
+    private static func field() -> UITextField {
         let field = UITextField()
-        field.text = value
         field.keyboardType = .numberPad
         field.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular)
         field.borderStyle = .none

@@ -157,7 +157,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         layersPanel.presenter = self
         layersPanel.canPresent = { [weak self] in self?.isClear == true }
 
-        newCanvas.onCreate = { [weak self] in self?.createCanvas(width: $0, height: $1) }
+        newCanvas.onCreate = { [weak self] in self?.createCanvas(width: $0, height: $1) ?? false }
         newCanvas.onOpen = { [weak self] in self?.openProject(nil) }
         newCanvas.onImportPhotos = { [weak self] in self?.importPhotos(nil) }
         newCanvas.onImportFiles = { [weak self] in self?.importImages(nil) }
@@ -869,14 +869,14 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
-    private func createCanvas(width: Int, height: Int) {
-        guard let tab = activeTab else { return }
-        tab.session.createNewProject(width: width, height: height)
+    private func createCanvas(width: Int, height: Int) -> Bool {
+        guard let tab = activeTab, tab.session.createNewProject(width: width, height: height) else { return false }
         Task {
             do { try await tab.createDocument(named: "Untitled") }
             catch { showError("Couldn’t save the new project", error) }
             setNeedsUpdateProperties()
         }
+        return true
     }
 
     private static func isProject(_ url: URL) -> Bool {
