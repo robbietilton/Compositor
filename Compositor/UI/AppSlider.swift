@@ -92,6 +92,7 @@ struct SliderTrackView: View {
     /// A double-click on the knob; nil when the slider has no default to go back to.
     let onReset: (() -> Void)?
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
     @State private var grab: CGFloat?
     @State private var resetting = false
     @State private var lastKnobPress: Date?
@@ -104,7 +105,8 @@ struct SliderTrackView: View {
             if grab != nil {
                 shape.fill(.clear).glassEffect(.clear, in: shape)
             } else {
-                shape.fill(Color(white: 0.92)).shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                shape.fill(Color(white: 0.92))
+                    .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
             }
         }
         .frame(width: SliderGeometry.knobSize.width, height: SliderGeometry.knobSize.height)
@@ -120,9 +122,12 @@ struct SliderTrackView: View {
             ZStack(alignment: .leading) {
                 if let colors, colors.count >= 2 {
                     Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                        // In Light, an edge, so a track running to white doesn't fade into the panel.
+                        .overlay { if colorScheme == .light { Capsule().strokeBorder(.black.opacity(0.14), lineWidth: 0.5) } }
                         .frame(height: thickness)
                 } else {
-                    Capsule().fill(Color.white.opacity(0.14)).frame(height: thickness)
+                    Capsule().fill(CompositorAppearance.ink.opacity(0.14))
+                        .frame(height: thickness)
                     Capsule().fill(Color.accentColor).frame(width: SliderGeometry.fillWidth(fraction: fraction, width: width), height: thickness)
                 }
                 knob

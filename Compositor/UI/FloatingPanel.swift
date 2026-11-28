@@ -16,7 +16,7 @@ enum FloatingPanelPlacement: Sendable {
 
 /// A movable, non-modal panel for tool dialogs: it never dims the editor, opens over the canvas's right edge the
 /// first time, so the picture's middle stays in view, and reopens wherever it was last left (for the app session).
-/// The close button reports through `onClose` so callers can treat it as Cancel.
+/// A window close reports through `onClose` so callers can treat it as Cancel.
 @MainActor
 final class FloatingPanelController: NSObject, NSWindowDelegate {
     /// Where a panel was left, in screen coordinates: its top corner on the side it was moved toward, so a wider
@@ -53,12 +53,12 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         let panel = self.panel ?? makePanel()
         let wasVisible = panel.isVisible
         let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
-        panel.title = title
         // A hosting *view* sized once, not a controller with `.preferredContentSize`:
         // that option makes AppKit measure the SwiftUI view during its constraint pass,
         // and SwiftUI's measurement invalidates layout re-entrantly, which AppKit treats
         // as a fatal exception.
-        let host = NSHostingView(rootView: AnyView(content.roundedControls()))
+        let host = NSHostingView(rootView: AnyView(content.roundedControls().panelSurface()
+            .toggleStyle(.checkbox).panelTitle(title)))
         // Docked panels fill the window we size. An intrinsic SwiftUI height of zero (a scroll view
         // waiting for a proposed height) must not collapse the content.
         if placement == .dockedToMainWindowRight {
@@ -66,13 +66,17 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             host.autoresizingMask = [.width, .height]
         }
         panel.contentView = host
+        PanelTitleBar.install(in: panel, title: title)
         if placement == .dockedToMainWindowRight {
             applyDockedFrame(panel: panel)
             installFrameObserver(for: panel)
         } else {
             removeFrameObserver()
+            // The content reaches up under the title bar, so the panel is that much taller than it.
             let size = host.fittingSize
-            if size.width > 0, size.height > 0 { panel.setContentSize(size) }
+            if size.width > 0, size.height > 0 {
+                panel.setContentSize(NSSize(width: size.width, height: size.height + PanelTitleBar.standardHeight))
+            }
             if wasVisible {
                 panel.setFrameTopLeftPoint(topLeft) // Content changes must not shift the panel.
             } else if let saved = Self.positions[positionKey] {
@@ -102,6 +106,8 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     }
 
     var isVisible: Bool { panel?.isVisible == true }
+
+    func bringToFront() { panel?.makeKeyAndOrderFront(nil) }
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)

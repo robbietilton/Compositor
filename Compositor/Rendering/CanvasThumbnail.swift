@@ -17,11 +17,18 @@ enum CanvasThumbnail {
 
     /// The transparency checkerboard with the layer's pixels (`image`, usually its small preview) placed
     /// on the canvas by `transform`. Without an image it is an empty canvas.
-    static func layer(_ image: CGImage?, transform: LayerTransform, canvas: CGSize, box: CGFloat) -> PlatformImage {
-        render(canvas: canvas, box: box) { context, size, scale in
-            context.setFillColor(gray: 0.22, alpha: 1)
+    static func layer(_ image: CGImage?, transform: LayerTransform, canvas: CGSize, box: CGFloat,
+                      lightAppearance: Bool = false) -> PlatformImage {
+        // The iPad is dark only; the Mac's Light appearance has its own tones.
+        #if os(macOS)
+        let tones = lightAppearance ? CompositorAppearance.lightCheckerboard : (base: 0.22, alternate: 0.32)
+        #else
+        let tones: (base: CGFloat, alternate: CGFloat) = (0.22, 0.32)
+        #endif
+        return render(canvas: canvas, box: box) { context, size, scale in
+            context.setFillColor(gray: tones.base, alpha: 1)
             context.fill(CGRect(origin: .zero, size: size))
-            context.setFillColor(gray: 0.32, alpha: 1)
+            context.setFillColor(gray: tones.alternate, alpha: 1)
             let tile = 6 * backingScale
             for row in 0..<Int(ceil(size.height / tile)) {
                 for column in 0..<Int(ceil(size.width / tile)) where (row + column).isMultiple(of: 2) {

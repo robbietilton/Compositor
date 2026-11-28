@@ -3,17 +3,16 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.6.15</title>
-      <pubDate>Sat, 21 Nov 2026 05:29:29 +0000</pubDate>
-      <sparkle:version>74</sparkle:version>
-      <sparkle:shortVersionString>1.6.15</sparkle:shortVersionString>
+      <title>Version 1.8.1</title>
+      <pubDate>Sat, 28 Nov 2026 16:17:34 +0000</pubDate>
+      <sparkle:version>83</sparkle:version>
+      <sparkle:shortVersionString>1.8.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.6.15</link>
-      <changes><![CDATA[Clipping masks now hide with their layer, show again from any eye in the stack, and stay together when duplicated
-Fixed an occasional bug when duplicating layers by Option-dragging
-Return now finishes typing a transform value or text size
-F toggles fullscreen even with the Layers panel selected]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.6.15/Compositor.dmg" sparkle:edSignature="6nT8nF2dJ/5LJ6k8E48fEG2Q8J0SHZ7CIQmR2+1SU/txOx791F8gKuaNaqo9zsV93F99v45dnS4XD9X314bdAw==" length="8957026" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.8.1</link>
+      <changes><![CDATA[Light mode polish: lighter graphs in Levels, Curves and Camera Raw, clearer slider ends, and panel headers you can see
+Cleaner MCP settings with consistent text sizes
+More reliable Claude connection when Compositor has moved or been updated]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.8.1/Compositor.dmg" sparkle:edSignature="L9OHZFSX8vy8il/TqJKOkbcz6Cfs4nAyxmn3LOPwppqfB4bt8cMr7Jdx75YmZVWHpIcjsipFuB2gzpgpQ+zRCw==" length="9232922" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

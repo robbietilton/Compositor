@@ -241,9 +241,7 @@ struct TransformOverlayGeometry: Equatable {
     /// Non-printing layout grid over the document: majors in the chosen style, dotted subdivisions, both in the
     /// chosen color.
     private func drawLayoutGrid(in context: CGContext) {
-        guard session.showsGrid, let document = session.document, let transform = documentToView else { return }
-        let grid = session.layoutGrid
-        let appearance = session.gridAppearance
+        guard let (grid, appearance) = session.visibleGrid, let document = session.document, let transform = documentToView else { return }
         let color = PlatformColor(srgbRed: appearance.color.red, green: appearance.color.green, blue: appearance.color.blue, alpha: 1)
         let size = document.size
         let scale = session.viewport.pointsPerPixel

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5A9C0D1E2F3A4B5C6D7E8F01 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A9C0D1E2F3A4B5C6D7E8F03 /* Sparkle */; };
+		C0DE5A1E000000000000000C /* compositor-mcp in Embed MCP Helper */ = {isa = PBXBuildFile; fileRef = C0DE5A1E0000000000000001 /* compositor-mcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -32,7 +33,28 @@
 			remoteGlobalIDString = A1C0DE000000000000000001;
 			remoteInfo = CompositorPad;
 		};
+		C0DE5A1E000000000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8F311F91304F03BB0017D14F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C0DE5A1E0000000000000005;
+			remoteInfo = "compositor-mcp";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C0DE5A1E000000000000000B /* Embed MCP Helper */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				C0DE5A1E000000000000000C /* compositor-mcp in Embed MCP Helper */,
+			);
+			name = "Embed MCP Helper";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		8F311F99304F03BB0017D14F /* Compositor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Compositor.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -40,6 +62,7 @@
 		8F311FB0304F03BC0017D14F /* CompositorUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompositorUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C0DE000000000000000002 /* CompositorPad.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CompositorPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C0DE000000000000000012 /* CompositorPadTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompositorPadTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0DE5A1E0000000000000001 /* compositor-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "compositor-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -66,6 +89,11 @@
 		A1C0DE00000000000000001B /* CompositorPadTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = CompositorPadTests;
+			sourceTree = "<group>";
+		};
+		C0DE5A1E0000000000000002 /* CompositorMCP */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CompositorMCP;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -107,6 +135,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0DE5A1E0000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -117,6 +152,7 @@
 				A1C0DE000000000000000003 /* CompositorPad */,
 				A1C0DE00000000000000001B /* CompositorPadTests */,
 				8F311FA9304F03BC0017D14F /* CompositorTests */,
+				C0DE5A1E0000000000000002 /* CompositorMCP */,
 				8F311FB3304F03BC0017D14F /* CompositorUITests */,
 				8F311F9A304F03BB0017D14F /* Products */,
 			);
@@ -130,6 +166,7 @@
 				8F311FB0304F03BC0017D14F /* CompositorUITests.xctest */,
 				A1C0DE000000000000000002 /* CompositorPad.app */,
 				A1C0DE000000000000000012 /* CompositorPadTests.xctest */,
+				C0DE5A1E0000000000000001 /* compositor-mcp */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -144,10 +181,12 @@
 				8F311F95304F03BB0017D14F /* Sources */,
 				8F311F96304F03BB0017D14F /* Frameworks */,
 				8F311F97304F03BB0017D14F /* Resources */,
+				C0DE5A1E000000000000000B /* Embed MCP Helper */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C0DE5A1E0000000000000009 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				8F311F9B304F03BB0017D14F /* Compositor */,
@@ -253,6 +292,27 @@
 			productReference = A1C0DE000000000000000012 /* CompositorPadTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		C0DE5A1E0000000000000005 /* compositor-mcp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C0DE5A1E0000000000000006 /* Build configuration list for PBXNativeTarget "compositor-mcp" */;
+			buildPhases = (
+				C0DE5A1E0000000000000003 /* Sources */,
+				C0DE5A1E0000000000000004 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C0DE5A1E0000000000000002 /* CompositorMCP */,
+			);
+			name = "compositor-mcp";
+			packageProductDependencies = (
+			);
+			productName = "compositor-mcp";
+			productReference = C0DE5A1E0000000000000001 /* compositor-mcp */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -281,6 +341,9 @@
 						CreatedOnToolsVersion = 26.6;
 						TestTargetID = A1C0DE000000000000000001;
 					};
+					C0DE5A1E0000000000000005 = {
+						CreatedOnToolsVersion = 26.6;
+					};
 				};
 			};
 			buildConfigurationList = 8F311F94304F03BB0017D14F /* Build configuration list for PBXProject "Compositor" */;
@@ -305,6 +368,7 @@
 				8F311FAF304F03BC0017D14F /* CompositorUITests */,
 				A1C0DE000000000000000001 /* CompositorPad */,
 				A1C0DE000000000000000011 /* CompositorPadTests */,
+				C0DE5A1E0000000000000005 /* compositor-mcp */,
 			);
 		};
 /* End PBXProject section */
@@ -383,6 +447,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0DE5A1E0000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -400,6 +471,11 @@
 			isa = PBXTargetDependency;
 			target = A1C0DE000000000000000001 /* CompositorPad */;
 			targetProxy = A1C0DE00000000000000001A /* PBXContainerItemProxy */;
+		};
+		C0DE5A1E0000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C0DE5A1E0000000000000005 /* compositor-mcp */;
+			targetProxy = C0DE5A1E000000000000000A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -539,7 +615,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 74;
+				CURRENT_PROJECT_VERSION = 83;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
@@ -556,7 +632,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.6.15;
+				MARKETING_VERSION = 1.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -578,7 +654,7 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Compositor.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 74;
+				CURRENT_PROJECT_VERSION = 83;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				ENABLE_APP_SANDBOX = YES;
@@ -595,7 +671,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.6.15;
+				MARKETING_VERSION = 1.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -614,12 +690,12 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 74;
+				CURRENT_PROJECT_VERSION = 83;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.6.15;
+				MARKETING_VERSION = 1.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -636,12 +712,12 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 74;
+				CURRENT_PROJECT_VERSION = 83;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.6.15;
+				MARKETING_VERSION = 1.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -657,11 +733,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 74;
+				CURRENT_PROJECT_VERSION = 83;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.6.15;
+				MARKETING_VERSION = 1.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -677,11 +753,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 74;
+				CURRENT_PROJECT_VERSION = 83;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.6.15;
+				MARKETING_VERSION = 1.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -722,6 +798,31 @@
 			baseConfigurationReferenceAnchor = A1C0DE00000000000000001B /* CompositorPadTests */;
 			baseConfigurationReferenceRelativePath = CompositorPadTests.xcconfig;
 			buildSettings = {
+			};
+			name = Release;
+		};
+		C0DE5A1E0000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		C0DE5A1E0000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
+				ENABLE_HARDENED_RUNTIME = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
 		};
@@ -778,6 +879,15 @@
 			buildConfigurations = (
 				A1C0DE000000000000000016 /* Debug */,
 				A1C0DE000000000000000017 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C0DE5A1E0000000000000006 /* Build configuration list for PBXNativeTarget "compositor-mcp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0DE5A1E0000000000000007 /* Debug */,
+				C0DE5A1E0000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -36,10 +36,10 @@ struct CanvasSizeSheet: View {
         return CanvasExtensionColor(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
     }
 
-    var body: some View { sheet.roundedControls() }
+    var body: some View { sheet.roundedControls().panelSurface().toggleStyle(.checkbox) }
     @ViewBuilder private var sheet: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Canvas Size").font(.title2.bold())
+            Text("Canvas Size").font(.title2.bold()).modifier(PanelTitleColor())
             Text("Current: \(draft.originalWidth) × \(draft.originalHeight) pixels")
             Text("\(CanvasSizeDraft.memory(width: draft.originalWidth, height: draft.originalHeight)) uncompressed RGBA canvas")
                 .font(.callout).foregroundStyle(.secondary)
@@ -112,7 +112,8 @@ struct CanvasSizeSheet: View {
                     guard draft.valid else { return }
                     DialogColorSwatch.closePicker(session)
                     finish(CanvasSizeOptions(width: Int(draft.width.rounded()), height: Int(draft.height.rounded()), anchor: anchor, fill: fill))
-                }.configuredNativeShortcut(.return).disabled(!draft.valid)
+                }.configuredNativeShortcut(.return)
+                    .disabled(!draft.valid)
             }
         }.textFieldStyle(.roundedBorder).padding(24).frame(width: 450)
     }

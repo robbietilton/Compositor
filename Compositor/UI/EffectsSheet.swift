@@ -46,12 +46,12 @@ struct EffectsSheet: View {
             }), range: 0...100, unit: "%")
             HStack(spacing: 10) {
                 Text("Position").frame(width: 64, alignment: .leading)
-                Picker("Position", selection: Binding(get: { effect.inside }, set: { inside in
+                CompositorSegmentedPicker("Position", selection: Binding(get: { effect.inside }, set: { inside in
                     session.changeEffects { $0.stroke?.inside = inside }
-                })) {
-                    Text("Outside").tag(false)
-                    Text("Inside").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                }),
+                                         options: [false, true]) {
+                    $0 ? Text("Inside") : Text("Outside")
+                }.fixedSize()
                 Spacer()
             }
         }

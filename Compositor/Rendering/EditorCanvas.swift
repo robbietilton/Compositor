@@ -8,13 +8,12 @@ struct EditorCanvas: NSViewRepresentable {
         view.consumeFocusRequest(session.canvasFocusRequest)
         _ = session.showsTransformControls // observed here so ⌘H redraws the transform box at once
         _ = session.hiddenSelectionEdges // and the selection's outline
-        _ = session.showsGrid
-        _ = session.layoutGrid
-        _ = session.gridAppearance
+        _ = session.visibleGrid
         _ = session.showsGuides
         _ = session.extrasHideGuides
         _ = session.guideDrag
         _ = session.document?.guides
+        _ = session.moviePreview
         view.synchronizeDisplay()
         view.window?.isDocumentEdited = session.isModified
     }
@@ -648,7 +647,7 @@ final class CanvasView: NSView {
         let state = DisplayState(brushRevision: session.brushRevision, pixelGrid: session.showsPixelGrid, documentID: document?.id, size: document?.size, renderBounds: renderBounds, viewport: session.viewport,
             layers: (document.map { $0.layers.contains(where: { $0.maskSourceID != nil }) ? $0.layers : $0.renderLayers } ?? []).filter { $0.asset != nil || $0.adjustment != nil }.map {
                 DisplayState.Layer(id: $0.id, transform: session.displayedTransform(for: $0),
-                                   imageID: session.displayedAsset(for: $0).map { ObjectIdentifier($0.image) }, maskID: session.displayedLayer(for: $0).mask?.enabledImage.map { ObjectIdentifier($0) }, maskSourceID: $0.maskSourceID, parentID: $0.parentID, visible: visible.contains($0.id), opacity: (opacities[$0.id] ?? $0.opacity), blendMode: session.displayedBlendMode(for: $0), adjustment: $0.adjustment, effects: $0.effects,
+                                   imageID: session.displayedAsset(for: $0, onCanvas: true).map { ObjectIdentifier($0.image) }, maskID: session.displayedLayer(for: $0, onCanvas: true).mask?.enabledImage.map { ObjectIdentifier($0) }, maskSourceID: $0.maskSourceID, parentID: $0.parentID, visible: visible.contains($0.id), opacity: (opacities[$0.id] ?? $0.opacity), blendMode: session.displayedBlendMode(for: $0), adjustment: $0.adjustment, effects: $0.effects,
                                    maskPlacement: session.displayedMaskPlacement(for: $0))
             },
             folderMasks: (document?.layers ?? []).filter { $0.isGroup && $0.mask != nil }.map {
@@ -760,6 +759,7 @@ final class CanvasView: NSView {
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updateCanvasAppearance()
         syncGeometry()
         if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor); self.modifierMonitor = nil }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
@@ -939,8 +939,25 @@ final class CanvasView: NSView {
         }
     }
 
+    private var surroundGray: CGFloat = 0.105
+    private var canvasShadowOpacity: CGFloat = 0.35
+    private var checkerboardTones = CompositorAppearance.darkCheckerboard
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCanvasAppearance()
+        needsDisplay = true
+    }
+
+    private func updateCanvasAppearance() {
+        let light = CompositorAppearance.isLight(effectiveAppearance)
+        surroundGray = light ? CompositorAppearance.lightSurroundWhite : 0.105
+        canvasShadowOpacity = light ? 0.175 : 0.35
+        checkerboardTones = light ? CompositorAppearance.lightCheckerboard : CompositorAppearance.darkCheckerboard
+    }
+
     /// The gray around the canvas, black in Canvas Only (F).
-    private var surround: CGFloat { session.canvasOnly ? 0 : 0.105 }
+    private var surround: CGFloat { session.canvasOnly ? 0 : surroundGray }
 
     override func draw(_ dirtyRect: NSRect) {
         // The grid and a text frame being dragged follow the pixels under them.
@@ -958,13 +975,13 @@ final class CanvasView: NSView {
         guard rect.intersects(bounds), rect.intersects(dirtyRect) else { return }
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: 3), blur: 14,
-                          color: NSColor.black.withAlphaComponent(0.35).cgColor)
+                          color: NSColor.black.withAlphaComponent(canvasShadowOpacity).cgColor)
         context.setFillColor(NSColor(white: 0.26, alpha: 1).cgColor)
         context.fill(rect)
         context.restoreGState()
         context.saveGState()
         context.clip(to: rect.intersection(dirtyRect))
-        context.setFillColor(NSColor(white: 0.30, alpha: 1).cgColor)
+        context.setFillColor(NSColor(white: checkerboardTones.base, alpha: 1).cgColor)
         context.fill(rect)
         // Work scales with the visible viewport, not document dimensions.
         let tile: CGFloat = 10
@@ -974,7 +991,7 @@ final class CanvasView: NSView {
             let maxX = Int(ceil((visible.maxX - rect.minX) / tile))
             let minY = Int(floor((visible.minY - rect.minY) / tile))
             let maxY = Int(ceil((visible.maxY - rect.minY) / tile))
-            context.setFillColor(NSColor(white: 0.35, alpha: 1).cgColor)
+            context.setFillColor(NSColor(white: checkerboardTones.alternate, alpha: 1).cgColor)
             for row in minY..<maxY {
                 for column in minX..<maxX where (row + column).isMultiple(of: 2) {
                     context.fill(CGRect(x: rect.minX + CGFloat(column) * tile,
@@ -1074,7 +1091,7 @@ final class CanvasView: NSView {
         let byID = Dictionary(uniqueKeysWithValues: document.layers.map { ($0.id, $0) })
         func drawOwn(_ id: UUID, _ context: CGContext) {
             guard let layer = byID[id] else { return }
-            let displayedLayer = session.displayedLayer(for: layer)
+            let displayedLayer = session.displayedLayer(for: layer, onCanvas: true)
             let displayedAsset = displayedLayer.asset
             let displayedMask = displayedLayer.mask
             // Text being edited draws as it will be committed, in its place among the layers.
@@ -2766,14 +2783,16 @@ extension CanvasView {
         var frame = gray(surround).cropped(to: full)
         guard rect.intersects(full) else { return frame }
         // The document's shadow, then its checkerboard: 10-point squares from its top-left corner.
-        let shadow = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.35)).cropped(to: rect)
+        let shadow = gray(0, alpha: canvasShadowOpacity).cropped(to: rect)
             .transformed(by: CGAffineTransform(translationX: 0, y: 3 * device)).applyingGaussianBlur(sigma: 7 * device)
         frame = shadow.composited(over: frame)
         let tile = 10 * device
-        let squares = gray(0.35).cropped(to: CGRect(x: 0, y: 0, width: tile, height: tile))
-            .composited(over: gray(0.30).cropped(to: CGRect(x: tile, y: 0, width: tile, height: tile)))
-            .composited(over: gray(0.30).cropped(to: CGRect(x: 0, y: tile, width: tile, height: tile)))
-            .composited(over: gray(0.35).cropped(to: CGRect(x: tile, y: tile, width: tile, height: tile)))
+        let base = gray(checkerboardTones.base)
+        let alternate = gray(checkerboardTones.alternate)
+        let squares = alternate.cropped(to: CGRect(x: 0, y: 0, width: tile, height: tile))
+            .composited(over: base.cropped(to: CGRect(x: tile, y: 0, width: tile, height: tile)))
+            .composited(over: base.cropped(to: CGRect(x: 0, y: tile, width: tile, height: tile)))
+            .composited(over: alternate.cropped(to: CGRect(x: tile, y: tile, width: tile, height: tile)))
         let offset = NSAffineTransform()
         offset.translateX(by: rect.minX, yBy: rect.minY)
         let checkerboard = squares.applyingFilter("CIAffineTile", parameters: [kCIInputTransformKey: offset]).cropped(to: rect)
@@ -2954,6 +2973,9 @@ extension CanvasView {
                 if let raster = asset?.raster { pixels = placement.place(raster, transform: transform) }
                 else { pixels = asset.flatMap { placement.place($0.image, transform: transform) } }
                 guard var image = pixels else { return nil }
+                // A gradient fills the tiles the preview is made from only when something reads them: unfilled, it
+                // showed nothing until Return.
+                if let edit = session.gradientEdit, edit.raster === stroke { try? edit.applyFill() }
                 if let preview = stroke.placedMaskPreview(placement: stroke.paintTransform) {
                     guard let mask = placement.place(transient: preview, transform: transform, mask: true) else { return nil }
                     image = GPUBlend.masked(image, by: mask)
@@ -3079,7 +3101,7 @@ extension CanvasView {
                 }
                 return GPUBlend.faded(above.composited(over: below), opacity)
             }
-            let displayedLayer = session.displayedLayer(for: layer)
+            let displayedLayer = session.displayedLayer(for: layer, onCanvas: true)
             let displayedAsset = displayedLayer.asset
             let displayedMask = displayedLayer.mask
             guard displayedAsset != nil || session.filterEdit?.previewImage(for: layer.id) != nil else {

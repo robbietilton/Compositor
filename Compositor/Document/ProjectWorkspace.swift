@@ -170,6 +170,7 @@ final class ProjectWorkspace {
     }
     func confirmQuit() async -> Bool {
         guard !isManaging, finishTextEditing() else { return false }
+        current.controller.cancelGridSettings()
         await current.session.settlePendingEdits()
         guard canSwitch else { NSSound.beep(); return false }
         isManaging = true; defer { isManaging = false }

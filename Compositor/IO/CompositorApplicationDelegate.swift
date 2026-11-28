@@ -17,6 +17,7 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
     /// Started only after launch: its first-run prompt, shown during launch, kept the editor window from ever opening.
     private let updateDriver = UpdateDriver()
     private let updaterDelegate = UpdaterDelegate()
+    private lazy var automation = EditorAutomation()
     lazy var updater: SPUUpdater = {
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: updateDriver, delegate: updaterDelegate)
         updateDriver.updater = updater
@@ -25,6 +26,14 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
 
     // Finder Open With and Dock drops, including files delivered during launch.
     func application(_ application: NSApplication, open urls: [URL]) {
+        let requests = urls.filter(EditorAutomation.isRequest)
+        automation.expect(requests.count)
+        // A file an MCP request is waiting for goes to it, not into a tab of its own.
+        let workspace = workspace
+        let others = urls.filter { url in
+            !EditorAutomation.isRequest(url) && !automation.claim(url) { files in Task { await workspace.receive(files) } }
+        }
+        guard !requests.isEmpty || !others.isEmpty else { return }
         // Reopening a window that's already showing makes SwiftUI rebuild it, so the app blinks out and back:
         // only a closed editor is reopened.
         if !application.windows.contains(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("editor") == true }) {
@@ -33,8 +42,12 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
             // appears. A Dock click's reopen event makes the window, so the app sends itself one once launched.
             else { DispatchQueue.main.async { Self.reopen() } }
         }
-        application.activate()
-        Task { await workspace.receive(urls) }
+        if requests.isEmpty {
+            application.activate()
+            Task { await workspace.receive(others) }
+        } else {
+            Task { await automation.receive(requests, attachments: others, workspace: workspace) }
+        }
     }
 
     private static func reopen() {
@@ -47,8 +60,7 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // AppKit's own switches for two of the Edit menu's text extras (see `removeSystemExtras`).
         UserDefaults.standard.register(defaults: ["NSDisabledDictationMenuItem": true, "NSDisabledCharacterPaletteMenuItem": true])
-        // Always dark, alerts and open/save panels included, whatever the Mac is set to.
-        NSApp.appearance = NSAppearance(named: .darkAqua)
+        CompositorAppearance.saved.apply()
         // The Brush's pressure buttons wait for a tablet pen.
         PenInput.install()
     }
@@ -64,8 +76,14 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
         // before the menu sees it.
         // Escape leaves fullscreen too, once there's nothing in progress for it to cancel first.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                  self.session.canvasOnly, self.session.escapeHasNothingToCancel, NSApp.keyWindow === self.projects.window,
+            guard let self, event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
+            if let window = event.window, window.identifier == SettingsWindowMarker.identifier {
+                // Escape is assignable while the shortcut recorder has focus.
+                guard (window.firstResponder as? ShortcutRecorder.RecorderButton)?.recording != true else { return event }
+                window.close()
+                return nil
+            }
+            guard self.session.canvasOnly, self.session.escapeHasNothingToCancel, NSApp.keyWindow === self.projects.window,
                   !(NSApp.keyWindow?.firstResponder is NSText) else { return event }
             self.toggleCanvasOnly()
             return nil

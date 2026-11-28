@@ -7,8 +7,11 @@ struct ProjectWorkspaceView: View {
     let applicationDelegate: CompositorApplicationDelegate
     private var workspace: ProjectWorkspace { applicationDelegate.workspace }
     var body: some View {
-        ContentView(session: workspace.current.session, applicationDelegate: applicationDelegate)
-            .id(workspace.current.id)
+        let tab = workspace.current
+        ContentView(session: tab.session, applicationDelegate: applicationDelegate)
+            .onDisappear { tab.controller.cancelGridSettings() }
+            .onChange(of: tab.session.document?.id) { tab.controller.cancelGridSettings() }
+            .id(tab.id)
             .disabled(workspace.isManaging)
             .psdConversionSheet(workspace.current.session)
             .rawDevelopSheet(workspace.current.session)
@@ -256,7 +259,7 @@ private struct NewTabDropSlot: View {
         Label("New", systemImage: "plus")
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 14).frame(height: 28)
-            .background(targeted ? Color.accentColor.opacity(0.3) : Color.white.opacity(0.04), in: Capsule())
+            .background(targeted ? Color.accentColor.opacity(0.3) : CompositorAppearance.ink.opacity(0.04), in: Capsule())
             .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : Color.secondary,
                 style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: targeted ? [] : [4, 3])))
             .contentShape(Capsule())
@@ -281,9 +284,9 @@ private struct OverflowTabsPill: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 28)
+        .foregroundStyle(EditorToolbarPillStyle.inactiveTabText)
         .opacity(workspace.canSwitch ? 1 : 0.5)
-        .background(Color.white.opacity(0.035), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(EditorToolbarPillStyle.inactiveTabFill, in: Capsule())
         // A SwiftUI Menu draws its own label, chevron first; this keeps the pill reading "3 more tabs ⌄".
         .overlay(OverflowMenuAnchor(label: label) {
             guard workspace.canSwitch else { return [] }
@@ -334,12 +337,37 @@ private struct OverflowMenuAnchor: NSViewRepresentable {
     }
 }
 
+struct EditorToolbarPillStyle: ButtonStyle {
+    static let fill = CompositorAppearance.gray(dark: 0.19, light: 0.92)
+    static let inactiveTabFill = CompositorAppearance.gray(dark: 45.0 / 255.0, light: 0.96)
+    private static let pressedFill = CompositorAppearance.gray(dark: 0.25, light: 0.87)
+    static let inactiveTabText = Color.secondary.opacity(0.85)
+    var circular = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = configuration.isPressed ? Self.pressedFill : Self.fill
+        return configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .frame(minWidth: circular ? 28 : 42)
+            .frame(height: 28)
+            .foregroundStyle(enabled ? Color.primary : Color.secondary)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
 private struct ProjectTabButton: View {
     let workspace: ProjectWorkspace
     let tab: ProjectTab
     let onReorder: (TabDragPhase) -> Void
     @State private var targeted = false
     private var active: Bool { workspace.selectedID == tab.id }
+    private var inactiveText: Color { EditorToolbarPillStyle.inactiveTabText }
+    private var tabFill: Color {
+        if targeted { return Color.accentColor.opacity(0.3) }
+        return active ? EditorToolbarPillStyle.fill : EditorToolbarPillStyle.inactiveTabFill
+    }
     var body: some View {
         HStack(spacing: 0) {
             Button { workspace.select(tab.id) } label: {
@@ -365,7 +393,8 @@ private struct ProjectTabButton: View {
             // The only tab, still blank, has nothing to close: no button, and the pill closes up around its name.
             if workspace.canClose(tab) {
                 Button { Task { await workspace.close(tab.id) } } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(active ? Color.secondary : inactiveText)
                         .frame(width: 16, height: 28)
                         .padding(.trailing, 5)
                         .contentShape(Rectangle())
@@ -374,8 +403,9 @@ private struct ProjectTabButton: View {
             }
         }
         .frame(height: 28)
-        .background(targeted ? Color.accentColor.opacity(0.3) : Color.white.opacity(active ? 0.12 : 0.035), in: Capsule())
-        .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : Color.white.opacity(active ? 0.22 : 0.08), lineWidth: targeted ? 2 : 1))
+        .foregroundStyle(active ? Color.primary : inactiveText)
+        .background(tabFill, in: Capsule())
+        .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : .clear, lineWidth: 2))
         .help(targeted ? "Add to \(tab.title)" : tab.title)
         .onDrop(of: [UTType.fileURL.identifier, UTType.image.identifier, ProjectWorkspace.layerType], delegate:
             ProjectTabDropDelegate(workspace: workspace, destination: tab.id, targeted: $targeted))

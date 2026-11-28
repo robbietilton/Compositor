@@ -19,7 +19,7 @@ PRODUCT_BUNDLE_IDENTIFIER = io.github.naco-siren.Compositor
 MARKETING_VERSION = 2.0
 // The Mac version this branch is merged from (the Compositor target's MARKETING_VERSION in the project file), shown in
 // About after the iPad's own. Bump it with every merge of upstream main.
-COMPOSITOR_MAC_VERSION = 1.6.15
+COMPOSITOR_MAC_VERSION = 1.8.1
 CURRENT_PROJECT_VERSION = 1
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
@@ -59,7 +59,7 @@ PRODUCT_MODULE_NAME = Compositor
 
 // The Mac's interface: its app and windows, its AppKit canvas and overlays, its panels and its file dialogs. Everything
 // else in Compositor/ is shared. A new file there is shared too, unless it's listed here.
-MAC_ONLY_SOURCES = $(SRCROOT)/Compositor/CompositorApp.swift $(SRCROOT)/Compositor/ContentView.swift $(SRCROOT)/Compositor/UI/* $(SRCROOT)/Compositor/Document/ProjectWorkspace.swift $(SRCROOT)/Compositor/IO/CompositorApplicationDelegate.swift $(SRCROOT)/Compositor/IO/ImageFileDrop.swift $(SRCROOT)/Compositor/IO/ProjectController.swift $(SRCROOT)/Compositor/IO/ProjectController+ExternalChanges.swift $(SRCROOT)/Compositor/IO/RecentProjects.swift $(SRCROOT)/Compositor/IO/UpdateDriver.swift $(SRCROOT)/Compositor/Rendering/EditorCanvas.swift $(SRCROOT)/Compositor/Rendering/BrushCursorOverlay.swift $(SRCROOT)/Compositor/Rendering/CanvasLinesOverlay.swift $(SRCROOT)/Compositor/Rendering/InlineTextEditor.swift $(SRCROOT)/Compositor/Rendering/SampleRingOverlay.swift $(SRCROOT)/Compositor/Rendering/TransformOverlay.swift
+MAC_ONLY_SOURCES = $(SRCROOT)/Compositor/CompositorApp.swift $(SRCROOT)/Compositor/ContentView.swift $(SRCROOT)/Compositor/UI/* $(SRCROOT)/Compositor/Document/ProjectWorkspace.swift $(SRCROOT)/Compositor/IO/CompositorApplicationDelegate.swift $(SRCROOT)/Compositor/IO/EditorAutomation.swift $(SRCROOT)/Compositor/IO/MCPConnect.swift $(SRCROOT)/Compositor/IO/ImageFileDrop.swift $(SRCROOT)/Compositor/IO/ProjectController.swift $(SRCROOT)/Compositor/IO/ProjectController+ExternalChanges.swift $(SRCROOT)/Compositor/IO/RecentProjects.swift $(SRCROOT)/Compositor/IO/UpdateDriver.swift $(SRCROOT)/Compositor/Rendering/EditorCanvas.swift $(SRCROOT)/Compositor/Rendering/BrushCursorOverlay.swift $(SRCROOT)/Compositor/Rendering/CanvasLinesOverlay.swift $(SRCROOT)/Compositor/Rendering/InlineTextEditor.swift $(SRCROOT)/Compositor/Rendering/SampleRingOverlay.swift $(SRCROOT)/Compositor/Rendering/TransformOverlay.swift
 EXCLUDED_SOURCE_FILE_NAMES = $(MAC_ONLY_SOURCES) $(SRCROOT)/CompositorPad/CompositorPad.xcconfig
 
 // DEVELOPMENT_TEAM and CURRENT_PROJECT_VERSION go in this file, which git ignores, so signing and numbering a build for

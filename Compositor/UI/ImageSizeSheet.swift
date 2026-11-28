@@ -21,10 +21,10 @@ struct ImageSizeSheet: View {
         Binding(get: { draft.resample }, set: { draft.setResample($0) })
     }
 
-    var body: some View { sheet.roundedControls() }
+    var body: some View { sheet.roundedControls().panelSurface().toggleStyle(.checkbox) }
     @ViewBuilder private var sheet: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Image Size").font(.title2.bold())
+            Text("Image Size").font(.title2.bold()).modifier(PanelTitleColor())
             Text("Current: \(document.width) × \(document.height) pixels").foregroundStyle(.secondary)
             Picker("Units", selection: $draft.unit) {
                 ForEach(draft.units, id: \.self) { Text($0.rawValue).tag($0) }
@@ -68,7 +68,8 @@ struct ImageSizeSheet: View {
                 Button("Resize") {
                     guard let options = draft.options else { return }
                     finish(options)
-                }.configuredNativeShortcut(.return).disabled(!draft.valid)
+                }.configuredNativeShortcut(.return)
+                    .disabled(!draft.valid)
             }
         }.textFieldStyle(.roundedBorder).padding(24).frame(width: 430)
     }
