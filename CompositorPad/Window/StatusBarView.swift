@@ -1,7 +1,8 @@
 import UIKit
 
-/// The line along the foot of the window, as on the Mac: the zoom, the canvas's size and color space, and on the
-/// right what the tool in hand does, or what the editor is busy with.
+/// The line along the foot of the window, as on the Mac: the zoom, the canvas's size, the selection's size and feather
+/// or the size of a shape being dragged out, the color space, and on the right what the tool in hand does, or what the
+/// editor is busy with.
 final class StatusBarView: UIView {
     var session: EditorSession? { didSet { if session !== oldValue { setNeedsUpdateProperties() } } }
     /// Whether a finger paints, as `DrawingInput` says; the hints say what draws.
@@ -17,6 +18,7 @@ final class StatusBarView: UIView {
 
     private let zoom = StatusBarView.label()
     private let size = StatusBarView.label()
+    private let measure = StatusBarView.label()
     private let space = StatusBarView.label()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let hint = StatusBarView.label()
@@ -29,7 +31,7 @@ final class StatusBarView: UIView {
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.hidesWhenStopped = true
         spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-        let leading = UIStackView(arrangedSubviews: [zoom, size, space])
+        let leading = UIStackView(arrangedSubviews: [zoom, size, measure, space])
         leading.spacing = 16
         let trailing = UIStackView(arrangedSubviews: [spinner, hint])
         trailing.spacing = 6
@@ -45,7 +47,7 @@ final class StatusBarView: UIView {
             row.heightAnchor.constraint(equalToConstant: Self.height),
         ])
         leading.setContentCompressionResistancePriority(.required, for: .horizontal)
-        accessibilityElements = [zoom, size, space, hint]
+        accessibilityElements = [zoom, size, measure, space, hint]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -55,13 +57,15 @@ final class StatusBarView: UIView {
         if let document = session.document {
             zoom.text = Double(session.viewport.zoom).formatted(.percent.precision(.fractionLength(0...1)))
             size.text = "\(document.width) × \(document.height) px"
+            measure.text = Self.measure(for: session)
             space.text = "sRGB · Transparent"
         } else {
             zoom.text = nil
             size.text = isOpening ? nil : "Ready when you are"
+            measure.text = nil
             space.text = nil
         }
-        for label in [zoom, size, space] { label.isHidden = label.text == nil }
+        for label in [zoom, size, measure, space] { label.isHidden = label.text == nil }
         if session.showsBusy || session.isImporting {
             spinner.startAnimating()
             hint.text = session.showsBusy ? "Working…" : "Importing images…"
@@ -70,6 +74,16 @@ final class StatusBarView: UIView {
             hint.text = session.document == nil ? nil : flashed ?? Self.hint(for: session, fingerPaints: fingerPaints)
         }
         hint.textColor = flashed == nil || session.showsBusy || session.isImporting ? .secondaryLabel : flashedColor
+    }
+
+    /// A shape's size or a line's length while it's dragged out, else the selection's size, with its feather once it
+    /// has one, as the Mac's status bar says them.
+    static func measure(for session: EditorSession) -> String? {
+        if let draft = session.shapeDraft, let size = session.dragOutSize {
+            return "\(draft.kind == .line ? "Line" : "Shape") \(size.text)"
+        }
+        guard let size = session.selectionSize else { return nil }
+        return "Selection \(size.width) × \(size.height) px" + (session.selectionFeather.map { " · Feather \($0) px" } ?? "")
     }
 
     /// How long a flash stays before the hint comes back.
