@@ -360,6 +360,38 @@ import UIKit
         #expect(undone.0 == undone.1 && undone.1 == undone.2, "after undo \(undone)")
     }
 
+    /// A gradient dragged on a layer's mask shows as it's dragged, with the mask over its layer or placed apart from it,
+    /// as on the Mac since 1.7.1: placed apart, it showed only once Return committed it.
+    @Test(arguments: [false, true])
+    func showsAGradientOnAMaskAsItsDragged(placedApart: Bool) throws {
+        let session = EditorSession()
+        session.viewport.resize(to: CGSize(width: 600, height: 500), backingScale: 1, documentSize: nil)
+        session.createDocument(width: 600, height: 500)
+        let image = try pattern(420, 360, seed: 2)
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Photo"))
+        let index = try #require(session.document?.layers.firstIndex { $0.id == session.activeLayerID })
+        session.document!.layers[index].transform.origin = CGPoint(x: 90, y: 70)
+        session.document!.layers[index].mask = LayerMask(asset: try LayerMask.asset(from: gradientMask(420, 360)))
+        if placedApart {
+            var placement = session.document!.layers[index].transform
+            placement.origin.y -= 6
+            placement.size.height += 14
+            session.document!.layers[index].mask!.placement = placement
+        }
+        session.isMaskSelected = true
+        session.selectTool(.gradient)
+        session.zoom(to: 1)
+        let size = CGSize(width: 600, height: 500)
+        let before = try frameBytes(session, size: size)
+        session.beginGradient(at: CGPoint(x: 150, y: 120))
+        session.moveGradient(end: CGPoint(x: 420, y: 330))
+        #expect(session.gradientEdit?.raster.isMask == true)
+        let during = try frameBytes(session, size: size)
+        let changed = stride(from: 0, to: before.count, by: 4).filter { abs(Int(before[$0]) - Int(during[$0])) > 12 }.count
+        #expect(changed > 600 * 500 / 20, "the gradient shows while dragging: \(changed) pixels changed")
+        _ = session.finishBrushImmediately()
+    }
+
     // MARK: 16-bit and HDR layers
 
     /// A 16-bit gray ramp four 8-bit steps wide (100 to 104), as DeepLayerTests' is: tones between the screen's levels.
