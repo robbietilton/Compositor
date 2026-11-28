@@ -170,6 +170,52 @@ import UIKit
         return fields.indices.contains(index) ? fields[index].text : nil
     }
 
+    /// Up and Down step a row's field by its last digit, Shift ten steps, within the row's range, as the Mac's since
+    /// 1.7.0: a tenth of a pixel of Gaussian Blur's Radius, a whole step of Color Balance's.
+    @Test func arrowsStepARowsFieldByItsLastDigit() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        func step(_ input: String, shift: Bool = false, row index: Int, in editor: UIViewController) async throws {
+            let fields = views(SliderField.self, in: editor.view).compactMap { views(NumberField.self, in: $0).first }
+            try #require(fields.indices.contains(index))
+            let field = fields[index]
+            try await eventually { field.field.isFirstResponder || field.field.becomeFirstResponder() }
+            try #require(field.field.isFirstResponder)
+            let command = try #require(field.keyCommands?.first { $0.input == input && $0.modifierFlags == (shift ? .shift : []) })
+            #expect(command.wantsPriorityOverSystemBehavior)
+            field.perform(try #require(command.action), with: command)
+        }
+
+        choose(filterCommand(.gaussianBlur), in: controller)
+        var editor = try await filterEditor(over: controller)
+        try slide(0, to: 3, in: editor, logarithmic: true)
+        try await eventually { field(0, in: editor) == "3" }
+        try await step(UIKeyCommand.inputUpArrow, row: 0, in: editor)
+        #expect(session.filterEdit?.settings.radius == 3.1)
+        try await step(UIKeyCommand.inputUpArrow, shift: true, row: 0, in: editor)
+        #expect(session.filterEdit?.settings.radius == 4.1)
+        try await step(UIKeyCommand.inputDownArrow, row: 0, in: editor)
+        #expect(session.filterEdit?.settings.radius == 4)
+        #expect(field(0, in: editor) == "4")
+        editor.view.endEditing(true)
+        session.cancelFilter()
+        try await eventually { controller.presentedViewController == nil }
+
+        choose(filterCommand(.colorBalance), in: controller)
+        editor = try await filterEditor(over: controller)
+        try slide(0, to: 95, in: editor, logarithmic: false)
+        // The field shows it once the editor next refreshes, as it has before a key can be pressed.
+        try await eventually { field(0, in: editor) == "95" }
+        try await step(UIKeyCommand.inputUpArrow, shift: true, row: 0, in: editor)
+        #expect(session.filterEdit?.settings.colorBalance.shadowCyanRed == 100)
+        try await step(UIKeyCommand.inputDownArrow, row: 0, in: editor)
+        #expect(session.filterEdit?.settings.colorBalance.shadowCyanRed == 99)
+        #expect(field(0, in: editor) == "99")
+        editor.view.endEditing(true)
+        session.cancelFilter()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
     /// Every row's range is the one the editor's engine keeps the value to, so what the slider and field reach is what
     /// the filter applies.
     @Test func everyRowsRangeIsTheEngines() {

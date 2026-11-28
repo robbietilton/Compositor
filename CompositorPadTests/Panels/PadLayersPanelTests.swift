@@ -333,4 +333,27 @@ import UIKit
         #expect(try await !asksForAName(controller))
         session.cancelText()
     }
+
+    /// Up and Down step the Opacity field a percent, Shift ten, within 0 to 100, as the Mac's Layers panel does.
+    @Test func arrowsStepTheOpacityField() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        let row = try #require(views(SliderField.self, in: controller.view).first { $0.caption.text == "Opacity" })
+        let field = try #require(views(NumberField.self, in: row).first)
+        try await eventually { field.field.isFirstResponder || field.field.becomeFirstResponder() }
+        try #require(field.field.isFirstResponder)
+        func step(_ input: String, shift: Bool = false) throws {
+            let command = try #require(field.keyCommands?.first { $0.input == input && $0.modifierFlags == (shift ? .shift : []) })
+            #expect(command.wantsPriorityOverSystemBehavior)
+            field.perform(try #require(command.action), with: command)
+        }
+        try step(UIKeyCommand.inputUpArrow)
+        #expect(session.activeLayer?.opacity == 1)
+        try step(UIKeyCommand.inputDownArrow)
+        #expect(abs((session.activeLayer?.opacity ?? 0) - 0.99) < 0.0001)
+        try step(UIKeyCommand.inputDownArrow, shift: true)
+        #expect(abs((session.activeLayer?.opacity ?? 0) - 0.89) < 0.0001)
+        #expect(field.field.text == "89")
+        field.field.resignFirstResponder()
+    }
 }

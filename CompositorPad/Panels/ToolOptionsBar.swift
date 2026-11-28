@@ -177,6 +177,7 @@ final class ToolOptionsBar: UIView {
             session?.locksTransformRatio = $0 != heldKeys.contains(.shift)
         }
         let scale = NumberField(caption: "Scale", unit: "%", width: 64, range: 0.1...30_000, format: NumberField.upToTwoDecimals)
+        scale.arrowStep = 1
         scale.live = true
         scale.onChange = { [weak self] number in
             guard let self, number > 0 else { return }
@@ -257,6 +258,7 @@ final class ToolOptionsBar: UIView {
                                 range: ClosedRange<Double> = -30_000...30_000,
                                 set: @escaping (inout LayerTransform, CGFloat) -> Void) -> NumberField {
         let field = NumberField(caption: caption, unit: unit, width: width, range: range, format: NumberField.upToTwoDecimals)
+        field.arrowStep = 1
         field.live = true
         field.onChange = { [weak self] number in self?.change { set(&$0, CGFloat(number)) } }
         field.onFinish = { [weak self] in self?.finishFields() }
@@ -332,6 +334,7 @@ final class ToolOptionsBar: UIView {
         }
 
         let size = NumberField(caption: "Size", width: 56, range: 1...2000)
+        size.arrowStep = 1
         size.onChange = { [weak self] in self?.session?.brushSettings.diameter = CGFloat($0) }
         add(size)
         if tool == .brush, let caption = size.caption {
@@ -352,6 +355,7 @@ final class ToolOptionsBar: UIView {
         }
 
         let hardness = SliderField(caption: "Hardness", unit: "%", sliderRange: 0...1, fieldRange: 0...1, fieldScale: 100, sensitivity: 0.01)
+        hardness.arrowStep = 1
         hardness.onChange = { [weak self] in self?.session?.brushSettings.hardness = CGFloat($0) }
         add(hardness)
         refreshers.append { session in
@@ -363,6 +367,7 @@ final class ToolOptionsBar: UIView {
 
         let opacity = SliderField(caption: tool == .blur ? "Strength" : "Opacity", unit: "%", sliderRange: 0.01...1,
                                   fieldRange: 0.01...1, fieldScale: 100, sensitivity: 0.01)
+        opacity.arrowStep = 1
         opacity.onChange = { [weak self] in self?.session?.brushSettings.opacity = CGFloat($0) }
         add(opacity)
         if tool == .brush {
@@ -389,6 +394,7 @@ final class ToolOptionsBar: UIView {
         if tool == .blur, session.blurMode == .blur {
             let radius = SliderField(caption: "Radius", sliderRange: 0.5...20, fieldRange: 0.5...50, sensitivity: 0.1,
                                      format: { abs($0 - $0.rounded()) < 0.05 ? String(Int($0.rounded())) : String(format: "%.1f", $0) })
+            radius.arrowStep = 1
             radius.onChange = { [weak self] in self?.session?.brushSettings.blurRadius = CGFloat($0) }
             add(radius)
             refreshers.append { radius.show(Double($0.brushSettings.blurRadius)) }
@@ -397,6 +403,7 @@ final class ToolOptionsBar: UIView {
         // Paint and Erase only: healing, cloning and smearing have their own feel.
         if tool == .brush {
             let smoothing = SliderField(caption: "Smoothing", sliderRange: 0...100, fieldRange: 0...100, sensitivity: 1)
+            smoothing.arrowStep = 1
             smoothing.onChange = { [weak self] in self?.session?.brushSettings.smoothing = CGFloat($0) }
             add(smoothing)
             refreshers.append { smoothing.show(Double($0.brushSettings.smoothing)) }
@@ -518,6 +525,7 @@ final class ToolOptionsBar: UIView {
 
         if tool == .wand, session.wandMode == .wand {
             let tolerance = NumberField(caption: "Tolerance", width: 44, range: 0...255)
+            tolerance.arrowStep = 1
             tolerance.onChange = { [weak self] in self?.session?.wandSettings.tolerance = Int($0.rounded()) }
             let sizes = WandSampleSize.allCases
             let sample = PopUpButton()
@@ -541,6 +549,7 @@ final class ToolOptionsBar: UIView {
             }
             // Positive values tighten the detected outline, negative ones loosen it.
             let edge = NumberField(caption: "Edge", width: 40, range: -10...10)
+            edge.arrowStep = 1
             edge.onChange = { [weak self] in self?.session?.objectSelectionSettings.edgeOffset = Int($0.rounded()) }
             for view in [layers, edge] as [UIView] { add(view) }
             refreshers.append { session in
@@ -587,6 +596,7 @@ final class ToolOptionsBar: UIView {
         let reverse = OptionControls.checkbox("Reverse") { [weak self] in self?.session?.gradientSettings.reversed = $0 }
         let opacity = SliderField(caption: "Opacity", unit: "%", sliderRange: 0.01...1, fieldRange: 0.01...1, fieldScale: 100,
                                   sensitivity: 0.01)
+        opacity.arrowStep = 1
         opacity.onChange = { [weak self] in self?.session?.gradientSettings.opacity = CGFloat($0) }
         let cancel = OptionControls.button("Cancel") { [weak self] in self?.session?.cancelGradient() }
         let apply = OptionControls.button("Apply", prominent: true) { [weak self] in
@@ -674,6 +684,7 @@ final class ToolOptionsBar: UIView {
         func styleField(_ caption: String, slider: ClosedRange<Double>, field: ClosedRange<Double>,
                         set: @escaping (EditorSession, Double) -> Void, value: @escaping (EditorSession) -> Double) -> SliderField {
             let control = SliderField(caption: caption, sliderRange: slider, fieldRange: field, sensitivity: 1)
+            control.arrowStep = 1
             control.onStart = { [weak self] in self?.session?.beginShapeStyleEdit() }
             control.onFinish = { [weak self] in self?.session?.finishShapeStyleEdit() }
             control.onChange = { [weak self] in
@@ -822,6 +833,7 @@ final class ToolOptionsBar: UIView {
         }, for: .primaryActionTriggered)
 
         let size = NumberField(caption: "Size", width: 56, range: 1...2000)
+        size.arrowStep = 1
         size.onChange = { [weak self] value in self?.session?.changeTextStyle { $0.fontSize = CGFloat(value) } }
         let color = SwatchButton()
         color.accessibilityLabel = "Text color"
@@ -841,10 +853,12 @@ final class ToolOptionsBar: UIView {
             self?.session?.changeTextStyle { $0.alignment = alignments[alignment.selectedSegmentIndex] }
         }, for: .valueChanged)
         let tracking = NumberField(caption: "Tracking", width: 52, range: -100...1000)
+        tracking.arrowStep = 1
         tracking.onChange = { [weak self] value in self?.session?.changeTextStyle { $0.tracking = CGFloat(value) } }
         // 0 means Auto: the field is left empty, so its placeholder shows.
         let leading = NumberField(caption: "Leading", width: 56, range: 0...5000, format: { $0 > 0 ? String(Int($0.rounded())) : "" })
         leading.field.placeholder = "Auto"
+        leading.arrowStep = 1
         leading.onChange = { [weak self] value in self?.session?.changeTextStyle { $0.leading = CGFloat(value) } }
         let cancel = OptionControls.button("Cancel") { [weak self] in self?.session?.cancelText() }
         let done = OptionControls.button("Done", prominent: true) { [weak self] in _ = self?.session?.finishText() }
@@ -927,6 +941,7 @@ final class ToolOptionsBar: UIView {
     /// without a selection.
     private func modifyControls() -> UIView {
         let size = NumberField(caption: "Size", width: 44, range: 1...500)
+        size.arrowStep = 1
         size.onChange = { [weak self] in self?.session?.selectionModifyAmount = Int($0.rounded()) }
         // The Mac's icons, drawn by scripts/rail-icons.swift.
         let pill = ButtonPill(EditorSession.SelectionAmountOperation.allCases.map { operation in
@@ -965,6 +980,7 @@ final class ToolOptionsBar: UIView {
             String(format: "%.2f", value).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
         })
         field.field.accessibilityLabel = "Zoom percentage"
+        field.arrowStep = 1
         field.onChange = { [weak self] percent in
             guard let session = self?.session, !session.isProjectBusy else { return }
             session.zoom(to: CGFloat(percent / 100))

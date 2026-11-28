@@ -75,6 +75,7 @@ final class LayersPanelView: UIView, UICollectionViewDelegate, UICollectionViewD
         }
         blend.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let blendRow = OptionControls.row([OptionControls.caption("Blend", color: .secondaryLabel), blend])
+        opacity.arrowStep = 1
         opacity.onStart = { [weak self] in self?.session?.beginOpacityEdit() }
         opacity.onChange = { [weak self] in self?.session?.setLayerOpacity($0) }
         opacity.onFinish = { [weak self] in self?.session?.finishOpacityEdit() }

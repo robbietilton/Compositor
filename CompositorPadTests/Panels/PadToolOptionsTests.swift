@@ -163,6 +163,52 @@ import UIKit
         check("Size", "selection")
     }
 
+    /// Up and Down step every field the Mac's tool bars step, a unit of what the field shows (a pixel, a percent, a
+    /// degree), Shift ten; the others (the Crop bar's sizes, say) leave the arrows to the field, as the Mac's do.
+    @Test func theBarsFieldsStepWithTheArrowsAsTheMacs() throws {
+        let session = try session()
+        /// What Up and Down step each named field of the bar by, nil where they don't.
+        func steps() -> [String: Double?] {
+            let bar = bar(for: session, width: 2400)
+            var steps: [String: Double?] = [:]
+            for row in views(SliderField.self, in: bar) { steps[row.caption.text ?? ""] = row.arrowStep }
+            for field in views(NumberField.self, in: bar) where field.caption != nil || field.field.accessibilityLabel != nil {
+                steps[field.caption?.text ?? field.field.accessibilityLabel ?? ""] = field.arrowStep
+            }
+            return steps
+        }
+        func check(_ captions: [String], _ what: String) {
+            let found = steps()
+            for caption in captions { #expect(found[caption] == .some(1), "\(what) \(caption): \(found)") }
+        }
+        session.selectTool(.brush)
+        check(["Size", "Hardness", "Opacity", "Smoothing"], "brush")
+        session.selectTool(.blur)
+        session.blurMode = .blur
+        check(["Size", "Hardness", "Strength", "Radius"], "blur")
+        session.selectTool(.gradient)
+        check(["Opacity"], "gradient")
+        session.selectTool(.wand)
+        session.wandMode = .wand
+        check(["Tolerance"], "wand")
+        session.wandMode = .object
+        check(["Edge"], "object")
+        session.selectTool(.marquee)
+        session.selectAll()
+        check(["Size"], "selection")
+        session.selectTool(.shape)
+        session.shapeKind = .rectangle
+        check(["Width", "Radius"], "rectangle")
+        session.shapeKind = .line
+        check(["Width"], "line")
+        session.selectTool(.type)
+        check(["Size", "Tracking", "Leading"], "type")
+        session.selectTool(.move)
+        check(["X", "Y", "W", "H", "Angle", "Scale"], "transform")
+        session.selectTool(.zoom)
+        check(["Zoom percentage"], "zoom")
+    }
+
     /// The Type bar's color is captioned, as the Mac's has been since 1.6.15: "Color", just before its swatch.
     @Test func theTypeBarCaptionsItsColor() throws {
         let session = try session()

@@ -460,8 +460,8 @@ final class NumberField: UIView, UITextFieldDelegate {
         return true
     }
 
-    /// How far Up and Down step the value while the field has the keyboard, Shift ten times as far, as the Mac's effect
-    /// fields step; nil for the field's own arrows.
+    /// How far Up and Down step the value while the field has the keyboard, Shift ten times as far, as the Mac's fields
+    /// step: a unit of what the field shows, or a filter row's last digit; nil for the field's own arrows.
     var arrowStep: Double?
 
     override var keyCommands: [UIKeyCommand]? {
@@ -483,7 +483,13 @@ final class NumberField: UIView, UITextFieldDelegate {
     @objc private func arrowPressed(_ command: UIKeyCommand) {
         guard let step = arrowStep else { return }
         let steps = (command.input == UIKeyCommand.inputUpArrow ? 1.0 : -1.0) * (command.modifierFlags.contains(.shift) ? 10 : 1)
-        let value = min(range.upperBound, max(range.lowerBound, (parsed ?? shown) + steps * step))
+        var value = (parsed ?? shown) + steps * step
+        // A step of a tenth or a hundredth lands on its digit, not a hair off it, as the Mac's filter rows round.
+        if step < 1 {
+            let digits = pow(10, ceil(-log10(step)))
+            value = (value * digits).rounded() / digits
+        }
+        value = min(range.upperBound, max(range.lowerBound, value))
         onChange(value)
         drafted = false
         show(value)

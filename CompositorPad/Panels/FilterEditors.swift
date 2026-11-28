@@ -298,6 +298,8 @@ final class FilterEditorController: AdjustmentEditorController {
                 let field = SliderField(caption: row.caption, unit: row.unit, sliderRange: row.range, fieldRange: row.range,
                                         sensitivity: 1 / step, logarithmic: row.logarithmic, decimals: row.decimals, sliderWidth: nil,
                                         fieldWidth: NumberField.width(toShow: row.range, decimals: row.decimals))
+                // Up and Down step the field by its last digit, as the Mac's since 1.7.0.
+                field.arrowStep = 1 / step
                 field.onChange = { [weak self] value in self?.update { $0[keyPath: row.key] = value } }
                 field.setHelp(row.help, hint: row.hint)
                 if row.track != nil {
