@@ -42,8 +42,8 @@ import UIKit
         let bar = MenuBarModel.built(by: AppDelegate())
         let file = try #require(bar.menu(titled: "File"))
         #expect(file.commands.map(\.title) == ["New Canvas…", "Open Project…", "Import Images…", "Import from Photos…", "Save",
-                                               "Duplicate", "Rename…", "Export JPEG…", "Export PNG…", "Close Tab"])
-        #expect(file.commands.map(shortcut) == ["⌘N", "⌘O", "", "", "⌘S", "⇧⌘S", "", "⌥⇧⌘S", "⇧⌘E", "⌘W"])
+                                               "Duplicate", "Rename…", "Export PNG…", "Export As…", "Close Tab"])
+        #expect(file.commands.map(shortcut) == ["⌘N", "⌘O", "", "", "⌘S", "⇧⌘S", "", "⇧⌘E", "⌥⇧⌘S", "⌘W"])
         #expect(file.submenus.map(\.title) == ["Open Recent"])
     }
 
@@ -75,7 +75,7 @@ import UIKit
             return menu.children.compactMap { if case .element(let element) = $0 { element.title } else { nil } }
         }
         #expect(groups.contains(["Save", "Duplicate", "Rename…"]))
-        #expect(groups.contains(["Export JPEG…", "Export PNG…", "Export As…"]))
+        #expect(groups.contains(["Export PNG…", "Export As…"]))
     }
 
     /// New Canvas… opens a form, as the Mac's does.
@@ -172,7 +172,7 @@ import UIKit
         func dimmed(_ menu: MenuBarModel.Menu) -> [String] {
             elements(menu).compactMap { ($0 as? UIAction).flatMap { $0.attributes.contains(.disabled) ? $0.title : nil } }
         }
-        #expect(dimmed(try #require(bar.menu(titled: "File"))) == ["Export As…"])
+        #expect(dimmed(try #require(bar.menu(titled: "File"))).isEmpty)
         #expect(dimmed(select) == ["Color Range…"])
         #expect(dimmed(image) == ["Trim…", "Rotate Canvas 90° Clockwise", "Rotate Canvas 90° Counterclockwise"])
         #expect(dimmed(filter) == ["Last Filter"])

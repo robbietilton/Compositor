@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 
 /// What the window shows over a tab, by the names the tests go by: the dialogs, the sheets an import puts up, the
 /// alerts, and the system's pickers.
-private let dialogs = ["Image Size", "Canvas Size", "Export JPEG", "Contract Selection", "Photoshop file", "RAW file", "Rename",
+private let dialogs = ["Image Size", "Canvas Size", "Export As", "Contract Selection", "Photoshop file", "RAW file", "Rename",
                        "Rename Layer", "Error", "Open Project", "Import Images", "Import from Photos", "Color"]
 /// Each with its OK and with its Cancel, but for those with one way out in a test: a message's OK, and Photos' picker,
 /// which can only be cancelled.
@@ -158,7 +158,10 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         switch dialog {
         case "Image Size": command = #selector(Window.imageSize(_:))
         case "Canvas Size": command = #selector(Window.canvasSize(_:))
-        case "Export JPEG": command = #selector(Window.exportJPEG(_:))
+        case "Export As":
+            // On JPEG, as the project was last exported in.
+            controller.activeTab?.exportedFormat = .jpeg
+            command = #selector(Window.exportAs(_:))
         case "Contract Selection":
             session.selectAll()
             command = #selector(Window.contractSelection(_:))
@@ -206,7 +209,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         switch dialog {
         case "Image Size": try #require(shown is ImageSizeController)
         case "Canvas Size": try #require(shown is CanvasSizeController)
-        case "Export JPEG": try #require(shown is JPEGExportController)
+        case "Export As": try #require(shown is ExportAsController)
         case "Photoshop file": try #require((shown as? UINavigationController)?.viewControllers.first is PSDConversionController)
         case "RAW file": try #require((shown as? UINavigationController)?.viewControllers.first is RawDevelopController)
         case "Contract Selection", "Rename", "Rename Layer", "Error":
@@ -247,7 +250,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         let image: URL
     }
 
-    /// Ends `shown` with its OK, or its Cancel, as a finger or the keyboard does. Export JPEG's OK offers the JPEG in a
+    /// Ends `shown` with its OK, or its Cancel, as a finger or the keyboard does. Export As's OK offers the JPEG in a
     /// share sheet over the dialog; once it's checked that the window is still on `front` under it, the JPEG is shared,
     /// which takes the dialog away with the sheet.
     private func end(_ dialog: String, _ shown: Shown, ok: Bool, picks: Picks, front: EditorTab,
@@ -267,8 +270,8 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
             } else {
                 try button("Cancel", in: size).sendActions(for: .primaryActionTriggered)
             }
-        case "Export JPEG":
-            let export = try #require(shown.controller as? JPEGExportController)
+        case "Export As":
+            let export = try #require(shown.controller as? ExportAsController)
             guard ok else {
                 try button("Cancel", in: export).sendActions(for: .primaryActionTriggered)
                 break
@@ -331,9 +334,9 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
             #expect(session.document?.width == 100 && other.session.document?.width == 200, sourceLocation: sourceLocation)
         case "Canvas Size":
             #expect(session.document?.width == 300 && other.session.document?.width == 200, sourceLocation: sourceLocation)
-        case "Export JPEG":
+        case "Export As":
             let file = try #require(controller.offeredFile, sourceLocation: sourceLocation)
-            #expect(file.lastPathComponent == tab.title + ".jpg" && FileManager.default.fileExists(atPath: file.path(percentEncoded: false)),
+            #expect(file.lastPathComponent == tab.title + ".jpeg" && FileManager.default.fileExists(atPath: file.path(percentEncoded: false)),
                     sourceLocation: sourceLocation)
         case "Contract Selection":
             #expect(session.selectionModifyAmount == 7 && other.session.selectionModifyAmount != 7, sourceLocation: sourceLocation)
@@ -619,14 +622,14 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         await cleanUp(controller)
     }
 
-    /// An export holds the window from the moment it's chosen, while it makes its image: Export JPEG's, which its
+    /// An export holds the window from the moment it's chosen, while it makes its image: Export As's, which its
     /// dialog previews, and Export PNG's, which its share sheet offers. A project opened from elsewhere meanwhile opens
     /// behind, and the dialog or the share sheet comes up over the tab it exports.
-    @Test(arguments: ["Export JPEG", "Export PNG"])
+    @Test(arguments: ["Export As", "Export PNG"])
     func anExportHoldsTheWindowWhileItsImageIsMade(_ export: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
-        let action = export == "Export JPEG" ? #selector(EditorWindowController.exportJPEG(_:)) : #selector(EditorWindowController.exportPNG(_:))
+        let action = export == "Export As" ? #selector(EditorWindowController.exportAs(_:)) : #selector(EditorWindowController.exportPNG(_:))
         try #require(controller.canPerformAction(action, withSender: nil))
         controller.perform(action, with: nil)
         try #require(controller.presentedViewController == nil)
@@ -639,10 +642,10 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         try expectTabs(free: false, in: controller, front: tab)
         try await eventually { controller.presentedViewController?.isBeingPresented == false }
         let shown = try #require(controller.presentedViewController)
-        #expect(export == "Export JPEG" ? shown is JPEGExportController : shown is UIActivityViewController)
+        #expect(export == "Export As" ? shown is ExportAsController : shown is UIActivityViewController)
         #expect(controller.activeTab === tab)
 
-        if let dialog = shown as? JPEGExportController {
+        if let dialog = shown as? ExportAsController {
             try button("Cancel", in: dialog).sendActions(for: .primaryActionTriggered)
         } else {
             // A tap off the share sheet puts it away.
@@ -654,7 +657,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         await cleanUp(controller)
     }
 
-    /// The menu bar's commands that show something over the window: Export PNG… and Export JPEG…, Canvas Size… and
+    /// The menu bar's commands that show something over the window: Export PNG… and Export As…, Canvas Size… and
     /// Image Size…, Rename Layer…, and those that open an adjustment's editor, Levels…, Curves…, Hue/Saturation…, a
     /// filter and a new adjustment layer.
     private func showingCommands() throws -> [UICommand] {
@@ -662,7 +665,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         let file = try #require(bar.menu(titled: "File")).commands, image = try #require(bar.menu(titled: "Image")).commands
         let layer = try #require(bar.menu(titled: "Layer")), filter = try #require(bar.menu(titled: "Filter")).commands
         let new = try #require(layer.submenus.first { $0.title == "New Adjustment Layer" }).commands
-        let commands = [file.first { $0.title == "Export PNG…" }, file.first { $0.title == "Export JPEG…" },
+        let commands = [file.first { $0.title == "Export PNG…" }, file.first { $0.title == "Export As…" },
                         image.first { $0.title == "Canvas Size…" }, image.first { $0.title == "Image Size…" },
                         layer.commands.first { $0.title == "Rename Layer…" }, image.first { $0.title == "Levels…" },
                         image.first { $0.title == "Curves…" }, image.first { $0.title == "Hue/Saturation…" },
@@ -675,7 +678,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
     /// come up over: the commands that show something are dimmed, another export among them, and an error the editor
     /// runs into meanwhile waits. The dialog or the share sheet comes up; once it has gone, the error does, and the
     /// commands are back once that has gone too.
-    @Test(arguments: ["Export JPEG", "Export PNG"])
+    @Test(arguments: ["Export As", "Export PNG"])
     func nothingElseComesUpWhileAnExportMakesItsImage(_ export: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
@@ -687,7 +690,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
             }
         }
         expectCommands(free: true)
-        let action = export == "Export JPEG" ? #selector(EditorWindowController.exportJPEG(_:)) : #selector(EditorWindowController.exportPNG(_:))
+        let action = export == "Export As" ? #selector(EditorWindowController.exportAs(_:)) : #selector(EditorWindowController.exportPNG(_:))
         controller.perform(action, with: nil)
         try #require(controller.presentedViewController == nil)
         expectCommands(free: false)
@@ -695,9 +698,9 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
 
         try await eventually { controller.presentedViewController?.isBeingPresented == false }
         let shown = try #require(controller.presentedViewController)
-        #expect(export == "Export JPEG" ? shown is JPEGExportController : shown is UIActivityViewController)
+        #expect(export == "Export As" ? shown is ExportAsController : shown is UIActivityViewController)
         expectCommands(free: false)
-        if let dialog = shown as? JPEGExportController {
+        if let dialog = shown as? ExportAsController {
             try button("Cancel", in: dialog).sendActions(for: .primaryActionTriggered)
         } else {
             // A tap off the share sheet puts it away.

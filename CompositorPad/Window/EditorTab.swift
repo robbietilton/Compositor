@@ -20,6 +20,12 @@ import UIKit
     private(set) var isClosed = false
     /// The open under way or last made, step by step, for the window's Loading card.
     private(set) var loading: LoadingProgress?
+    /// The format the project was last exported in, which Export As opens on next, as the Mac's window remembers it.
+    var exportedFormat: ExportFormat?
+
+    /// The name an export in `format` starts with: the project's, or the image the document began as, or Untitled, as
+    /// on the Mac.
+    func exportName(_ format: ExportFormat) -> String { format.fileName(projectURL: url, source: session.sourceImageURL) }
 
     init() {
         // Apple Pencil's pressure sets the Brush's size from the start, as most iPad painting apps have it, though not

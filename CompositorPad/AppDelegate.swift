@@ -46,12 +46,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UIKeyCommand(title: "Duplicate", action: #selector(Window.duplicateProject(_:)), input: "s", modifierFlags: [.command, .shift]),
             UICommand(title: "Rename…", action: #selector(Window.renameProject(_:))),
         ])
-        // The exports in a group of their own, in the Mac's order; Export As, which the iPad has no dialog for yet, is
-        // listed, dimmed.
+        // The exports in a group of their own, in the Mac's order: Export As on ⌥⇧⌘S, Photoshop's long-standing Save for
+        // Web, as on the Mac, whose newer ⌥⇧⌘W the window takes too.
         let export = UIMenu(options: .displayInline, children: [
-            UIKeyCommand(title: "Export JPEG…", action: #selector(Window.exportJPEG(_:)), input: "s", modifierFlags: [.command, .alternate, .shift]),
             UIKeyCommand(title: "Export PNG…", action: #selector(Window.exportPNG(_:)), input: "e", modifierFlags: [.command, .shift]),
-            UIAction(title: "Export As…", attributes: .disabled) { _ in },
+            UIKeyCommand(title: "Export As…", action: #selector(Window.exportAs(_:)), input: "s", modifierFlags: [.command, .alternate, .shift]),
         ])
         // In place of the system's Open… and Open Recent, whose ⌘O would otherwise turn ours away.
         builder.replace(menu: .open, with: open)

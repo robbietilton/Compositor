@@ -713,8 +713,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             UIAction(title: "Export PNG…", image: UIImage(systemName: "square.and.arrow.up"), attributes: attributes) { [weak self] _ in
                 self?.select(id); self?.exportPNG(nil)
             },
-            UIAction(title: "Export JPEG…", image: UIImage(systemName: "square.and.arrow.up"), attributes: attributes) { [weak self] _ in
-                self?.select(id); self?.exportJPEG(nil)
+            UIAction(title: "Export As…", image: UIImage(systemName: "square.and.arrow.up"), attributes: attributes) { [weak self] _ in
+                self?.select(id); self?.exportAs(nil)
             },
         ]
         let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: attributes) { [weak self] _ in
@@ -1101,7 +1101,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     @objc func exportPNG(_ sender: Any?) {
         guard let tab = activeTab, let snapshot = exportSnapshot(of: tab.session) else { return }
         let session = tab.session, name = tab.title
-        // The project waits while the image its share sheet offers is made, as on the Mac and as Export JPEG's does,
+        // The project waits while the image its share sheet offers is made, as on the Mac and as Export As's does,
         // and the window waits on its tab, the export's card over its canvas saying how far the export has come.
         let progress = ExportProgress(name: name, kind: .png, width: snapshot.manifest.width, height: snapshot.manifest.height)
         session.isProjectBusy = true
@@ -1127,7 +1127,10 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                     do {
                         // Once it has gone, the canvas has the keyboard again, which UIKit gives back to nothing once
                         // the sheet has taken it, as a tap on Save Image does.
-                        let share = try shareSheet(for: data, named: name + ".png") { _ in session.canvasFocusRequest += 1 }
+                        let share = try shareSheet(for: data, named: tab.exportName(.png)) { _ in session.canvasFocusRequest += 1 }
+                        // Export As then starts on PNG too, as on the Mac.
+                        tab.exportedFormat = .png
+                        ExportFormat.last = .png
                         share.popoverPresentationController?.sourceView = tabStrip
                         share.popoverPresentationController?.sourceRect = tabStrip.bounds
                         // The project is free, and the card goes, once the share sheet is up.
@@ -1151,23 +1154,25 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
-    /// The flattened image as JPEG, through the JPEG settings of the Mac's Export As: a quality and a color for
-    /// transparent areas, previewed as encoded. Then, as Export PNG does, to share, save to Photos or keep in Files.
-    @objc func exportJPEG(_ sender: Any?) {
+    /// File › Export As…, as the Mac's: the flattened image in a format and at a size, previewed as it will be written,
+    /// opening on the format the project was last exported in, or the format of the image it began as, or the one last
+    /// used. Then, as Export PNG does, to share, save to Photos or keep in Files.
+    @objc func exportAs(_ sender: Any?) {
         guard let tab = activeTab, let snapshot = exportSnapshot(of: tab.session) else { return }
         let session = tab.session, name = tab.title
+        let format = ExportAsController.offered(tab.exportedFormat ?? .starting(source: session.sourceImageURL, projectURL: tab.url))
         // The project waits while the dialog is open, as on the Mac, and the window waits on its tab from now on, the
         // export's card over its canvas saying how far it has come, while the image the dialog previews is made and
         // encoded at the dialog's settings, until the dialog is up.
-        let progress = ExportProgress(name: name, kind: .jpeg, width: snapshot.manifest.width, height: snapshot.manifest.height)
+        let progress = ExportProgress(name: name, kind: .exportAs(format), width: snapshot.manifest.width, height: snapshot.manifest.height)
         session.isProjectBusy = true
         exporting = (tab, progress)
         setNeedsUpdateProperties()
         makingExport = Task { [weak self] in
             do {
                 let raster = try await ImageExporter.shared.render(snapshot, progress: { progress.said($0) })
-                let options = JPEGExportController.startingOptions
-                let encoded = try await ImageExporter.shared.jpeg(raster, options: options, progress: { progress.said($0) })
+                let encoded = try await ExportAsController.encode(raster, .init(format: format, raster: raster),
+                                                                  progress: { progress.said($0) })
                 guard let self else {
                     session.isProjectBusy = false
                     return
@@ -1185,18 +1190,21 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                     dialogSession = session
                     // Once the dialog has gone, however it goes, the canvas has the keyboard again, which UIKit gives
                     // back to nothing once a share sheet has been over the dialog.
-                    let dialog = JPEGExportController(raster: raster, encoded: (encoded, options)) { [weak self] data in
+                    let dialog = ExportAsController(raster: raster, format: format, encoded: encoded) { [weak self] data, format in
                         // Export…: the file, offered over the dialog. Shared, the dialog goes with the share sheet, as the
-                        // Mac's goes once the file is saved; put away, the sheet leaves the dialog, to export again.
+                        // Mac's goes once the file is saved; put away, the sheet leaves the dialog, to export again. The
+                        // format is the one Export As opens on next, as on the Mac, once it's chosen.
                         guard let self else { return nil }
+                        tab.exportedFormat = format
+                        ExportFormat.last = format
                         do {
-                            return try shareSheet(for: data, named: name + ".jpg") { [weak self] shared in
+                            return try shareSheet(for: data, named: tab.exportName(format)) { [weak self] shared in
                                 guard shared else { return }
                                 session.isProjectBusy = false
                                 self?.dismiss(animated: true) { session.canvasFocusRequest += 1 }
                             }
                         } catch {
-                            showError("Couldn’t export JPEG", error)
+                            showError("Couldn’t export", error)
                             return nil
                         }
                     } cancelled: { [weak self] in
@@ -1204,7 +1212,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                         self?.dismiss(animated: true) { session.canvasFocusRequest += 1 }
                     }
                     // Its dialog holds the window from here; the card goes once it's up.
-                    let presenting = Timing.begin("JPEG dialog")
+                    let presenting = Timing.begin("Export As dialog")
                     present(dialog, animated: true) { [weak self] in
                         Timing.end(presenting)
                         self?.endExport(progress)
@@ -1213,7 +1221,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             } catch {
                 session.isProjectBusy = false
                 self?.endExport(progress)
-                self?.showError("Couldn’t export JPEG", error)
+                self?.showError("Couldn’t export", error)
             }
         }
     }
@@ -1479,7 +1487,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         case #selector(duplicateProject(_:)):
             return hasFile && session?.canStartProjectOperation == true && session?.changedOnDisk == false && canSwitch
         case #selector(renameProject(_:)): return hasFile && canSwitch
-        case #selector(exportPNG(_:)), #selector(exportJPEG(_:)), #selector(canvasSize(_:)), #selector(imageSize(_:)):
+        case #selector(exportPNG(_:)), #selector(exportAs(_:)), #selector(canvasSize(_:)), #selector(imageSize(_:)):
             return hasDocument && session?.canStartProjectOperation == true && isClear
         case #selector(fitCanvas(_:)), #selector(actualPixels(_:)),
              #selector(zoomIn(_:)), #selector(zoomOut(_:)): return hasDocument
@@ -1754,6 +1762,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
                          propertyList: true),
             // ⌘+ is ⌘ and Shift with =: it zooms in as ⌘= does, as on the Mac.
             UIKeyCommand(title: "", action: #selector(zoomIn(_:)), input: "=", modifierFlags: [.command, .shift]),
+            // ⌥⇧⌘W, Photoshop's newer Export As key, opens it as the menu's ⌥⇧⌘S does, as on the Mac.
+            UIKeyCommand(title: "", action: #selector(exportAs(_:)), input: "w", modifierFlags: [.command, .alternate, .shift]),
             UIKeyCommand(title: "Cancel current canvas operation", action: #selector(escapeKey(_:)), input: UIKeyCommand.inputEscape),
             UIKeyCommand(title: "Apply current canvas operation", action: #selector(returnKey(_:)), input: "\r"),
             UIKeyCommand(title: "Delete selection / layer / effect / lasso point", action: #selector(deleteKey(_:)),
@@ -1975,7 +1985,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     private func cancelDialog() {
         switch presentedViewController {
         case let dialog as SizeDialogController: dialog.cancel()
-        case let dialog as JPEGExportController: dialog.cancel()
+        case let dialog as ExportAsController: dialog.cancel()
         default: break
         }
     }

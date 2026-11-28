@@ -35,11 +35,11 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     /// encoded at the quality chosen, which the next export starts from.
     @Test func theDialogStartsAtTheQualityLastExported() async throws {
         let defaults = UserDefaults.standard
-        let saved = defaults.object(forKey: JPEGExportController.qualityKey)
-        defer { defaults.set(saved, forKey: JPEGExportController.qualityKey) }
-        defaults.set(0.6, forKey: JPEGExportController.qualityKey)
+        let saved = defaults.object(forKey: ExportAsController.qualityKey)
+        defer { defaults.set(saved, forKey: ExportAsController.qualityKey) }
+        defaults.set(0.6, forKey: ExportAsController.qualityKey)
         var exported: Data?
-        let dialog = JPEGExportController(raster: try raster(), share: { exported = $0; return nil }, cancelled: {})
+        let dialog = ExportAsController(raster: try raster(), format: .jpeg, share: { data, _ in exported = data; return nil }, cancelled: {})
         dialog.loadViewIfNeeded()
         #expect(dialog.options.quality == 0.6)
 
@@ -49,13 +49,13 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         dialog.export()
         let data = try #require(exported)
         #expect(data.starts(with: [0xFF, 0xD8]))
-        #expect(defaults.double(forKey: JPEGExportController.qualityKey) == 0.73)
+        #expect(defaults.double(forKey: ExportAsController.qualityKey) == 0.73)
     }
 
     /// Nothing is exported before the preview is up to date with the settings, and Cancel offers nothing.
     @Test func exportWaitsForThePreview() async throws {
         var finished: [Data?] = []
-        let dialog = JPEGExportController(raster: try raster(), share: { finished.append($0); return nil }, cancelled: { finished.append(nil) })
+        let dialog = ExportAsController(raster: try raster(), format: .jpeg, share: { data, _ in finished.append(data); return nil }, cancelled: { finished.append(nil) })
         dialog.loadViewIfNeeded()
         dialog.export()
         #expect(finished.isEmpty)
@@ -66,7 +66,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
 
     /// The image's transparent areas take the color chosen for them.
     @Test func transparentAreasTakeTheColorChosen() async throws {
-        let dialog = JPEGExportController(raster: try raster(), share: { _ in nil }, cancelled: {})
+        let dialog = ExportAsController(raster: try raster(), format: .jpeg, share: { _, _ in nil }, cancelled: {})
         dialog.loadViewIfNeeded()
         dialog.chooseMatte(UIColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
         await dialog.encoding?.value
@@ -76,15 +76,15 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         #expect(clear.blue > 240 && clear.red < 16 && clear.green < 16)
     }
 
-    /// Export JPEG holds the project while its dialog is open, as on the Mac, so another export waits.
+    /// Export As holds the project while its dialog is open, as on the Mac, so another export waits.
     @Test func theProjectWaitsForTheDialog() throws {
         let window = EditorWindowController()
         window.loadViewIfNeeded()
         let session = try #require(window.activeTab?.session)
         session.createNewProject(width: 100, height: 100)
-        #expect(window.canPerformAction(#selector(EditorWindowController.exportJPEG(_:)), withSender: nil))
+        #expect(window.canPerformAction(#selector(EditorWindowController.exportAs(_:)), withSender: nil))
 
-        window.exportJPEG(nil)
+        window.exportAs(nil)
         #expect(session.isProjectBusy)
         #expect(!window.canPerformAction(#selector(EditorWindowController.exportPNG(_:)), withSender: nil))
     }
@@ -159,13 +159,14 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         if let share = shown as? UIActivityViewController {
             try await finish(share, completed: false)
         } else {
-            try button("Cancel", in: try #require(shown as? JPEGExportController)).sendActions(for: .primaryActionTriggered)
+            try button("Cancel", in: try #require(shown as? ExportAsController)).sendActions(for: .primaryActionTriggered)
         }
     }
 
-    /// Starts `export`, from the menu bar's command.
+    /// Starts `export`, from the menu bar's command: Export As on JPEG, as the project was last exported in, or Export PNG.
     private func start(_ export: String, in controller: EditorWindowController) throws {
-        let action = export == "Export JPEG" ? #selector(EditorWindowController.exportJPEG(_:)) : #selector(EditorWindowController.exportPNG(_:))
+        if export == "Export As" { controller.activeTab?.exportedFormat = .jpeg }
+        let action = export == "Export As" ? #selector(EditorWindowController.exportAs(_:)) : #selector(EditorWindowController.exportPNG(_:))
         try #require(controller.canPerformAction(action, withSender: nil), "\(export)")
         controller.perform(action, with: nil)
     }
@@ -235,7 +236,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     /// anything else the window shows, as the menu bar's commands that show something don't: they're dimmed, and asked
     /// for anyway, they show nothing. The export's dialog or share sheet comes up, or what was over the window stays;
     /// once it has gone, they're there again.
-    @Test(arguments: presenters, ["Export PNG", "Export JPEG", "Error"])
+    @Test(arguments: presenters, ["Export PNG", "Export As", "Error"])
     func whatShowsSomethingWaitsForTheWindow(_ presenter: String, _ occupier: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
@@ -255,7 +256,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         if let over {
             #expect(shown === over && shown.presentedViewController == nil)
         } else {
-            try #require(occupier == "Export JPEG" ? shown is JPEGExportController : shown is UIActivityViewController, "\(shown)")
+            try #require(occupier == "Export As" ? shown is ExportAsController : shown is UIActivityViewController, "\(shown)")
         }
         if over != nil { shown.dismiss(animated: true) } else { try await dismissExport(shown) }
         try await eventually { controller.presentedViewController == nil }
@@ -371,9 +372,9 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
 
     /// What an export shows waits for what came up over the window as the export made its image, as a menu, rather than
     /// being dropped, or refused by UIKit and lost: the window stays on its tab, the project held and the card saying
-    /// what it opens, however often the window looks again, until the menu is put away; then Export JPEG's dialog or
+    /// what it opens, however often the window looks again, until the menu is put away; then Export As's dialog or
     /// Export PNG's share sheet comes up, and the card goes. Once that's put away, the project is free.
-    @Test(arguments: ["Export JPEG", "Export PNG"])
+    @Test(arguments: ["Export As", "Export PNG"])
     func whatAnExportShowsWaitsForAMenu(_ export: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
@@ -385,11 +386,11 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         try await Task.sleep(for: .milliseconds(600))
         #expect(controller.presentedViewController === menu && tab.session.isProjectBusy)
         let card = try exportCard(in: controller)
-        let opening = export == "Export JPEG" ? "Opening the dialog…" : "Opening the share sheet…"
+        let opening = export == "Export As" ? "Opening the dialog…" : "Opening the share sheet…"
         #expect(!card.isHidden && card.progress?.lines.last == running(opening))
 
         try #require(button.contextMenuInteraction).dismissMenu()
-        let isExports: (UIViewController?) -> Bool = { export == "Export JPEG" ? $0 is JPEGExportController : $0 is UIActivityViewController }
+        let isExports: (UIViewController?) -> Bool = { export == "Export As" ? $0 is ExportAsController : $0 is UIActivityViewController }
         try await eventually { isExports(controller.presentedViewController) }
         let shown = try await shown(over: controller)
         try #require(isExports(shown), "\(shown)")
@@ -403,7 +404,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     /// The window going while what an export shows, its dialog or its share sheet, waits for a menu lets the project go,
     /// as a dialog's Cancel would, so every project is saved and closed, the card gone; nothing comes up once the menu
     /// goes.
-    @Test(arguments: ["Export JPEG", "Export PNG"])
+    @Test(arguments: ["Export As", "Export PNG"])
     func theWindowGoingWhileWhatAnExportShowsWaitsClosesEveryProject(_ export: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
@@ -430,7 +431,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         #expect(controller.presentedViewController == nil)
     }
 
-    /// Export PNG holds the project while it makes its image, as on the Mac and as Export JPEG does: from the moment it's
+    /// Export PNG holds the project while it makes its image, as on the Mac and as Export As does: from the moment it's
     /// chosen, nothing else is done to the project, nor does another export or a resize begin; once its share sheet is
     /// up, the project is free.
     @Test func exportPNGHoldsTheProjectWhileItMakesItsImage() async throws {
@@ -439,7 +440,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         let session = tab.session, layers = session.document?.layers.count
         try start("Export PNG", in: controller)
         #expect(session.isProjectBusy && !session.canEditLayers && !session.canEditPalette)
-        for action in [#selector(EditorWindowController.exportJPEG(_:)), #selector(EditorWindowController.imageSize(_:))] {
+        for action in [#selector(EditorWindowController.exportAs(_:)), #selector(EditorWindowController.imageSize(_:))] {
             #expect(!controller.canPerformAction(action, withSender: nil), "\(action)")
         }
         session.addBlankLayer()
@@ -477,9 +478,9 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         #expect(lines() == [done("8/8 layers composed.")])
         steps.record(.encoding)
         #expect(lines() == [done("8/8 layers composed."), running("Encoding PNG…")])
-        #expect(lines(.jpeg) == [done("8/8 layers composed."), running("Encoding JPEG…")])
+        #expect(lines(.exportAs(.jpeg)) == [done("8/8 layers composed."), running("Encoding JPEG…")])
         #expect(lines(opening: true) == [done("8/8 layers composed."), done("PNG encoded."), running("Opening the share sheet…")])
-        #expect(lines(.jpeg, opening: true) == [done("8/8 layers composed."), done("JPEG encoded."), running("Opening the dialog…")])
+        #expect(lines(.exportAs(.jpeg), opening: true) == [done("8/8 layers composed."), done("JPEG encoded."), running("Opening the dialog…")])
 
         // A step said, the ones before it are done, should their last counts come after it.
         steps = ExportProgress.Steps()
@@ -505,7 +506,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     /// The card names the project and its format, says the image's size, takes the steps said on the exporter's thread
     /// in the order they were said, ends once, and hears nothing afterwards.
     @Test func theExportCardTakesTheStepsInOrderAndEndsOnce() async throws {
-        let progress = ExportProgress(name: "Harbor", kind: .jpeg, width: 4032, height: 3024)
+        let progress = ExportProgress(name: "Harbor", kind: .exportAs(.jpeg), width: 4032, height: 3024)
         #expect(progress.title == "Exporting “Harbor” as JPEG…" && progress.caption == "4032 × 3024 px" && progress.isShowing)
         await Task.detached {
             progress.said(.composing(total: 500))
@@ -533,11 +534,11 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     /// An export's card shows from the moment it's chosen, in the same refresh, over the canvas of the tab it exports,
     /// saying what it exports and how big; it then says each step the export takes, and goes as what it opens comes up:
     /// the share sheet, or the dialog, which opens with the JPEG the card said it encoded, ready to export.
-    @Test(arguments: ["Export PNG", "Export JPEG"])
+    @Test(arguments: ["Export PNG", "Export As"])
     func theCardShowsFromTheMomentAnExportIsChosen(_ export: String) async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
-        let format = export == "Export JPEG" ? "JPEG" : "PNG"
+        let format = export == "Export As" ? "JPEG" : "PNG"
         // Nothing else is left for the window to follow.
         controller.updatePropertiesIfNeeded()
         try start(export, in: controller)
@@ -555,7 +556,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         #expect(progress.lines == [done("2/2 layers composed."), done("\(format) encoded."),
                                    running(format == "PNG" ? "Opening the share sheet…" : "Opening the dialog…")])
         #expect(try exportCard(in: controller).isHidden && !progress.isShowing)
-        if let dialog = shown as? JPEGExportController {
+        if let dialog = shown as? ExportAsController {
             let exportButton = try button("Export…", in: dialog)
             #expect(dialog.encoding == nil && dialog.result != nil && exportButton.isEnabled)
         } else {
@@ -565,26 +566,28 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         await cleanUp(controller)
     }
 
-    /// The dialog opens with the JPEG it's handed and its settings, ready to export at once.
-    @Test func theDialogOpensWithTheJPEGItsHanded() async throws {
+    /// The dialog opens with the file it's handed and its settings, ready to export at once.
+    @Test func theDialogOpensWithTheFileItsHanded() async throws {
         let raster = try raster()
-        let options = JPEGOptions(quality: 0.4, red: 0, green: 0, blue: 1)
-        let encoded = try await ImageExporter.shared.jpeg(raster, options: options)
+        var settings = ExportAsController.Settings(format: .jpeg, raster: raster)
+        settings.options = JPEGOptions(quality: 0.4, red: 0, green: 0, blue: 1)
+        let encoded = try await ExportAsController.encode(raster, settings)
         var exported: Data?
-        let dialog = JPEGExportController(raster: raster, encoded: (encoded, options), share: { exported = $0; return nil }, cancelled: {})
+        let dialog = ExportAsController(raster: raster, format: .png, encoded: encoded, share: { data, _ in exported = data; return nil },
+                                        cancelled: {})
         dialog.loadViewIfNeeded()
-        #expect(dialog.encoding == nil && dialog.options == options)
+        #expect(dialog.encoding == nil && dialog.settings == settings)
         dialog.export()
         #expect(exported == encoded.data)
     }
 
-    // MARK: Export JPEG's share sheet
+    // MARK: Export As's share sheet
 
     /// The dialog's commands that a share sheet over it takes away: Return and Escape, and the View menu's zooms.
-    private func keysAndZooms(of dialog: JPEGExportController) -> [(Selector, Any?)] {
+    private func keysAndZooms(of dialog: ExportAsController) -> [(Selector, Any?)] {
         let keys = (dialog.keyCommands ?? []).compactMap { command in command.action.map { ($0, command as Any?) } }
-        let zooms = [#selector(JPEGExportController.zoomIn(_:)), #selector(JPEGExportController.zoomOut(_:)),
-                     #selector(JPEGExportController.fitCanvas(_:)), #selector(JPEGExportController.actualPixels(_:))]
+        let zooms = [#selector(ExportAsController.zoomIn(_:)), #selector(ExportAsController.zoomOut(_:)),
+                     #selector(ExportAsController.fitCanvas(_:)), #selector(ExportAsController.actualPixels(_:))]
         return keys + zooms.map { ($0, nil) }
     }
 
@@ -600,8 +603,8 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     @Test func sharingTheJPEGEndsTheExport() async throws {
         let (window, controller, tab) = try await shownWindow()
         defer { window.isHidden = true }
-        try start("Export JPEG", in: controller)
-        let dialog = try #require(try await shown(over: controller) as? JPEGExportController)
+        try start("Export As", in: controller)
+        let dialog = try #require(try await shown(over: controller) as? ExportAsController)
         let exportButton = try button("Export…", in: dialog)
         for (action, sender) in keysAndZooms(of: dialog) { #expect(dialog.canPerformAction(action, withSender: sender), "\(action)") }
 
@@ -610,7 +613,7 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         #expect(controller.presentedViewController === dialog && tab.session.isProjectBusy)
         #expect(share.popoverPresentationController?.sourceView === exportButton)
         let file = try #require(controller.offeredFile)
-        #expect(try Data(contentsOf: file) == dialog.result?.data && file.pathExtension == "jpg")
+        #expect(try Data(contentsOf: file) == dialog.result?.data && file.pathExtension == "jpeg")
         for (action, sender) in keysAndZooms(of: dialog) { #expect(!dialog.canPerformAction(action, withSender: sender), "\(action)") }
         let written = try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.systemFileNumber] as? Int
         exportButton.sendActions(for: .primaryActionTriggered)
@@ -630,13 +633,13 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     @Test func puttingTheShareSheetAwayReturnsToTheDialog() async throws {
         let (window, controller, tab) = try await shownWindow()
         let defaults = UserDefaults.standard
-        let saved = defaults.object(forKey: JPEGExportController.qualityKey)
+        let saved = defaults.object(forKey: ExportAsController.qualityKey)
         defer {
             window.isHidden = true
-            defaults.set(saved, forKey: JPEGExportController.qualityKey)
+            defaults.set(saved, forKey: ExportAsController.qualityKey)
         }
-        try start("Export JPEG", in: controller)
-        let dialog = try #require(try await shown(over: controller) as? JPEGExportController)
+        try start("Export As", in: controller)
+        let dialog = try #require(try await shown(over: controller) as? ExportAsController)
         let exportButton = try button("Export…", in: dialog)
         exportButton.sendActions(for: .primaryActionTriggered)
         try await finish(try await shareSheet(over: dialog), completed: false)
@@ -660,14 +663,14 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
     // MARK: The keyboard once an export ends
 
     /// Once an export ends, however it ends, the canvas has the keyboard again, as before the export, and the menu
-    /// bar's commands reach the window without a tap on the canvas first: Export JPEG's dialog gone with its share
+    /// bar's commands reach the window without a tap on the canvas first: Export As's dialog gone with its share
     /// sheet, once the JPEG is shared, or by its Cancel, a share sheet put away over it or not, and Export PNG's share
     /// sheet gone, shared or put away. Once a share sheet has been over the dialog, UIKit gives the keyboard back to
     /// nothing as the dialog goes, with the sheet or after it, so those cases fail unless the window asks for it back.
     /// UIKit does so too once a tap on Save Image or Copy has taken the keyboard into the sheet, which runs in another
     /// process: that's checked on the device. Here UIKit gives the canvas the keyboard back itself as Export PNG's
     /// sheet goes, so the PNG cases check too that the window asks for it back once the sheet has gone.
-    @Test(arguments: ["Export JPEG shared", "Export JPEG put away, then cancelled", "Export JPEG cancelled", "Export PNG shared",
+    @Test(arguments: ["Export As shared", "Export As put away, then cancelled", "Export As cancelled", "Export PNG shared",
                       "Export PNG put away"])
     func theCanvasHasTheKeyboardOnceAnExportEnds(_ ending: String) async throws {
         let (window, controller, tab) = try await shownWindow()
@@ -675,15 +678,15 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         try await eventually { tab.canvas.isFirstResponder }
         try #require(tab.canvas.isFirstResponder)
 
-        if ending.hasPrefix("Export JPEG") {
-            try start("Export JPEG", in: controller)
-            let dialog = try #require(try await shown(over: controller) as? JPEGExportController)
-            if ending != "Export JPEG cancelled" {
+        if ending.hasPrefix("Export As") {
+            try start("Export As", in: controller)
+            let dialog = try #require(try await shown(over: controller) as? ExportAsController)
+            if ending != "Export As cancelled" {
                 try button("Export…", in: dialog).sendActions(for: .primaryActionTriggered)
                 let share = try await shareSheet(over: dialog)
-                try await finish(share, completed: ending == "Export JPEG shared")
+                try await finish(share, completed: ending == "Export As shared")
             }
-            if ending != "Export JPEG shared" {
+            if ending != "Export As shared" {
                 try await eventually { dialog.isFirstResponder }
                 try #require(dialog.isFirstResponder)
                 try button("Cancel", in: dialog).sendActions(for: .primaryActionTriggered)
@@ -733,8 +736,8 @@ private let presenters = ["Foreground color", "Background color", "Mask color", 
         try await finish(firstShare, completed: true)
         try await finish(secondShare, completed: false)
         #expect(exists(firstFile) && exists(secondFile))
-        try start("Export JPEG", in: first.controller)
-        let dialog = try #require(try await shown(over: first.controller) as? JPEGExportController)
+        try start("Export As", in: first.controller)
+        let dialog = try #require(try await shown(over: first.controller) as? ExportAsController)
         try button("Export…", in: dialog).sendActions(for: .primaryActionTriggered)
         let thirdShare = try await shareSheet(over: dialog)
         let thirdFile = try #require(first.controller.offeredFile)

@@ -8,12 +8,18 @@ import Observation
     typealias Line = LoadingProgress.Line
 
     /// What the export makes, and what shows it once it's made.
-    enum Kind: String {
-        case png = "PNG", jpeg = "JPEG"
+    struct Kind: Equatable {
+        let format: ExportFormat
+        /// Whether the export opens Export As's dialog, rather than the share sheet.
+        let opensDialog: Bool
 
-        /// What the export opens once its file is made: the share sheet, or the dialog with the JPEG settings of the
-        /// Mac's Export As.
-        var opens: String { self == .png ? "the share sheet" : "the dialog" }
+        /// Export PNG, which offers its file in the share sheet.
+        static let png = Kind(format: .png, opensDialog: false)
+        /// Export As, opening its dialog on the image encoded as `format`.
+        static func exportAs(_ format: ExportFormat) -> Kind { Kind(format: format, opensDialog: true) }
+
+        /// What the export opens once its file is made: the share sheet, or Export As's dialog.
+        var opens: String { opensDialog ? "the dialog" : "the share sheet" }
     }
 
     /// What the exporter has said so far, in the order it said it. Counts only go up, so a step said late can't move a
@@ -48,7 +54,7 @@ import Observation
         self.height = height
     }
 
-    var title: String { "Exporting “\(name)” as \(kind.rawValue)…" }
+    var title: String { "Exporting “\(name)” as \(kind.format.rawValue)…" }
     var caption: String? { "\(width) × \(height) px" }
     var lines: [Line] { Self.lines(steps, kind: kind, opening: isOpening) }
     var doneAnnouncement: String? { nil }
@@ -85,7 +91,7 @@ import Observation
                 : LoadingProgress.running("Composing", steps.composed, of: layers, "layer", the: "Composing the layer…"))
         }
         if steps.isEncoding || opening {
-            lines.append(Line(text: opening ? "\(kind.rawValue) encoded." : "Encoding \(kind.rawValue)…", isDone: opening))
+            lines.append(Line(text: opening ? "\(kind.format.rawValue) encoded." : "Encoding \(kind.format.rawValue)…", isDone: opening))
         }
         if opening { lines.append(Line(text: "Opening \(kind.opens)…", isDone: false)) }
         return lines
