@@ -135,10 +135,15 @@ import UIKit
         #expect(controller.canPerformAction(#selector(EditorWindowController.showAbout(_:)), withSender: nil))
     }
 
-    /// The app carries the repository's LICENSE as it is, byte for byte, so the two can't drift apart.
-    @Test func theBundledLicenseIsTheRepositorys() throws {
-        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    /// The repository's LICENSE, where this file was built from: on the Mac, which a simulator shares, but not on an iPad.
+    nonisolated private static let repositoryLicense = URL(filePath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "LICENSE")
+
+    /// The app carries the repository's LICENSE as it is, byte for byte, so the two can't drift apart. Only where the
+    /// repository can be read: on an iPad it isn't there to compare with.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: repositoryLicense.path), "The repository isn't on this device"))
+    func theBundledLicenseIsTheRepositorys() throws {
         let bundled = try #require(Bundle.main.url(forResource: "LICENSE", withExtension: nil))
-        #expect(try Data(contentsOf: bundled) == Data(contentsOf: root.appending(path: "LICENSE")))
+        #expect(try Data(contentsOf: bundled) == Data(contentsOf: Self.repositoryLicense))
     }
 }
