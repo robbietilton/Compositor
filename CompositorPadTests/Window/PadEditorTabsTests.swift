@@ -649,6 +649,33 @@ import UIKit
         await cleanUp(controller)
     }
 
+    /// A window let go of takes its editor with it, and its tabs' projects and canvases, whether its tabs were closed
+    /// first, their files with them, or not: nothing keeps them, a canvas's display link included, which ticks while
+    /// the canvas is in a window.
+    @Test(arguments: [true, false])
+    func aWindowLetGoOfTakesItsProjectsWithIt(closed: Bool) async throws {
+        weak var window: UIWindow?, controller: EditorWindowController?
+        weak var session: EditorSession?, canvas: PadCanvasView?, behind: EditorSession?
+        do {
+            let shown = try await shownWindow(withFile: closed)
+            let tab = try tabBehind(in: shown.controller)
+            // Both canvases have been in the window, the one behind brought forward and back.
+            shown.controller.select(tab.id)
+            shown.controller.select(shown.tab.id)
+            try await Task.sleep(for: .milliseconds(100))
+            if closed { await cleanUp(shown.controller) }
+            (window, controller, session, canvas, behind) = (shown.window, shown.controller, shown.tab.session, shown.tab.canvas,
+                                                             tab.session)
+            shown.window.isHidden = true
+        }
+        try await eventually { window == nil && controller == nil && session == nil && canvas == nil && behind == nil }
+        #expect(window == nil)
+        #expect(controller == nil)
+        #expect(session == nil)
+        #expect(canvas == nil)
+        #expect(behind == nil)
+    }
+
     // MARK: An editor whose edit ended
 
     /// An editor whose edit ended while another tab was in front goes, rather than staying with a spinner after its OK,

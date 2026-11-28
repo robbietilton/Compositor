@@ -125,7 +125,7 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         displayLink?.invalidate()
         displayLink = nil
         guard window != nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let link = CADisplayLink(target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -166,7 +166,18 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         setNeedsRender()
     }
 
-    @objc private func tick() {
+    deinit { displayLink?.invalidate() }
+
+    /// What the display link calls, which holds the canvas weakly: a link keeps its target until it's invalidated, and a
+    /// window let go of with the canvas in it never takes it out, so the canvas, its project and its textures stayed for
+    /// good.
+    private final class DisplayLinkTarget: NSObject {
+        weak var canvas: PadCanvasView?
+        init(_ canvas: PadCanvasView) { self.canvas = canvas }
+        @objc func tick() { canvas?.tick() }
+    }
+
+    private func tick() {
         guard needsRender else { displayLink?.isPaused = true; return }
         needsRender = false
         render()
