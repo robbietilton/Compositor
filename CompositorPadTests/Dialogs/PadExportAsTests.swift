@@ -119,7 +119,8 @@ import UIKit
         #expect(items.map(\.title) == ["25%", "50%", "75%", "100%", "200%"])
         try #require(items.first { $0.title == "75%" }).performWithSender(nil, target: nil)
         #expect((dialog.settings.width, dialog.settings.height) == (48, 36))
-        #expect(!dialog.isReady)
+        // The file made before is let go as the next is made, so a large project holds one at a time.
+        #expect(!dialog.isReady && dialog.result == nil)
         await dialog.encoding?.value
         #expect(try pixels(of: try #require(dialog.result?.data)) == (48, 36))
         let fields = views(UITextField.self, in: dialog.view).map(\.text)
@@ -269,12 +270,12 @@ import UIKit
     }
 
     /// A PNG of a project with a 16-bit layer can keep its 16 bits a channel, off to begin with; the 16-bit flattening
-    /// is made only once it's asked for. Without a 16-bit layer, or in another format, there's no choice.
+    /// is made only once it's asked for, and let go once the format doesn't read it. Without a 16-bit layer, or in another format, there's no choice.
     @Test func aPNGKeepsSixteenBitsWhenAsked() async throws {
         let snapshot = try project { $0.insert(try deepLayer()) }
         let dialog = try await dialog(.png, for: snapshot)
         let depth = try #require(views(UIButton.self, in: dialog.view).first { $0.configuration?.title == "16 bits per channel" })
-        #expect(shows(depth) && !depth.isSelected && !dialog.sources.madeDeep)
+        #expect(shows(depth) && !depth.isSelected && !dialog.sources.holdsDeep)
         let properties = { (data: Data) throws -> [CFString: Any] in
             let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
             return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
@@ -286,9 +287,12 @@ import UIKit
         depth.sendActions(for: .primaryActionTriggered)
         #expect(depth.isSelected && dialog.settings.sixteenBit)
         await dialog.encoding?.value
-        #expect(try properties(try #require(dialog.result?.data))[kCGImagePropertyDepth] as? Int == 16 && dialog.sources.madeDeep)
+        #expect(try properties(try #require(dialog.result?.data))[kCGImagePropertyDepth] as? Int == 16 && dialog.sources.holdsDeep)
         try choose(.jpeg, in: dialog)
         #expect(!shows(depth) && !dialog.settings.sixteenBit)
+        // Let go once nothing reads it, as an iPad has little memory to spare for a large project.
+        await dialog.encoding?.value
+        #expect(!dialog.sources.holdsDeep)
 
         let eight = try await self.dialog(.png, for: try project())
         let none = views(UIButton.self, in: eight.view).first { $0.configuration?.title == "16 bits per channel" }

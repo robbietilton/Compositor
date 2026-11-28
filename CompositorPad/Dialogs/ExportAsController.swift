@@ -23,7 +23,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
 
     /// What the dialog writes from: the flattened canvas and the project. The 16-bit flattening a PNG at 16 bits is
     /// written from, and the HDR one an EXR is, are made the first time they're asked for, rather than as the dialog
-    /// opens as on the Mac, so a large project doesn't hold three flattenings to export one.
+    /// opens as on the Mac, and let go once the format doesn't read them, so a large project doesn't hold three
+    /// flattenings to export one: an iPad Air 3 has about 1.8 GB for the app.
     final class Sources {
         let raster: ExportRaster
         /// The layers, which GIF, Channel Pack and PSD read; without them, none is offered.
@@ -35,8 +36,8 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         let hasHDR: Bool
         private var deep: Task<ExportRaster, any Error>?
         private var hdr: Task<ExportRaster, any Error>?
-        /// Whether the 16-bit flattening has been asked for. Tests read it.
-        var madeDeep: Bool { deep != nil }
+        /// Whether the 16-bit flattening is held. Tests read it.
+        var holdsDeep: Bool { deep != nil }
 
         init(raster: ExportRaster, snapshot: ProjectSnapshot? = nil) {
             self.raster = raster
@@ -45,7 +46,13 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
             hasHDR = snapshot?.images.values.contains { $0.isHDR } ?? false
         }
 
-        /// The project flattened at 16 bits a channel, made once.
+        /// Lets go of the flattenings `settings` don't read.
+        func keepOnly(what settings: Settings) {
+            if !settings.sixteenBit { deep = nil }
+            if settings.format != .exr { hdr = nil }
+        }
+
+        /// The project flattened at 16 bits a channel, made once while it's read.
         func deepRaster() async throws -> ExportRaster {
             guard let snapshot, hasDeep else { return raster }
             let task = deep ?? Task { try await ImageExporter.shared.render(snapshot, sixteenBit: true) }
@@ -53,7 +60,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
             return try await task.value
         }
 
-        /// The project flattened in half floats, light brighter than white kept, made once.
+        /// The project flattened in half floats, light brighter than white kept, made once while it's read.
         func hdrRaster() async throws -> ExportRaster {
             guard let snapshot, hasHDR else { return raster }
             let task = hdr ?? Task { try await ImageExporter.shared.render(snapshot, sixteenBit: true, hdr: true) }
@@ -160,6 +167,7 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
         let exporter = ImageExporter.shared
         let settings = settings.read(by: sources)
         let options = settings.options
+        sources.keepOnly(what: settings)
         if settings.format == .gif {
             guard let snapshot = sources.snapshot else { throw ExportError.render }
             progress?(.encoding)
@@ -671,6 +679,9 @@ final class ExportAsController: UIViewController, UIScrollViewDelegate, UIDocume
     private func encode() {
         encoding?.cancel()
         playing?.cancel()
+        // The file made before is let go as the next is made, as a large project's PSD can be hundreds of megabytes;
+        // the preview shows it until then.
+        result = nil
         failure = nil
         frameProgress = nil
         let requested = settings, sources = sources
