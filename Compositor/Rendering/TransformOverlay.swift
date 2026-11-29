@@ -417,8 +417,18 @@ final class TransformOverlay: NSView {
 
 
     private func drawLassoDraft() {
-        guard let draft = session.lassoDraft, let transform = documentToView,
+        guard let draft = session.lassoDraft, var transform = documentToView,
               let context = NSGraphicsContext.current?.cgContext else { return }
+        if let outline = draft.brushOutline {
+            // A Brush stroke shows the area it will select, tinted, as the ants show a selection.
+            guard let path = outline.copy(using: &transform) else { return }
+            context.saveGState()
+            context.addPath(path)
+            context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.35).cgColor)
+            context.fillPath()
+            context.restoreGState()
+            return
+        }
         var points = draft.points.map { $0.applying(transform) }
         if draft.kind == .polygonal, let cursor = draft.cursor { points.append(cursor.applying(transform)) }
         guard let first = points.first else { return }

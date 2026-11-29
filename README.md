@@ -44,7 +44,7 @@ AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Com
 - Align and Distribute layers to each other, the selection or the canvas, from the Move tool's bar or the Layer menu
 
 ### Selections
-- Rectangle and Ellipse Marquee, Freehand and Polygonal Lasso, and the Magic tool — Wand selects by color, Object traces whatever you click (Tab switches)
+- Rectangle and Ellipse Marquee, Freehand and Polygonal Lasso, and the Magic tool — Wand selects by color, Object traces whatever you click, and Brush selects the area you paint (Tab switches)
 - Select Subject, and Expand, Contract and Feather on any selection
 - Add to and subtract from selections, move the outline, or move and duplicate the pixels inside
 - Load a layer's pixels or a mask as a selection

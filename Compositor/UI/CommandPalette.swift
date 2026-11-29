@@ -198,6 +198,7 @@ extension CommandPaletteEntry {
             ("Polygonal Lasso", "L", .lasso, { $0.lassoKind = .polygonal }),
             ("Magic Wand", "W", .wand, { $0.wandMode = .wand }),
             ("Object Selection", "W", .wand, { $0.wandMode = .object }),
+            ("Selection Brush", "W", .wand, { $0.wandMode = .brush }),
             ("Crop", "C", .crop, nil),
             ("Brush", "B", .brush, { $0.brushMode = .paint }),
             ("Eraser", "E", .brush, { $0.brushMode = .erase }),

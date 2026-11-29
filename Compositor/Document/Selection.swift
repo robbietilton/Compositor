@@ -205,10 +205,12 @@ nonisolated struct SelectionClip: @unchecked Sendable {
 }
 
 /// The Magic tool's modes: Wand selects pixels of a similar color, Object traces the outline of
-/// whatever the click lands on. Tab switches between them, as with the Brush's Paint and Erase.
+/// whatever the click lands on, and Brush selects the area it paints. Tab cycles through them, as with the Brush's
+/// Paint and Erase.
 nonisolated enum WandMode: String, CaseIterable, Sendable {
     case wand = "Wand"
     case object = "Object"
+    case brush = "Brush"
 }
 
 nonisolated enum LassoKind: String, CaseIterable, Sendable {
@@ -252,6 +254,19 @@ struct LassoDraft {
     let kind: LassoKind
     /// The Rectangular Marquee's starting corner (or center), in whole pixels.
     var anchor: CGPoint?
+    /// Set for a Magic tool Brush stroke: its centerline is `points`, and its width this many pixels.
+    var brushDiameter: CGFloat?
+
+    /// The area a Brush stroke covers: its centerline widened to the brush's diameter, with round ends.
+    var brushOutline: CGPath? {
+        guard let diameter = brushDiameter, let first = points.first else { return nil }
+        guard points.count > 1 else {
+            return CGPath(ellipseIn: CGRect(x: first.x - diameter / 2, y: first.y - diameter / 2, width: diameter, height: diameter), transform: nil)
+        }
+        let centerline = CGMutablePath()
+        centerline.addLines(between: points)
+        return centerline.copy(strokingWithWidth: diameter, lineCap: .round, lineJoin: .round, miterLimit: 1)
+    }
 }
 
 extension EditorSession {
@@ -313,6 +328,13 @@ extension EditorSession {
         if heldSelectionMode != held { heldSelectionMode = held }
     }
 
+    /// Starts a Magic tool Brush stroke at `point`; the stroke's area is combined with the selection when it ends.
+    func beginBrushSelection(at point: CGPoint, mode: SelectionMode) {
+        guard tool == .wand, wandMode == .brush, canEditSelection, selectionMoveOrigin == nil,
+              point.x.isFinite, point.y.isFinite else { return }
+        lassoDraft = LassoDraft(points: [point], cursor: nil, mode: mode, kind: .freehand, brushDiameter: selectionBrushDiameter)
+    }
+
     func beginLasso(at point: CGPoint, mode: SelectionMode) {
         // Click-selection tools never draw a draft outline.
         guard tool.isSelectionTool, tool != .wand, canEditSelection, selectionMoveOrigin == nil else { return }
@@ -371,7 +393,7 @@ extension EditorSession {
         marqueeKind = marqueeKind == .rectangle ? .ellipse : .rectangle
     }
 
-    /// W picks the Magic tool; Tab switches its Wand and Object modes.
+    /// W picks the Magic tool; Tab switches its Wand, Object and Brush modes.
     func pressWandKey() {
         selectTool(.wand)
     }
@@ -392,6 +414,12 @@ extension EditorSession {
     func finishLasso() {
         guard let draft = lassoDraft else { return }
         lassoDraft = nil
+        if draft.brushDiameter != nil {
+            // A brush stroke always covers something, even a single dab.
+            guard let outline = draft.brushOutline else { return }
+            applySelection(outline, mode: draft.mode, name: "Selection Brush")
+            return
+        }
         let outline = CGMutablePath()
         if draft.kind == .ellipse, draft.points.count == 4 {
             // The drag's box, whole pixels like a rectangle; the oval fills it.

@@ -26,7 +26,7 @@ struct LassoControls: View {
                                                  options: WandMode.allCases) {
                             Text($0.rawValue)
                         }.fixedSize()
-                        .help("Press Tab to switch between Wand and Object")
+                        .help("Press Tab to switch between Wand, Object and Brush")
                     }
                     if session.tool == .lasso {
                         CompositorSegmentedPicker("Lasso", selection: Binding(get: { session.lassoKind }, set: { kind in
@@ -47,6 +47,7 @@ struct LassoControls: View {
                                                       .help("Hold Shift to add or Option to subtract for one outline")
                     if session.tool == .wand, session.wandMode == .wand { wandControls }
                     if session.tool == .wand, session.wandMode == .object { objectSelectionControls }
+                    if session.tool == .wand, session.wandMode == .brush { selectionBrushControls }
                     // Rectangles snap to whole pixels, so smoothing doesn't apply (as in Photoshop); ellipses curve.
                     if session.tool == .lasso || session.tool == .wand || (session.tool == .marquee && session.marqueeKind == .ellipse) {
                         Toggle("Anti-alias", isOn: $session.selectionAntialiased)
@@ -93,6 +94,20 @@ struct LassoControls: View {
             Toggle("Contiguous", isOn: $session.wandSettings.contiguous)
                 .help("Select only similar pixels connected to the one you click; off selects them everywhere")
         }
+    }
+
+    /// The Brush's width. Each stroke selects the area it covers, so the width is all that it takes.
+    private var selectionBrushControls: some View {
+        HStack(spacing: 6) {
+            Text("Size").scrubbable(sensitivity: 1.0, value: $session.selectionBrushDiameter, range: 1...2000)
+            TextField("Size", value: Binding<Double>(get: { Double(session.selectionBrushDiameter) },
+                                                     set: { session.selectionBrushDiameter = $0.isFinite ? CGFloat(min(2000, max(1, $0))) : 40 }),
+                      format: .number.precision(.fractionLength(0)))
+                .frame(width: 48).textFieldStyle(.roundedBorder)
+                .arrowSteps(value: { Double(session.selectionBrushDiameter) },
+                            change: { session.selectionBrushDiameter = CGFloat(min(2000, max(1, $0.rounded()))) })
+        }
+        .help("The brush's width in pixels: each stroke selects the area it covers")
     }
 
     private var objectSelectionControls: some View {

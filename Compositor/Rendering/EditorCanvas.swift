@@ -921,7 +921,7 @@ final class CanvasView: NSView {
             return flags.contains(.command) ? pixelDragCursor(duplicate: flags.contains(.option)) : Self.moveSelectionCursor
         }
         if session.tool == .wand, session.wandMode == .wand { return Self.wandCursors[mode] ?? .crosshair }
-        let icon: SelectionIcon = session.tool == .wand ? .objectSelection : session.tool == .marquee
+        let icon: SelectionIcon = session.tool == .wand ? (session.wandMode == .brush ? .freehandLasso : .objectSelection) : session.tool == .marquee
             ? (session.marqueeKind == .ellipse ? .ellipseMarquee : .rectangleMarquee)
             : (session.lassoKind == .polygonal ? .polygonalLasso : .freehandLasso)
         return Self.selectionCursors[icon]?[mode] ?? .crosshair
@@ -2693,6 +2693,12 @@ final class CanvasView: NSView {
                 return
             }
             let mode = session.selectionMode(shift: event.modifierFlags.contains(.shift), option: event.modifierFlags.contains(.option))
+            // The Magic tool's Brush paints its area, even inside the selection, where the other modes would move it.
+            if session.tool == .wand, session.wandMode == .brush {
+                session.beginBrushSelection(at: pixel, mode: mode)
+                synchronizeDisplay()
+                return
+            }
             // In New mode, dragging inside the selection moves its outline instead of drawing.
             if mode == .replace, session.canMoveSelection(at: pixel), session.beginSelectionMove() {
                 selectionDragStart = pixel
