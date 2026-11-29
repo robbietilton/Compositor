@@ -110,4 +110,70 @@ struct SelectionBrushTests {
         session.cycleToolMode()
         #expect(session.wandMode == .wand)
     }
+
+    /// The selection's coverage at a pixel, 0–255, read the way the edits read it.
+    private func coverage(_ session: EditorSession, _ x: Int, _ y: Int) throws -> Int {
+        let document = try #require(session.document)
+        let width = Int(document.size.width), height = Int(document.size.height)
+        let image = try #require(try session.selection?.coverage(width: width, height: height))
+        return Int(SelectionStrength.values(of: image)[y * width + x])
+    }
+
+    @Test func softStrokeFadesTowardItsRim() throws {
+        let session = makeSession(width: 100, height: 60)
+        session.selectionBrushDiameter = 40
+        session.selectionBrushHardness = 0
+        paint(session, [CGPoint(x: 50, y: 30)])
+        #expect(try coverage(session, 50, 30) > 240)
+        // Halfway to the rim the falloff is about half strength; near the rim it is faint, and past it nothing.
+        let middle = try coverage(session, 60, 30)
+        #expect(middle > 90 && middle < 160)
+        let nearRim = try coverage(session, 68, 30)
+        #expect(nearRim > 0 && nearRim < 40)
+        #expect(try coverage(session, 80, 30) == 0)
+    }
+
+    @Test func opacityCapsHowStrongAStrokeGets() throws {
+        let session = makeSession(width: 100, height: 60)
+        session.selectionBrushDiameter = 40
+        session.selectionBrushOpacity = 0.5
+        // Back over the same ground: overlapping dabs take the stronger value rather than adding up.
+        paint(session, [CGPoint(x: 30, y: 30), CGPoint(x: 70, y: 30), CGPoint(x: 30, y: 30), CGPoint(x: 70, y: 30)])
+        let center = try coverage(session, 50, 30)
+        #expect(center > 118 && center < 137)
+    }
+
+    @Test func softSubtractTakesStrengthFromAHardSelection() throws {
+        let session = makeSession(width: 100, height: 60)
+        selectAll(session, in: CGRect(x: 0, y: 0, width: 100, height: 60))
+        session.selectionBrushDiameter = 40
+        session.selectionBrushHardness = 0
+        paint(session, [CGPoint(x: 50, y: 30)], mode: .subtract)
+        #expect(try coverage(session, 50, 30) < 10)
+        #expect(try coverage(session, 50, 5) == 255)
+    }
+
+    @Test func movingASoftSelectionKeepsItsEdge() throws {
+        let session = makeSession(width: 100, height: 60)
+        session.selectionBrushDiameter = 40
+        session.selectionBrushHardness = 0
+        paint(session, [CGPoint(x: 50, y: 30)])
+        #expect(session.beginSelectionMove())
+        session.moveSelection(by: CGSize(width: 10, height: 0))
+        session.endSelectionMove()
+        #expect(try coverage(session, 60, 30) > 240)
+        let nearRim = try coverage(session, 78, 30)
+        #expect(nearRim > 0 && nearRim < 40)
+    }
+
+    @Test func undoBringsBackTheSoftSelection() throws {
+        let session = makeSession(width: 100, height: 60)
+        session.selectionBrushDiameter = 40
+        session.selectionBrushHardness = 0
+        paint(session, [CGPoint(x: 30, y: 30)])
+        paint(session, [CGPoint(x: 80, y: 30)])
+        #expect(try coverage(session, 30, 30) == 0)
+        session.undo()
+        #expect(try coverage(session, 30, 30) > 240)
+    }
 }

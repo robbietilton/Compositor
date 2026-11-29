@@ -9,6 +9,9 @@ nonisolated struct DocumentSelection: Equatable, @unchecked Sendable {
     var antialiased = true
     /// How far the edge fades, in document pixels. 0 is a hard edge.
     var feather: CGFloat = 0
+    /// A soft edge from a Brush stroke's hardness and opacity. When present, it is the selection's coverage, and `path`
+    /// only outlines it. Nil for an ordinary, hard-edged selection.
+    var strength: SelectionStrength? = nil
     var isEmpty: Bool { path.isEmpty || path.boundingBoxOfPath.isNull || path.boundingBoxOfPath.isEmpty }
 
     /// Grayscale coverage at document resolution (white = selected), top-left origin.
@@ -16,10 +19,14 @@ nonisolated struct DocumentSelection: Equatable, @unchecked Sendable {
         let context = try BrushRaster.context(width: width, height: height, mask: true)
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.setShouldAntialias(antialiased || feather > 0)
-        context.setFillColor(gray: 1, alpha: 1)
-        context.addPath(path)
-        context.fillPath(using: .winding)
+        if let strength {
+            strength.write(into: context)
+        } else {
+            context.setShouldAntialias(antialiased || feather > 0)
+            context.setFillColor(gray: 1, alpha: 1)
+            context.addPath(path)
+            context.fillPath(using: .winding)
+        }
         guard let image = context.makeImage() else { throw ExportError.render }
         guard feather > 0 else { return image }
         // A feathered edge fades either side of the outline, as Photoshop's does.
@@ -181,7 +188,8 @@ extension DocumentSelection {
         guard !isEmpty, !region.isNull, region.width >= 1, region.height >= 1 else { return SelectionClip(rect: .zero, coverage: nil) }
         var translation = CGAffineTransform(translationX: -region.minX, y: -region.minY)
         guard let localPath = path.copy(using: &translation) else { throw ExportError.render }
-        let local = DocumentSelection(path: localPath, antialiased: antialiased, feather: feather)
+        let local = DocumentSelection(path: localPath, antialiased: antialiased, feather: feather,
+                                      strength: strength?.shifted(by: CGSize(width: -region.minX, height: -region.minY)))
         let image = try local.coverage(width: Int(region.width), height: Int(region.height))
         return SelectionClip(rect: region, coverage: image)
     }
@@ -256,6 +264,9 @@ struct LassoDraft {
     var anchor: CGPoint?
     /// Set for a Magic tool Brush stroke: its centerline is `points`, and its width this many pixels.
     var brushDiameter: CGFloat?
+    /// The stroke's hardness and opacity, 0–1. At 1 and 1 the stroke selects a hard-edged area.
+    var brushHardness: CGFloat = 1
+    var brushOpacity: CGFloat = 1
 
     /// The area a Brush stroke covers: its centerline widened to the brush's diameter, with round ends.
     var brushOutline: CGPath? {
@@ -332,7 +343,8 @@ extension EditorSession {
     func beginBrushSelection(at point: CGPoint, mode: SelectionMode) {
         guard tool == .wand, wandMode == .brush, canEditSelection, selectionMoveOrigin == nil,
               point.x.isFinite, point.y.isFinite else { return }
-        lassoDraft = LassoDraft(points: [point], cursor: nil, mode: mode, kind: .freehand, brushDiameter: selectionBrushDiameter)
+        lassoDraft = LassoDraft(points: [point], cursor: nil, mode: mode, kind: .freehand, brushDiameter: selectionBrushDiameter,
+                                brushHardness: selectionBrushHardness, brushOpacity: selectionBrushOpacity)
     }
 
     func beginLasso(at point: CGPoint, mode: SelectionMode) {
@@ -417,7 +429,7 @@ extension EditorSession {
         if draft.brushDiameter != nil {
             // A brush stroke always covers something, even a single dab.
             guard let outline = draft.brushOutline else { return }
-            applySelection(outline, mode: draft.mode, name: "Selection Brush")
+            applyBrushStroke(draft, outline: outline)
             return
         }
         let outline = CGMutablePath()
@@ -482,7 +494,8 @@ extension EditorSession {
         guard let origin = selectionMoveOrigin else { return }
         var shift = CGAffineTransform(translationX: offset.width.rounded(), y: offset.height.rounded())
         guard let path = origin.path.copy(using: &shift) else { return }
-        document?.selection = DocumentSelection(path: path, antialiased: origin.antialiased, feather: origin.feather)
+        document?.selection = DocumentSelection(path: path, antialiased: origin.antialiased, feather: origin.feather,
+                                                strength: origin.strength?.shifted(by: CGSize(width: shift.tx, height: shift.ty)))
     }
 
     func endSelectionMove() {
@@ -539,7 +552,8 @@ extension EditorSession {
     func featherSelection(by amount: Int) {
         guard canModifySelection, let current = selection, amount > 0 else { return }
         setSelection(DocumentSelection(path: current.path, antialiased: current.antialiased,
-                                       feather: min(250, current.feather + CGFloat(amount))), name: "Feather Selection")
+                                       feather: min(250, current.feather + CGFloat(amount)), strength: current.strength),
+                     name: "Feather Selection")
     }
 
     private func resizeSelection(by delta: CGFloat, name: String) {
@@ -568,8 +582,15 @@ extension EditorSession {
     func invertSelection() {
         guard let document, let current = selection else { return }
         let canvas = CGPath(rect: CGRect(origin: .zero, size: document.size), transform: nil)
+        let size = (width: Int(document.size.width.rounded()), height: Int(document.size.height.rounded()))
+        // A soft selection stays soft: its inverse is the canvas's strength turned around.
+        let strength = current.strength.flatMap { _ in
+            (try? current.coverage(width: size.width, height: size.height))
+                .map { SelectionStrength.values(of: $0).map { 255 - $0 } }
+                .flatMap { SelectionStrength.make($0, width: size.width) }
+        }
         let inverse = DocumentSelection(path: canvas.subtracting(current.path, using: .winding).withoutSlivers, antialiased: current.antialiased,
-                                        feather: current.feather)
+                                        feather: current.feather, strength: strength)
         // The inverse of everything is no selection at all, as in Photoshop — not an invisible empty one that
         // quietly stops every brush.
         setSelection(inverse.isEmpty ? nil : inverse, name: "Inverse")

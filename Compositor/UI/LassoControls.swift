@@ -96,18 +96,42 @@ struct LassoControls: View {
         }
     }
 
-    /// The Brush's width. Each stroke selects the area it covers, so the width is all that it takes.
+    /// The Brush's width, hardness and opacity. Hardness sets where the edge starts to fade; opacity caps the strength.
     private var selectionBrushControls: some View {
-        HStack(spacing: 6) {
-            Text("Size").scrubbable(sensitivity: 1.0, value: $session.selectionBrushDiameter, range: 1...2000)
-            TextField("Size", value: Binding<Double>(get: { Double(session.selectionBrushDiameter) },
-                                                     set: { session.selectionBrushDiameter = $0.isFinite ? CGFloat(min(2000, max(1, $0))) : 40 }),
-                      format: .number.precision(.fractionLength(0)))
-                .frame(width: 48).textFieldStyle(.roundedBorder)
-                .arrowSteps(value: { Double(session.selectionBrushDiameter) },
-                            change: { session.selectionBrushDiameter = CGFloat(min(2000, max(1, $0.rounded()))) })
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Text("Size").scrubbable(sensitivity: 1.0, value: $session.selectionBrushDiameter, range: 1...2000)
+                TextField("Size", value: Binding<Double>(get: { Double(session.selectionBrushDiameter) },
+                                                         set: { session.selectionBrushDiameter = $0.isFinite ? CGFloat(min(2000, max(1, $0))) : 40 }),
+                          format: .number.precision(.fractionLength(0)))
+                    .frame(width: 48).textFieldStyle(.roundedBorder)
+                    .arrowSteps(value: { Double(session.selectionBrushDiameter) },
+                                change: { session.selectionBrushDiameter = CGFloat(min(2000, max(1, $0.rounded()))) })
+            }
+            .help("The brush's width in pixels: each stroke selects the area it covers")
+            HStack(spacing: 6) {
+                Text("Hardness").scrubbable(sensitivity: 0.01, value: $session.selectionBrushHardness, range: 0...1)
+                TextField("Hardness", value: Binding<Double>(get: { Double(session.selectionBrushHardness * 100) },
+                                                             set: { session.selectionBrushHardness = $0.isFinite ? CGFloat(min(1, max(0, $0 / 100))) : 1 }),
+                          format: .number.precision(.fractionLength(0)))
+                    .frame(width: 42).textFieldStyle(.roundedBorder)
+                    .arrowSteps(value: { Double(session.selectionBrushHardness * 100) },
+                                change: { session.selectionBrushHardness = CGFloat(min(1, max(0, $0 / 100))) })
+                    .unitSuffix("%")
+            }
+            .help("How hard the stroke's edge is: 100% selects a sharp edge, lower values fade it out toward the rim")
+            HStack(spacing: 6) {
+                Text("Opacity").scrubbable(sensitivity: 0.01, value: $session.selectionBrushOpacity, range: 0.01...1)
+                TextField("Opacity", value: Binding<Double>(get: { Double(session.selectionBrushOpacity * 100) },
+                                                            set: { session.selectionBrushOpacity = $0.isFinite ? CGFloat(min(1, max(0.01, $0 / 100))) : 1 }),
+                          format: .number.precision(.fractionLength(0)))
+                    .frame(width: 42).textFieldStyle(.roundedBorder)
+                    .arrowSteps(value: { Double(session.selectionBrushOpacity * 100) },
+                                change: { session.selectionBrushOpacity = CGFloat(min(1, max(0.01, $0 / 100))) })
+                    .unitSuffix("%")
+            }
+            .help("The most a stroke selects: 100% selects fully, lower values select only part of the area")
         }
-        .help("The brush's width in pixels: each stroke selects the area it covers")
     }
 
     private var objectSelectionControls: some View {

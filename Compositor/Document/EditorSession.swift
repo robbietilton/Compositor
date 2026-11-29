@@ -360,6 +360,9 @@ final class EditorSession {
     var wandMode: WandMode = .wand
     /// The Magic tool's Brush width in pixels, shared by its strokes.
     var selectionBrushDiameter: CGFloat = 40
+    /// The Brush's hardness and opacity, 0–1. Hardness sets where the edge starts to fade; opacity caps the strength.
+    var selectionBrushHardness: CGFloat = 1
+    var selectionBrushOpacity: CGFloat = 1
     /// Clone Stamp: the source Option-click set (document pixels), its options, and — once a
     /// stroke has started — the offset from brush to source that aligned strokes keep.
     var cloneSource: CGPoint?
