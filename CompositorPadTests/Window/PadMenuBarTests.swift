@@ -174,7 +174,7 @@ import UIKit
         }
         #expect(dimmed(try #require(bar.menu(titled: "File"))).isEmpty)
         #expect(dimmed(select) == ["Color Range…"])
-        #expect(dimmed(image) == ["Trim…"])
+        #expect(dimmed(image).isEmpty)
         #expect(dimmed(filter) == ["Last Filter"])
     }
 

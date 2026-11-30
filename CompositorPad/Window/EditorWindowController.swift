@@ -1097,6 +1097,31 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
+    /// Image › Trim…, as the Mac's sheet. The project waits while it's open; OK cuts away the edges chosen, as one step
+    /// to undo, and nothing changes when there are none to cut.
+    @objc func trim(_ sender: Any?) {
+        if let dialog = trimDialog() { present(dialog, animated: true) }
+    }
+    func trimDialog() -> TrimController? {
+        guard let session = activeTab?.session, session.document != nil, beginProjectOperation(on: session) else { return nil }
+        session.isProjectBusy = true
+        dialogSession = session
+        return TrimController { [weak self] options in
+            self?.dismiss(animated: true)
+            guard let options, let snapshot = session.projectSnapshot() else {
+                session.isProjectBusy = false
+                return
+            }
+            self?.resizing = Task { [weak self] in
+                defer { session.isProjectBusy = false }
+                do {
+                    guard let trimmed = try await ImageTrim.trim(snapshot, options: options) else { return }
+                    session.applyDocumentSize(trimmed, actionName: "Trim")
+                } catch { self?.showError("Couldn’t trim image", error) }
+            }
+        }
+    }
+
     /// The flattened image as PNG, to share, save to Photos or keep in Files.
     @objc func exportPNG(_ sender: Any?) {
         guard let tab = activeTab, let snapshot = exportSnapshot(of: tab.session) else { return }
@@ -1496,7 +1521,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         case #selector(duplicateProject(_:)):
             return hasFile && session?.canStartProjectOperation == true && session?.changedOnDisk == false && canSwitch
         case #selector(renameProject(_:)): return hasFile && canSwitch
-        case #selector(exportPNG(_:)), #selector(exportAs(_:)), #selector(canvasSize(_:)), #selector(imageSize(_:)):
+        case #selector(exportPNG(_:)), #selector(exportAs(_:)), #selector(canvasSize(_:)), #selector(imageSize(_:)), #selector(trim(_:)):
             return hasDocument && session?.canStartProjectOperation == true && isClear
         case #selector(fitCanvas(_:)), #selector(actualPixels(_:)),
              #selector(zoomIn(_:)), #selector(zoomOut(_:)): return hasDocument

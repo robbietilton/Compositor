@@ -391,3 +391,93 @@ final class ImageSizeController: SizeDialogController {
     }
     override func cancel() { finish(nil) }
 }
+
+// MARK: Trim
+
+/// Image › Trim…, as the Mac's sheet: what counts as the edge to cut away, transparency or the color in a corner, and
+/// the sides to cut it from.
+final class TrimController: SizeDialogController {
+    enum Side: CaseIterable { case top, bottom, left, right }
+
+    private(set) var options = TrimOptions()
+    private let finish: (TrimOptions?) -> Void
+    private let basedOn = PopUpButton()
+    private lazy var sides: [Side: UIButton] = Dictionary(uniqueKeysWithValues: Side.allCases.map { side in
+        (side, OptionControls.checkbox(side.title) { [weak self] in self?.setSide(side, $0) })
+    })
+
+    init(finish: @escaping (TrimOptions?) -> Void) {
+        self.finish = finish
+        super.init(title: "Trim", confirm: "OK")
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        basedOn.accessibilityLabel = "Based On"
+        basedOn.onChoose = { [weak self] in self?.chooseBasedOn(TrimBasedOn(rawValue: $0) ?? .transparentPixels) }
+        let grid = UIStackView(arrangedSubviews: [[Side.top, .bottom], [.left, .right]].map { pair in
+            OptionControls.row(pair.compactMap { sides[$0] }, spacing: 24)
+        })
+        grid.axis = .vertical
+        grid.alignment = .leading
+        grid.spacing = 8
+        for view in [OptionControls.row([OptionControls.caption("Based On", color: .secondaryLabel), basedOn]),
+                     OptionControls.caption("Trim Away", color: .secondaryLabel), grid] as [UIView] {
+            content.addArrangedSubview(view)
+        }
+        super.viewDidLoad()
+    }
+
+    override func refresh() {
+        basedOn.show([TrimBasedOn.allCases.map(\.rawValue)], chosen: options.basedOn.rawValue)
+        for side in Side.allCases { sides[side]?.isSelected = options[side] }
+        confirmButton.isEnabled = options.trimsAny
+    }
+
+    func chooseBasedOn(_ basis: TrimBasedOn) {
+        options.basedOn = basis
+        refresh()
+    }
+    func setSide(_ side: Side, _ on: Bool) {
+        options[side] = on
+        refresh()
+    }
+
+    override func confirm() {
+        guard confirmButton.isEnabled else { return }
+        finish(options)
+    }
+    override func cancel() { finish(nil) }
+}
+
+private extension TrimController.Side {
+    var title: String {
+        switch self {
+        case .top: "Top"
+        case .bottom: "Bottom"
+        case .left: "Left"
+        case .right: "Right"
+        }
+    }
+}
+
+private extension TrimOptions {
+    subscript(side: TrimController.Side) -> Bool {
+        get {
+            switch side {
+            case .top: top
+            case .bottom: bottom
+            case .left: left
+            case .right: right
+            }
+        }
+        set {
+            switch side {
+            case .top: top = newValue
+            case .bottom: bottom = newValue
+            case .left: left = newValue
+            case .right: right = newValue
+            }
+        }
+    }
+}

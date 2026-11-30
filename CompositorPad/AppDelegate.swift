@@ -107,7 +107,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UIMenu(options: .displayInline, children: [
                 UIKeyCommand(title: "Canvas Size…", action: #selector(Window.canvasSize(_:)), input: "c", modifierFlags: [.command, .alternate]),
                 UIKeyCommand(title: "Image Size…", action: #selector(Window.imageSize(_:)), input: "i", modifierFlags: [.command, .alternate]),
-                UIAction(title: "Trim…", attributes: .disabled) { _ in },
+                UICommand(title: "Trim…", action: #selector(Window.trim(_:))),
             ]),
             UIMenu(options: .displayInline, children: [
                 UICommand(title: "Rotate Canvas 90° Clockwise", action: #selector(Window.rotateCanvas(_:)), propertyList: true),

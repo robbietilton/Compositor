@@ -3,7 +3,7 @@ import Testing
 import UIKit
 @testable import Compositor
 
-/// Canvas Size and Image Size on iPad: the Mac's sheets as dialogs, which resize the project as one step to undo.
+/// Canvas Size, Image Size and Trim on iPad: the Mac's sheets as dialogs, which resize the project as one step to undo.
 @MainActor struct PadSizeTests {
     /// A window with a 100 × 80 project.
     private func window() throws -> (EditorWindowController, EditorSession) {
@@ -177,5 +177,86 @@ import UIKit
         #expect(SizeDialogController.decimals(2) == "2")
         #expect(SizeDialogController.decimals(1000.0 / 9600) == "0.104")
         #expect(SizeDialogController.decimals(-0.0001) == "0")
+    }
+
+    // MARK: Trim
+
+    /// A 40 × 20 red block on the 100 × 80 project's transparent layer, its top left at 30, 30, over `background` if any.
+    private func block(over background: CGColor? = nil) throws -> (EditorWindowController, EditorSession) {
+        let window = EditorWindowController()
+        window.loadViewIfNeeded()
+        let session = try #require(window.activeTab?.session)
+        session.createNewProject(width: 100, height: 80, background: background)
+        let context = try BrushRaster.context(width: 40, height: 20, mask: false)
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        let image = try #require(context.makeImage())
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Red"))
+        let index = try #require(session.document?.layers.firstIndex { $0.id == session.activeLayerID })
+        session.document?.layers[index].transform.origin = CGPoint(x: 30, y: 30)
+        return (window, session)
+    }
+
+    /// Trim, as the Mac's sheet, cuts away the transparent edges on every side checked, as one step to undo; the
+    /// project waits while the dialog is open.
+    @Test func trimCutsAwayTheTransparentEdges() async throws {
+        let (window, session) = try block()
+        let dialog = try #require(window.trimDialog())
+        #expect(session.isProjectBusy)
+        dialog.loadViewIfNeeded()
+        #expect(dialog.options == TrimOptions(basedOn: .transparentPixels, top: true, bottom: true, left: true, right: true))
+        dialog.confirm()
+        await window.resizing?.value
+        #expect(session.document?.width == 40 && session.document?.height == 20)
+        #expect(!session.isProjectBusy)
+        #expect(session.history.undoName == "Trim")
+        session.undo()
+        #expect(session.document?.width == 100 && session.document?.height == 80)
+    }
+
+    /// Only the sides checked are trimmed, and with none checked there's nothing to apply.
+    @Test func trimCutsOnlyTheSidesChecked() async throws {
+        let (window, session) = try block()
+        let dialog = try #require(window.trimDialog())
+        dialog.loadViewIfNeeded()
+        dialog.setSide(.bottom, false)
+        dialog.setSide(.left, false)
+        dialog.setSide(.right, false)
+        #expect(dialog.confirmButton.isEnabled)
+        dialog.setSide(.top, false)
+        #expect(!dialog.confirmButton.isEnabled)
+        dialog.setSide(.top, true)
+        dialog.confirm()
+        await window.resizing?.value
+        #expect(session.document?.width == 100 && session.document?.height == 50)
+    }
+
+    /// Based on the top left pixel's color, the white around the block goes.
+    @Test func trimGoesByTheTopLeftPixelsColor() async throws {
+        let (window, session) = try block(over: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        let dialog = try #require(window.trimDialog())
+        dialog.loadViewIfNeeded()
+        dialog.chooseBasedOn(.topLeftPixelColor)
+        dialog.confirm()
+        await window.resizing?.value
+        #expect(session.document?.width == 40 && session.document?.height == 20)
+    }
+
+    /// With nothing to trim, the project stays as it was, with no step to undo, and Cancel lets it go.
+    @Test func trimWithNothingToCutLeavesTheProject() async throws {
+        let (window, session) = try block(over: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        let before = session.history.undoName
+        let dialog = try #require(window.trimDialog())
+        dialog.loadViewIfNeeded()
+        dialog.confirm()
+        await window.resizing?.value
+        #expect(session.document?.width == 100 && session.document?.height == 80)
+        #expect(session.history.undoName == before)
+        #expect(!session.isProjectBusy)
+
+        let cancelled = try #require(window.trimDialog())
+        cancelled.loadViewIfNeeded()
+        cancelled.cancel()
+        #expect(!session.isProjectBusy)
     }
 }

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 
 /// What the window shows over a tab, by the names the tests go by: the dialogs, the sheets an import puts up, the
 /// alerts, and the system's pickers.
-private let dialogs = ["Image Size", "Canvas Size", "Export As", "Contract Selection", "Photoshop file", "RAW file", "Rename",
+private let dialogs = ["Image Size", "Canvas Size", "Trim", "Export As", "Contract Selection", "Photoshop file", "RAW file", "Rename",
                        "Rename Layer", "Error", "Open Project", "Import Images", "Import from Photos", "Color"]
 /// Each with its OK and with its Cancel, but for those with one way out in a test: a message's OK, and Photos' picker,
 /// which can only be cancelled.
@@ -21,7 +21,7 @@ private let endings: [(String, Bool)] = dialogs.flatMap { dialog -> [(String, Bo
     }
 }
 /// Those the window asks for at once, which come up before work set going just before them can finish.
-private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer", "Open Project", "Import Images",
+private let askedAtOnce = ["Image Size", "Canvas Size", "Trim", "Rename", "Rename Layer", "Open Project", "Import Images",
                            "Import from Photos", "Color"]
 
 /// The window's dialogs and its tabs on iPad. Whatever the window shows over a tab but an effect's panel, a dialog, an
@@ -158,6 +158,11 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         switch dialog {
         case "Image Size": command = #selector(Window.imageSize(_:))
         case "Canvas Size": command = #selector(Window.canvasSize(_:))
+        case "Trim":
+            // The gray layer moved 50 to the right, so there's a transparent strip on the left to cut away.
+            let index = try #require(session.document?.layers.firstIndex { $0.id == session.activeLayerID })
+            session.document?.layers[index].transform.origin.x = 50
+            command = #selector(Window.trim(_:))
         case "Export As":
             // On JPEG, as the project was last exported in.
             controller.activeTab?.exportedFormat = .jpeg
@@ -209,6 +214,7 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         switch dialog {
         case "Image Size": try #require(shown is ImageSizeController)
         case "Canvas Size": try #require(shown is CanvasSizeController)
+        case "Trim": try #require(shown is TrimController)
         case "Export As": try #require(shown is ExportAsController)
         case "Photoshop file": try #require((shown as? UINavigationController)?.viewControllers.first is PSDConversionController)
         case "RAW file": try #require((shown as? UINavigationController)?.viewControllers.first is RawDevelopController)
@@ -256,12 +262,14 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
     private func end(_ dialog: String, _ shown: Shown, ok: Bool, picks: Picks, front: EditorTab,
                      in controller: EditorWindowController) async throws {
         switch dialog {
-        case "Image Size", "Canvas Size":
+        case "Image Size", "Canvas Size", "Trim":
             let size = try #require(shown.controller as? SizeDialogController)
             if ok {
                 if let image = size as? ImageSizeController {
                     image.chooseUnit(.percent)
                     image.setDimension(50, widthAxis: true)
+                } else if size is TrimController {
+                    // As it opens: transparent pixels, every side.
                 } else {
                     try #require(size as? CanvasSizeController).setDimension(300, widthAxis: true)
                 }
@@ -334,6 +342,8 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
             #expect(session.document?.width == 100 && other.session.document?.width == 200, sourceLocation: sourceLocation)
         case "Canvas Size":
             #expect(session.document?.width == 300 && other.session.document?.width == 200, sourceLocation: sourceLocation)
+        case "Trim":
+            #expect(session.document?.width == 150 && other.session.document?.width == 200, sourceLocation: sourceLocation)
         case "Export As":
             let file = try #require(controller.offeredFile, sourceLocation: sourceLocation)
             #expect(file.lastPathComponent == tab.title + ".jpeg" && FileManager.default.fileExists(atPath: file.path(percentEncoded: false)),
@@ -657,8 +667,8 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         await cleanUp(controller)
     }
 
-    /// The menu bar's commands that show something over the window: Export PNG… and Export As…, Canvas Size… and
-    /// Image Size…, Rename Layer…, and those that open an adjustment's editor, Levels…, Curves…, Hue/Saturation…, a
+    /// The menu bar's commands that show something over the window: Export PNG… and Export As…, Canvas Size…,
+    /// Image Size… and Trim…, Rename Layer…, and those that open an adjustment's editor, Levels…, Curves…, Hue/Saturation…, a
     /// filter and a new adjustment layer.
     private func showingCommands() throws -> [UICommand] {
         let bar = MenuBarModel.built(by: AppDelegate())
@@ -666,11 +676,11 @@ private let askedAtOnce = ["Image Size", "Canvas Size", "Rename", "Rename Layer"
         let layer = try #require(bar.menu(titled: "Layer")), filter = try #require(bar.menu(titled: "Filter")).commands
         let new = try #require(layer.submenus.first { $0.title == "New Adjustment Layer" }).commands
         let commands = [file.first { $0.title == "Export PNG…" }, file.first { $0.title == "Export As…" },
-                        image.first { $0.title == "Canvas Size…" }, image.first { $0.title == "Image Size…" },
+                        image.first { $0.title == "Canvas Size…" }, image.first { $0.title == "Image Size…" }, image.first { $0.title == "Trim…" },
                         layer.commands.first { $0.title == "Rename Layer…" }, image.first { $0.title == "Levels…" },
                         image.first { $0.title == "Curves…" }, image.first { $0.title == "Hue/Saturation…" },
                         filter.first { $0.title == "Gaussian Blur…" }, new.first { $0.title == "Levels…" }].compactMap { $0 }
-        try #require(commands.count == 10)
+        try #require(commands.count == 11)
         return commands
     }
 
