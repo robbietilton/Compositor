@@ -462,7 +462,7 @@ import UIKit
     @Test func everyAdjustmentKindIsOffered() async throws {
         let (window, controller, _) = try await shownWindow()
         defer { window.isHidden = true }
-        let withoutEditor: [AdjustmentKind] = [.progressiveBlur, .sharpen, .reduceNoise, .rgbSplit, .lensEffects]
+        let withoutEditor: [AdjustmentKind] = [.progressiveBlur, .rgbSplit, .lensEffects]
         for kind in AdjustmentKind.allCases {
             let new = UICommand(title: kind.rawValue, action: #selector(EditorWindowController.newAdjustmentLayer(_:)),
                                 propertyList: kind.rawValue)
@@ -470,7 +470,7 @@ import UIKit
         }
         #expect(AdjustmentEditors.kinds == Set(AdjustmentKind.allCases.filter(\.isEditable)).subtracting(withoutEditor))
         // The filters the iPad has an editor for are adjustment layers it can edit too.
-        #expect(AdjustmentEditors.kinds.isSuperset(of: [.bloomGlow, .vignette, .tonalContrast]))
+        #expect(AdjustmentEditors.kinds.isSuperset(of: [.bloomGlow, .vignette, .tonalContrast, .sharpen, .reduceNoise]))
         let menu = try #require(views(UIButton.self, in: controller.view).first { $0.accessibilityLabel == "New adjustment layer" }?.menu)
         let groups = menu.children.compactMap { ($0 as? UIMenu)?.children.compactMap { $0 as? UIAction } }
         #expect(groups.map { $0.map(\.title) } == [AdjustmentKind.imageAdjustments.map(\.rawValue), AdjustmentKind.filters.map(\.rawValue)])
@@ -497,7 +497,8 @@ import UIKit
     /// Each filter's rows are the Mac panel's, in its order.
     @Test(arguments: [(FilterKind.motionBlur, ["Angle", "Distance"]), (.addNoise, ["Amount"]), (.exposure, ["Exposure", "Offset", "Gamma"]),
                       (.grain, ["Amount", "Size", "Roughness"]), (.bloomGlow, ["Amount", "Radius"]),
-                      (.tonalContrast, ["Amount", "Shadows", "Midtones", "Highlights", "Radius"]), (.lensCorrection, ["Remove Distortion"])])
+                      (.tonalContrast, ["Amount", "Shadows", "Midtones", "Highlights", "Radius"]), (.lensCorrection, ["Remove Distortion"]),
+                      (.sharpen, ["Amount", "Radius"]), (.reduceNoise, ["Strength", "Preserve Details", "Color Noise"])])
     func rowsMatchTheMac(kind: FilterKind, captions expected: [String]) async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
@@ -555,7 +556,7 @@ import UIKit
 
     /// Motion Blur, Add Noise, Exposure and Grain layers open the same editor as their menu commands, and OK keeps what's
     /// set as one step.
-    @Test(arguments: [AdjustmentKind.motionBlur, .addNoise, .exposure, .grain, .blackWhite, .colorBalance])
+    @Test(arguments: [AdjustmentKind.motionBlur, .addNoise, .exposure, .grain, .blackWhite, .colorBalance, .sharpen, .reduceNoise])
     func adjustmentLayersAreEdited(kind: AdjustmentKind) async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
