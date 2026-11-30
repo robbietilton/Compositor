@@ -110,8 +110,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 UIAction(title: "Trim…", attributes: .disabled) { _ in },
             ]),
             UIMenu(options: .displayInline, children: [
-                UIAction(title: "Rotate Canvas 90° Clockwise", attributes: .disabled) { _ in },
-                UIAction(title: "Rotate Canvas 90° Counterclockwise", attributes: .disabled) { _ in },
+                UICommand(title: "Rotate Canvas 90° Clockwise", action: #selector(Window.rotateCanvas(_:)), propertyList: true),
+                UICommand(title: "Rotate Canvas 90° Counterclockwise", action: #selector(Window.rotateCanvas(_:)), propertyList: false),
                 UICommand(title: "Flip Canvas Horizontal", action: #selector(Window.flipCanvas(_:)), propertyList: true),
                 UICommand(title: "Flip Canvas Vertical", action: #selector(Window.flipCanvas(_:)), propertyList: false),
             ]),

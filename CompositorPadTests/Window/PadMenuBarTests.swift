@@ -174,7 +174,7 @@ import UIKit
         }
         #expect(dimmed(try #require(bar.menu(titled: "File"))).isEmpty)
         #expect(dimmed(select) == ["Color Range…"])
-        #expect(dimmed(image) == ["Trim…", "Rotate Canvas 90° Clockwise", "Rotate Canvas 90° Counterclockwise"])
+        #expect(dimmed(image) == ["Trim…"])
         #expect(dimmed(filter) == ["Last Filter"])
     }
 
@@ -332,6 +332,29 @@ import UIKit
         choose(try command("Flip Canvas Vertical", in: "Image", of: bar), in: controller)
         #expect(session.activeLayer?.transform.flipY == false)
         #expect(session.activeLayer?.transform.origin == CGPoint(x: -20, y: -10))
+    }
+
+    /// Image › Rotate Canvas turns the whole canvas a quarter, as the Mac's: its width and height swap, and one undo
+    /// puts it back.
+    @Test func rotateCanvasTurnsTheCanvasAQuarter() throws {
+        let bar = MenuBarModel.built(by: AppDelegate())
+        let controller = try window()
+        let session = try #require(controller.activeTab?.session)
+        let clockwise = try command("Rotate Canvas 90° Clockwise", in: "Image", of: bar)
+        let counterclockwise = try command("Rotate Canvas 90° Counterclockwise", in: "Image", of: bar)
+        choose(clockwise, in: controller)
+        #expect(session.document?.size == CGSize(width: 100, height: 200))
+        #expect(session.history.undoName == "Rotate Canvas 90° Clockwise")
+        choose(counterclockwise, in: controller)
+        #expect(session.document?.size == CGSize(width: 200, height: 100))
+        #expect(session.history.undoName == "Rotate Canvas 90° Counterclockwise")
+        session.undo()
+        #expect(session.document?.size == CGSize(width: 100, height: 200))
+        // Not while the layers wait, as on the Mac.
+        session.beginLevels()
+        try #require(!session.canEditLayers)
+        #expect(!takes(clockwise, in: controller))
+        session.cancelLevels()
     }
 
     /// Rename Layer… asks for the new name in the Layers panel's Rename alert, as the Mac's opens its name for typing.

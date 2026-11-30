@@ -1360,6 +1360,12 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         guard let horizontally = sender.propertyList as? Bool else { return }
         activeTab?.session.flipLayers(horizontally: horizontally)
     }
+    /// Image › Rotate Canvas 90°: clockwise for `true`, as the Mac's.
+    @objc func rotateCanvas(_ sender: UICommand) {
+        guard let clockwise = sender.propertyList as? Bool else { return }
+        activeTab?.session.rotateCanvas(clockwise: clockwise)
+    }
+
     /// Image › Flip Canvas Horizontal or Vertical, by the command's direction.
     @objc func flipCanvas(_ sender: UICommand) {
         guard let horizontally = sender.propertyList as? Bool else { return }
@@ -1509,7 +1515,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         case #selector(layerViaCopy(_:)):
             return session.map { $0.canCopyPixels || ($0.selection == nil && $0.canEditLayers && $0.activeLayer != nil) } ?? false
         case #selector(toggleClippingMask(_:)): return session.map { session in session.activeLayerID.map(session.canToggleClippingMask) ?? false } ?? false
-        case #selector(groupLayers(_:)), #selector(newBlankLayer(_:)), #selector(flipCanvas(_:)): return session?.canEditLayers ?? false
+        case #selector(groupLayers(_:)), #selector(newBlankLayer(_:)), #selector(flipCanvas(_:)), #selector(rotateCanvas(_:)):
+            return session?.canEditLayers ?? false
         case #selector(ungroupLayers(_:)): return session?.canUngroupLayers ?? false
         case #selector(moveOutOfFolder(_:)): return session.map { $0.canEditLayers && $0.activeLayer?.parentID != nil } ?? false
         case #selector(renameLayer(_:)):
