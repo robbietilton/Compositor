@@ -436,7 +436,7 @@ import UIKit
         #expect(view.submenus[0].submenus.map(\.title) == ["Profile"])
         #expect(view.submenus[1].commands.map(\.title) == ["Grid", "Guides", "Distances"])
         #expect(view.submenus[2].commands.map(\.title) == ["Guides", "Grid", "Layers", "Document Bounds"])
-        #expect(view.commands.map(shortcut) == ["⌘0", "⌘1", "⌘=", "⌘-", "", "", "⌘'", "⌘;", "", "⌘R", "⇧⌘;", "", "", "", "",
+        #expect(view.commands.map(shortcut) == ["⌘0", "⌘1", "⌘=", "⌘-", "", "", "⌘'", "⌘;", "", "", "⌘R", "⇧⌘;", "", "", "", "",
                                                 "⌥⌘;", "", ""])
     }
 
@@ -449,7 +449,7 @@ import UIKit
         let session = try #require(controller.activeTab?.session)
         let switches: [(UICommand, ReferenceWritableKeyPath<EditorSession, Bool>)] = [
             (view.submenus[1].commands[0], \.showsGrid), (view.submenus[1].commands[1], \.showsGuides),
-            (view.submenus[1].commands[2], \.showsDistances), (view.commands[10], \.snapEnabled),
+            (view.submenus[1].commands[2], \.showsDistances), (view.commands[11], \.snapEnabled),
             (view.submenus[2].commands[0], \.snapToGuides),
             (view.submenus[2].commands[1], \.snapToGrid), (view.submenus[2].commands[2], \.snapToLayers),
             (view.submenus[2].commands[3], \.snapToDocumentBounds),
@@ -528,6 +528,6 @@ import UIKit
         }
         let dimmed = elements(view).compactMap { ($0 as? UIAction).flatMap { $0.attributes.contains(.disabled) ? $0.title : nil } }
         #expect(dimmed == ["Search Commands…", "Toggle Fullscreen", "Navigator (300% and above)", "Proof Colors", "Gamut Warning",
-                           "Load Profile…", "Grid Settings…"])
+                           "Load Profile…"])
     }
 }

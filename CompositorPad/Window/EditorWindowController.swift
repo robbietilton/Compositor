@@ -1122,6 +1122,32 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
+    /// View › Grid Settings…, as the Mac's panel, in a popover over the canvas so the grid shows as it changes. OK keeps
+    /// the settings, which are the person's rather than the project's, so nothing is saved or undone; Cancel puts back
+    /// what was there.
+    @objc func gridSettings(_ sender: Any?) {
+        guard let dialog = gridSettingsDialog(), let canvas = activeTab?.canvas else { return }
+        if let popover = dialog.popoverPresentationController {
+            popover.sourceView = canvas
+            popover.sourceRect = CGRect(x: canvas.bounds.maxX - 32, y: canvas.bounds.minY, width: 1, height: 1)
+            popover.permittedArrowDirections = .up
+        }
+        present(dialog, animated: true)
+    }
+    func gridSettingsDialog() -> GridSettingsController? {
+        guard let session = activeTab?.session, session.document != nil, isClear, session.canStartProjectOperation else { return nil }
+        session.gridPreview = (session.layoutGrid, session.gridAppearance)
+        dialogSession = session
+        return GridSettingsController(session: session) { [weak self] settings in
+            if let (grid, appearance) = settings {
+                session.layoutGrid = grid
+                session.gridAppearance = appearance
+            }
+            session.gridPreview = nil
+            if self?.presentedViewController is GridSettingsController { self?.dismiss(animated: true) }
+        }
+    }
+
     /// The flattened image as PNG, to share, save to Photos or keep in Files.
     @objc func exportPNG(_ sender: Any?) {
         guard let tab = activeTab, let snapshot = exportSnapshot(of: tab.session) else { return }
@@ -1540,6 +1566,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         case #selector(clearRecentProjects(_:)): return !PadRecentProjects.shared.urls.isEmpty
         // A sheet, which can't come over another.
         case #selector(showAbout(_:)): return isClear
+        case #selector(gridSettings(_:)): return hasDocument && isClear && session?.canStartProjectOperation == true
         case #selector(cut(_:)): return session.map { $0.selection != nil && $0.canCopyPixels } ?? false
         case #selector(copy(_:)): return session.map { $0.canCopyPixels || $0.canCopyLayer } ?? false
         case #selector(copyMerged(_:)): return session?.canCopyMerged ?? false

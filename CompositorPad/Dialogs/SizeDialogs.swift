@@ -1,7 +1,8 @@
 import UIKit
 
-/// What Canvas Size and Image Size share, as the Mac's sheets have it: a title, the dialog's own fields, then Cancel and
-/// the button that applies them. Return applies and Escape cancels, as the sheets' buttons do on the Mac.
+/// What Canvas Size, Image Size, Trim and Grid Settings share, as the Mac's sheets and panels have it: a title, the
+/// dialog's own fields, then Cancel and the button that applies them. Return applies and Escape cancels, as the sheets'
+/// buttons do on the Mac.
 class SizeDialogController: UIViewController {
     let content = UIStackView()
     let confirmButton: UIButton
@@ -22,6 +23,8 @@ class SizeDialogController: UIViewController {
     func cancel() {}
     /// Puts the draft's values into the fields.
     func refresh() {}
+    /// Buttons after Cancel, as the Mac's Grid panel has Restore Defaults there.
+    var footerButtons: [UIView] { [] }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,7 +37,7 @@ class SizeDialogController: UIViewController {
         content.alignment = .leading
         let cancel = OptionControls.button("Cancel") { [weak self] in self?.cancel() }
         confirmButton.addAction(UIAction { [weak self] _ in self?.confirm() }, for: .primaryActionTriggered)
-        let footer = OptionControls.row([cancel, UIView(), confirmButton])
+        let footer = OptionControls.row([cancel] + footerButtons + [UIView(), confirmButton])
         for view in [title, content, footer] { stack.addArrangedSubview(view) }
         stack.axis = .vertical
         stack.spacing = 18
