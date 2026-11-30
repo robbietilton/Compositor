@@ -1416,6 +1416,14 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         guard let raw = sender.propertyList as? String, let kind = FilterKind(rawValue: raw), Self.filterEditors.contains(kind) else { return }
         activeTab?.session.beginFilter(kind)
     }
+    /// Filter › Last Filter: the filter applied last, again, with its settings and no editor, as on the Mac.
+    @objc func repeatLastFilter(_ sender: Any?) {
+        guard let session = activeTab?.session else { return }
+        repeatingFilter = Task { await session.repeatLastFilter() }
+    }
+    /// Last Filter's work, while it applies the filter.
+    private(set) var repeatingFilter: Task<Void, Never>?
+
     @objc func curves(_ sender: Any?) { activeTab?.session.beginFilter(.curves) }
     @objc func hueSaturation(_ sender: Any?) { activeTab?.session.beginHueSaturation() }
     @objc func invertPixels(_ sender: Any?) {
@@ -1590,6 +1598,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             if kind == .contentAwareFill { return session.canContentAwareFill }
             return (kind == .vignette ? session.canVignette : session.canAdjustColors) && session.hueSaturation == nil
         case #selector(hueSaturation(_:)): return session?.canAdjustColors == true && isClear
+        case #selector(repeatLastFilter(_:)): return session?.canRepeatLastFilter == true && isClear
         case #selector(invertPixels(_:)): return session?.canInvert ?? false
         case #selector(escapeKey(_:)), #selector(returnKey(_:)): return canvasTakes(action)
         case #selector(deleteKey(_:)): return hasDocument
@@ -1626,6 +1635,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             command.title = activeTab?.session.activeLayer?.maskSourceID == nil ? "Create Clipping Mask" : "Release Clipping Mask"
         } else if command.action == #selector(toggleLayerVisibility(_:)) {
             command.title = activeTab?.session.activeLayer?.isVisible == false ? "Show Layer" : "Hide Layer"
+        } else if command.action == #selector(repeatLastFilter(_:)) {
+            command.title = activeTab?.session.lastFilter.map { "Last Filter: " + $0.rawValue } ?? "Last Filter"
         } else if command.action == #selector(mergeLayers(_:)) {
             command.title = activeTab?.session.mergeTitle ?? "Merge Down"
         } else if command.action == #selector(toggleView(_:)), let session = activeTab?.session,

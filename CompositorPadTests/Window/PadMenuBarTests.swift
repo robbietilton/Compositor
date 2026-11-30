@@ -152,13 +152,13 @@ import UIKit
         #expect(elements(filter).first?.title == "Last Filter")
         // In the Mac's groups: those that can also be adjustment layers, in that menu's order, then the rest.
         #expect(filter.children.map { item in if case .menu(let group) = item { group.commands.map(\.title) } else { [] } }
-                == [[], ["Gaussian Blur…", "Motion Blur…", "Progressive Blur…", "Sharpen…", "Reduce Noise…", "Add Noise…", "Vignette…",
+                == [["Last Filter"], ["Gaussian Blur…", "Motion Blur…", "Progressive Blur…", "Sharpen…", "Reduce Noise…", "Add Noise…", "Vignette…",
                          "Bloom / Glow…", "RGB Split…", "Lens Effects…", "Tonal Contrast…"],
                     ["Dither…", "Scanlines…", "Volumetric Light…", "Rim Light…", "Lens Correction…", "Camera Raw Filter…",
                      "Remove Background…"]])
         let fill = try #require(bar.menu(titled: "Edit")?.commands.last)
         // Those with an editor open; the rest are dimmed.
-        for command in filter.commands + image.commands.filter({ ["Black & White…", "Color Balance…", "Exposure…", "Gradient Map…",
+        for command in filter.commands.filter({ $0.action != #selector(EditorWindowController.repeatLastFilter(_:)) }) + image.commands.filter({ ["Black & White…", "Color Balance…", "Exposure…", "Gradient Map…",
                                                                   "Grain…"].contains($0.title) }) + [fill] {
             let kind = try #require((command.propertyList as? String).flatMap(FilterKind.init), "\(command.title)")
             // Content-Aware Fill waits for a selection too, which this project hasn't.
@@ -175,7 +175,7 @@ import UIKit
         #expect(dimmed(try #require(bar.menu(titled: "File"))).isEmpty)
         #expect(dimmed(select) == ["Color Range…"])
         #expect(dimmed(image).isEmpty)
-        #expect(dimmed(filter) == ["Last Filter"])
+        #expect(dimmed(filter).isEmpty)
     }
 
     // MARK: Layer
@@ -355,6 +355,36 @@ import UIKit
         try #require(!session.canEditLayers)
         #expect(!takes(clockwise, in: controller))
         session.cancelLevels()
+    }
+
+    /// Filter › Last Filter applies the filter applied last again, with its settings and no editor, as the Mac's: dimmed
+    /// until one has been, then named for it, with the Mac's ⌃⌘F.
+    @Test func lastFilterAppliesTheLastFilterAgain() async throws {
+        let bar = MenuBarModel.built(by: AppDelegate())
+        let controller = try window()
+        let session = try #require(controller.activeTab?.session)
+        let last = try #require(bar.menu(titled: "Filter")?.commands.first)
+        #expect(last.title == "Last Filter" && shortcut(last) == "⌃⌘F")
+        #expect(!takes(last, in: controller))
+
+        session.beginFilter(.gaussianBlur)
+        var settings = try #require(session.filterEdit?.settings)
+        settings.radius = 3
+        session.updateFilter(settings, preview: true)
+        // Not while a filter's editor is open.
+        #expect(!takes(last, in: controller))
+        await session.commitFilter()
+        #expect(try title(of: last, in: controller) == "Last Filter: Gaussian Blur")
+        choose(last, in: controller)
+        await controller.repeatingFilter?.value
+        #expect(session.filterEdit == nil)
+        #expect(session.lastFilter == .gaussianBlur)
+        // Two Gaussian Blurs to undo.
+        #expect(session.history.undoName == "Gaussian Blur")
+        session.undo()
+        #expect(session.history.undoName == "Gaussian Blur")
+        session.undo()
+        #expect(session.history.undoName != "Gaussian Blur")
     }
 
     /// Rename Layer… asks for the new name in the Layers panel's Rename alert, as the Mac's opens its name for typing.

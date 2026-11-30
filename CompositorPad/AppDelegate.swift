@@ -117,9 +117,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             ]),
         ]), afterMenu: select)
         let filter = UIMenu.Identifier("com.wonderassembly.compositor.filter")
-        // Last Filter first, as on the Mac, dimmed until the iPad repeats one; the filters it has no editor for yet are
-        // dimmed by the window.
-        let last: UIMenuElement = UIMenu(options: .displayInline, children: [UIAction(title: "Last Filter", attributes: .disabled) { _ in }])
+        // Last Filter first, as on the Mac, with its ⌃⌘F (⌘F is the Mac's command palette); the window names it for the
+        // filter it will apply, and dims the filters it has no editor for yet.
+        let last: UIMenuElement = UIMenu(options: .displayInline, children: [
+            UIKeyCommand(title: "Last Filter", action: #selector(Window.repeatLastFilter(_:)), input: "f", modifierFlags: [.command, .control]),
+        ])
         // Those that can also be adjustment layers, in that menu's order, then the rest, as the Mac groups them.
         let layered = AdjustmentKind.filters.compactMap(\.filterKind)
         let others = FilterKind.allCases.filter { $0 != .contentAwareFill && !$0.isImageAdjustment && !layered.contains($0) }
