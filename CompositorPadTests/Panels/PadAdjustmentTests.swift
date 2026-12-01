@@ -1041,6 +1041,76 @@ import UIKit
         try await eventually { controller.presentedViewController == nil }
     }
 
+    // MARK: Levels' eyedroppers
+
+    /// Levels has the Mac's Sample eyedroppers, Black, Gray and White: a tap arms one and says what a touch on the image
+    /// will do, another tap puts it away, and Reset does too.
+    @Test func theLevelsEyedroppersAreTheMacs() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        session.beginLevels()
+        let editor = try await editor(LevelsEditorController.self, over: controller)
+        #expect(try rowTitles(holding: "Black", in: editor).suffix(3) == ["Black", "Gray", "White"])
+        let black = try #require(shownButton("Black eyedropper", in: editor))
+        let white = try #require(shownButton("White eyedropper", in: editor))
+        #expect(black.accessibilityHint == "Sets the black point to a color you pick in the image.")
+        #expect(try #require(shownButton("Gray eyedropper", in: editor)).accessibilityHint
+                == "Sets the midtones to neutral gray from a color you pick in the image.")
+        #expect(white.accessibilityHint == "Sets the white point to a color you pick in the image.")
+        #expect(!shows("Tap the original layer to set black. Tap the eyedropper again to stop.", in: editor))
+        let putAway = black.configuration
+
+        black.sendActions(for: .primaryActionTriggered)
+        #expect(session.levels?.sampleMode == .black)
+        editor.updatePropertiesIfNeeded()
+        #expect(black.accessibilityTraits.contains(.selected))
+        #expect(shows("Tap the original layer to set black. Tap the eyedropper again to stop.", in: editor))
+        white.sendActions(for: .primaryActionTriggered)
+        #expect(session.levels?.sampleMode == .white)
+        editor.updatePropertiesIfNeeded()
+        #expect(!black.accessibilityTraits.contains(.selected) && white.accessibilityTraits.contains(.selected))
+        // Put away, an eyedropper looks as it did before it was armed; armed, tinted.
+        #expect(black.configuration == putAway && black.configuration != white.configuration)
+        #expect(white.configuration?.baseForegroundColor == .tintColor)
+        white.sendActions(for: .primaryActionTriggered)
+        #expect(session.levels?.sampleMode == nil)
+        editor.updatePropertiesIfNeeded()
+        #expect(!shows("Tap the original layer to set white. Tap the eyedropper again to stop.", in: editor))
+        black.sendActions(for: .primaryActionTriggered)
+        editor.reset()
+        #expect(session.levels?.sampleMode == nil)
+        session.cancelLevels()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
+    /// With an eyedropper armed, a touch on the image sets its level from the color there, as a click does on the Mac;
+    /// without one, or with Space held, the canvas keeps the touch; one a pinch takes over puts the levels back.
+    @Test func aTouchSetsTheLevelFromTheImage() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        session.beginLevels()
+        _ = try await editor(LevelsEditorController.self, over: controller)
+        let canvas = try #require(views(PadCanvasView.self, in: controller.view).first)
+        let point = try middle(of: session)
+        #expect(!canvas.levelsSamplingBegan(at: point))
+        session.levels?.sampleMode = .black
+        canvas.spaceHeld = true
+        #expect(!canvas.levelsSamplingBegan(at: point))
+        canvas.spaceHeld = false
+        let before = try #require(session.levels?.settings)
+        #expect(canvas.levelsSamplingBegan(at: point))
+        canvas.levelsSamplingEnded(cancelled: true)
+        #expect(session.levels?.settings == before)
+        #expect(canvas.levelsSamplingBegan(at: point))
+        canvas.levelsSamplingEnded(cancelled: false)
+        // The gray layer's 128 becomes black in each channel.
+        let ranges = try #require(session.levels?.settings.ranges)
+        #expect((1...3).allSatisfy { abs(ranges[$0].black - 128) <= 1 })
+        #expect(session.levels?.sampleMode == .black)
+        session.cancelLevels()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
     /// Space still pans: a touch with it held is the canvas's to move, not the eyedropper's.
     @Test func spaceStillPansOverTheEyedroppers() async throws {
         let (window, controller, session, editor, canvas) = try await redUnderHueSaturation()

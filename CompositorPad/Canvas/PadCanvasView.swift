@@ -61,6 +61,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         case pan(CGPoint)
         /// Hue/Saturation's eyedropper or targeted adjustment.
         case hue
+        /// One of Levels' eyedroppers.
+        case levels
         /// Color Range's eyedroppers.
         case colorRange
         /// An end of Progressive Blur's line: its end, or its start.
@@ -92,10 +94,15 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     /// Space held down or let go, which the tool rail shows.
     var spaceChanged: (Bool) -> Void = { _ in }
 
+    /// The gray around the canvas, black when the canvas is shown alone (View › Toggle Fullscreen), as on the Mac.
+    static func surround(_ session: EditorSession) -> CGFloat { session.canvasOnly ? 0 : 0.105 }
+    /// Follows whether the canvas is shown alone.
+    func showSurround() { backgroundColor = UIColor(white: Self.surround(session), alpha: 1) }
+
     init(session: EditorSession) {
         self.session = session
         super.init(frame: .zero)
-        backgroundColor = UIColor(white: 0.105, alpha: 1)
+        backgroundColor = UIColor(white: Self.surround(session), alpha: 1)
         isMultipleTouchEnabled = true
         addSubview(surface)
         addSubview(overlayView)
@@ -212,7 +219,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.setNeedsRender() }
         }
-        let backdrop = CIImage(color: CIColor(red: 0.105, green: 0.105, blue: 0.105)).cropped(to: CGRect(origin: .zero, size: size))
+        let white = Self.surround(session)
+        let backdrop = CIImage(color: CIColor(red: white, green: white, blue: white)).cropped(to: CGRect(origin: .zero, size: size))
         let presented = renderer.present(frame ?? backdrop, in: surface.metalLayer, dither: dithersFrame, drawn: nextFrame)
         nextFrame = []
         guard !nextFrameShown.isEmpty else { return }
@@ -421,6 +429,9 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         } else if progressiveDragBegan(at: point) {
             activeTouch = touch
             drag = .progressive(end: progressiveEnd)
+        } else if levelsSamplingBegan(at: point) {
+            activeTouch = touch
+            drag = .levels
         } else if colorRangeSamplingBegan(at: point, keys: keys) {
             activeTouch = touch
             drag = .colorRange
@@ -478,7 +489,7 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             hueTargetMoved(to: touch.location(in: self), keys: event?.modifierFlags ?? [])
         case .progressive:
             progressiveDragMoved(to: touch.location(in: self), keys: event?.modifierFlags ?? [])
-        case .colorRange:
+        case .levels, .colorRange:
             break
         }
         setNeedsRender()
@@ -559,6 +570,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             else { input.ended(at: touch.location(in: self), keys: keys, tapCount: touch.tapCount) }
         case .hue:
             hueTargetEnded(cancelled: cancelled)
+        case .levels:
+            levelsSamplingEnded(cancelled: cancelled)
         case .colorRange:
             colorRangeSamplingEnded(cancelled: cancelled)
         case .progressive:
@@ -686,6 +699,25 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
 
     /// Hue/Saturation's settings before the touch going on, to put back if a pinch takes it.
     private var hueBefore: HueSaturationSettings?
+    /// Levels' settings before the touch going on, to put back if a pinch takes it.
+    private var levelsBefore: LevelsSettings?
+
+    /// Levels' armed eyedropper takes a touch on the image, as a click on the Mac's does, unless Space is held to move the
+    /// canvas: whether this one, at `point`, was taken. The level is set from the color there as the touch lands.
+    func levelsSamplingBegan(at point: CGPoint) -> Bool {
+        guard let edit = session.levels, edit.sampleMode != nil, !spaceHeld, let document = session.document else { return false }
+        levelsBefore = edit.settings
+        session.sampleLevels(at: session.viewport.documentPoint(from: point, documentSize: document.size))
+        return true
+    }
+
+    /// The touch is over: let go, the level stays as sampled; taken by a second finger, to zoom or move the canvas, the
+    /// levels are put back as they were.
+    func levelsSamplingEnded(cancelled: Bool) {
+        defer { levelsBefore = nil }
+        guard cancelled, let before = levelsBefore, let edit = session.levels else { return }
+        session.updateLevels(before, preview: edit.preview)
+    }
 
     // MARK: Gestures
 

@@ -75,8 +75,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                          modifierFlags: .shift, propertyList: FilterKind.contentAwareFill.rawValue),
         ])
         builder.insertSibling(fills, afterMenu: pasteboard)
-        // The Mac's Select, Image, Filter and Layer menus, after View as there. What the iPad has no editor or dialog for
-        // yet is listed, dimmed.
+        // The Mac's Select, Image, Filter and Layer menus, after View as there. The filters and adjustment layers the iPad
+        // has no editor for yet are listed, dimmed by the window.
         let select = UIMenu.Identifier("com.wonderassembly.compositor.select")
         builder.insertSibling(UIMenu(title: "Select", identifier: select, children: [
             UIMenu(options: .displayInline, children: [
@@ -175,7 +175,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         builder.replace(menu: .close, with: UIMenu(options: .displayInline, children: [
             UIKeyCommand(title: "Close Tab", action: #selector(Window.closeTab(_:)), input: "w", modifierFlags: .command),
         ]))
-        // The Mac's View menu. What the iPad doesn't do yet is listed, dimmed.
+        // The Mac's View menu. What the iPad doesn't do yet, the Navigator and CMYK proofing, is listed, dimmed.
         func toggle(_ title: String, _ viewSwitch: Window.ViewSwitch, _ input: String? = nil,
                     _ flags: UIKeyModifierFlags = .command) -> UICommand {
             if let input {
@@ -185,10 +185,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             return UICommand(title: title, action: #selector(Window.toggleView(_:)), propertyList: viewSwitch.rawValue)
         }
         builder.insertElements([
-            // Without the Mac's ⌘F and F, which would do nothing while the two are dimmed.
+            // The Mac's F, without its Search Commands… (⌘F), a command palette iPadOS has no counterpart for.
             UIMenu(options: .displayInline, children: [
-                UIAction(title: "Search Commands…", attributes: .disabled) { _ in },
-                UIAction(title: "Toggle Fullscreen", attributes: .disabled) { _ in },
+                UIKeyCommand(title: "Toggle Fullscreen", action: #selector(Window.toggleFullscreen(_:)), input: "f", modifierFlags: []),
             ]),
             UIMenu(options: .displayInline, children: [
                 UIKeyCommand(title: "Fit Canvas", action: #selector(Window.fitCanvas(_:)), input: "0", modifierFlags: .command),

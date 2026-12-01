@@ -393,6 +393,25 @@ final class LevelsEditorController: AdjustmentEditorController {
     private let outputWhite = NumberField(caption: "White", width: 64, range: 0...255)
     private let auto = OptionControls.button("Auto") {}
     private let note = OptionControls.caption("", color: .secondaryLabel)
+    /// The Mac's Sample eyedroppers: armed, a touch on the image sets its level from the color there.
+    private lazy var samplers = LevelsSample.allCases.map { mode in
+        let button = OptionControls.button(mode.rawValue, symbol: "eyedropper", label: mode.rawValue + " eyedropper") { [weak self] in
+            guard let edit = self?.session.levels else { return }
+            edit.sampleMode = edit.sampleMode == mode ? nil : mode
+        }
+        button.configuration?.imagePadding = 4
+        button.accessibilityHint = mode.hint
+        return button
+    }
+    /// The eyedroppers as they look put away, to go back to; armed, the same tinted, as the Mac's.
+    private lazy var samplerLooks = samplers.map { sampler -> (plain: UIButton.Configuration?, armed: UIButton.Configuration?) in
+        var armed = sampler.configuration
+        armed?.baseForegroundColor = .tintColor
+        armed?.background.backgroundColor = UIColor.tintColor.withAlphaComponent(0.25)
+        return (sampler.configuration, armed)
+    }
+    /// What a touch on the image does with an eyedropper armed, as the Mac's panel says under them.
+    private let sampleNote = OptionControls.caption("", color: .secondaryLabel)
 
     init(session: EditorSession) { super.init(session: session, title: "Levels") }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -457,7 +476,11 @@ final class LevelsEditorController: AdjustmentEditorController {
         let gradient = GradientBar()
         let inputFields = OptionControls.row([black, UIView(), gamma, UIView(), white])
         let outputFields = OptionControls.row([outputBlack, UIView(), outputWhite])
-        for view in [channel, histogram, input, inputFields, gradient, output, outputFields, OptionControls.row([auto, UIView()])] as [UIView] {
+        // Sample, then Auto, under the output's fields, as the Mac's panel has them.
+        let sampleRow = OptionControls.row([OptionControls.caption("Sample", color: .secondaryLabel)] + samplers + [UIView()])
+        sampleNote.numberOfLines = 0
+        for view in [channel, histogram, input, inputFields, gradient, output, outputFields, sampleRow, sampleNote,
+                     OptionControls.row([auto, UIView()])] as [UIView] {
             content.addArrangedSubview(view)
         }
         notes.addArrangedSubview(note)
@@ -493,6 +516,14 @@ final class LevelsEditorController: AdjustmentEditorController {
         outputBlack.show(current.outputBlack)
         outputWhite.show(current.outputWhite)
         auto.isEnabled = edit.histogramReady && !edit.committing
+        for (mode, (sampler, looks)) in zip(LevelsSample.allCases, zip(samplers, samplerLooks)) {
+            let armed = edit.sampleMode == mode
+            sampler.configuration = armed ? looks.armed : looks.plain
+            sampler.accessibilityTraits = armed ? [.button, .selected] : .button
+        }
+        // The Mac's words, with a tap for its click.
+        sampleNote.text = edit.sampleMode.map { "Tap the original layer to set \($0.rawValue.lowercased()). Tap the eyedropper again to stop." }
+        sampleNote.isHidden = edit.sampleMode == nil
         note.text = session.adjustmentOriginal != nil ? "Underlying pixels · alpha-weighted histogram"
             : session.selection == nil ? "Original pixels · alpha-weighted histogram" : "Original pixels · selection and alpha-weighted histogram"
     }
@@ -1142,6 +1173,17 @@ final class HueSaturationEditorController: AdjustmentEditorController {
             invert.setHelp("Adjust every color outside this range instead of the colors in it", hint: nil)
         }
         colorize.isSelected = settings.colorize
+    }
+}
+
+private extension LevelsSample {
+    /// What the eyedropper does, as VoiceOver's hint says it.
+    var hint: String {
+        switch self {
+        case .black: "Sets the black point to a color you pick in the image."
+        case .gray: "Sets the midtones to neutral gray from a color you pick in the image."
+        case .white: "Sets the white point to a color you pick in the image."
+        }
     }
 }
 

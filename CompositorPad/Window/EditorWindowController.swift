@@ -95,6 +95,23 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
     private let dropTarget = UIView()
     private let layersPanel = LayersPanelView()
     private let statusBar = StatusBarView()
+    /// The lines between the bars, the rail, the canvas and the Layers panel, put away with them for the canvas alone.
+    private var chromeLines: [UIView] = []
+    /// The canvas between the rail and the Layers panel, or filling the window alone (View › Toggle Fullscreen).
+    private var canvasBetween: [NSLayoutConstraint] = [], canvasAlone: [NSLayoutConstraint] = []
+    /// Whether the window shows the canvas alone now.
+    private var showsCanvasAlone = false
+    /// Brings the bars and panels back from a canvas shown alone, for a finger without a keyboard, in the corner as the
+    /// system's own controls sit.
+    private lazy var exitFullscreen: UIButton = {
+        var configuration = UIButton.Configuration.glass()
+        configuration.image = UIImage(systemName: "arrow.down.right.and.arrow.up.left")
+        configuration.cornerStyle = .capsule
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in self?.toggleFullscreen(nil) })
+        button.accessibilityLabel = "Exit Fullscreen"
+        button.isHidden = true
+        return button
+    }()
 
     private enum Picking { case project, images }
     private var picking: Picking?
@@ -173,8 +190,9 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         let optionsLine = Self.separator(vertical: false)
         let railLine = Self.separator(vertical: true), panelLine = Self.separator(vertical: true)
         let statusLine = Self.separator(vertical: false)
+        chromeLines = [optionsLine, railLine, panelLine, statusLine]
         for subview in [optionsBar, optionsLine, rail, railLine, canvasHost, newCanvas, loadingCard, exportCard, dropTarget,
-                        panelLine, layersPanel, statusLine, statusBar] as [UIView] {
+                        panelLine, layersPanel, statusLine, statusBar, exitFullscreen] as [UIView] {
             view.addSubview(subview)
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -190,9 +208,6 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             rail.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             railLine.leadingAnchor.constraint(equalTo: rail.trailingAnchor),
             railLine.topAnchor.constraint(equalTo: rail.topAnchor), railLine.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
-            canvasHost.leadingAnchor.constraint(equalTo: railLine.trailingAnchor),
-            canvasHost.trailingAnchor.constraint(equalTo: panelLine.leadingAnchor),
-            canvasHost.topAnchor.constraint(equalTo: rail.topAnchor), canvasHost.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
             newCanvas.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor), newCanvas.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor),
             newCanvas.topAnchor.constraint(equalTo: canvasHost.topAnchor), newCanvas.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor),
             loadingCard.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor), loadingCard.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor),
@@ -210,9 +225,18 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             statusBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             statusBar.heightAnchor.constraint(equalToConstant: StatusBarView.height),
+            exitFullscreen.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
+            exitFullscreen.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
         ] + [optionsLine, statusLine].flatMap { line in
             [line.leadingAnchor.constraint(equalTo: view.leadingAnchor), line.trailingAnchor.constraint(equalTo: view.trailingAnchor)]
         })
+        canvasBetween = [canvasHost.leadingAnchor.constraint(equalTo: railLine.trailingAnchor),
+                         canvasHost.trailingAnchor.constraint(equalTo: panelLine.leadingAnchor),
+                         canvasHost.topAnchor.constraint(equalTo: rail.topAnchor), canvasHost.bottomAnchor.constraint(equalTo: rail.bottomAnchor)]
+        canvasAlone = [canvasHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                       canvasHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                       canvasHost.topAnchor.constraint(equalTo: view.topAnchor), canvasHost.bottomAnchor.constraint(equalTo: view.bottomAnchor)]
+        NSLayoutConstraint.activate(canvasBetween)
         if tabs.isEmpty { addTab() }
     }
 
@@ -259,6 +283,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         exportCard.progress = exporting.flatMap { $0.tab === tab ? $0.progress : nil }
         exportCard.updatePropertiesIfNeeded()
         view.window?.windowScene?.title = tab.title
+        showCanvasAlone(session.canvasOnly)
+        tab.canvas.showSurround()
         rail.session = session
         optionsBar.session = session
         optionsBar.strokePressure = tab.canvas.strokePressure
@@ -1415,6 +1441,25 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         guard let horizontally = sender.propertyList as? Bool else { return }
         activeTab?.session.flipLayers(horizontally: horizontally)
     }
+    /// View › Toggle Fullscreen (F), as the Mac's: the canvas alone on black, filling the window, every bar and panel
+    /// put away; again, or Escape with nothing else to cancel, or the button in the corner, brings them back.
+    @objc func toggleFullscreen(_ sender: Any?) {
+        guard let session = activeTab?.session, session.canvasOnly || session.canToggleCanvasOnly else { return }
+        session.canvasOnly.toggle()
+    }
+
+    /// Puts the bars and panels away for the canvas alone, or brings them back.
+    private func showCanvasAlone(_ alone: Bool) {
+        guard alone != showsCanvasAlone else { return }
+        showsCanvasAlone = alone
+        for view in [optionsBar, rail, layersPanel, statusBar] + chromeLines { view.isHidden = alone }
+        NSLayoutConstraint.deactivate(alone ? canvasBetween : canvasAlone)
+        NSLayoutConstraint.activate(alone ? canvasAlone : canvasBetween)
+        navigationController?.setNavigationBarHidden(alone, animated: false)
+        exitFullscreen.isHidden = !alone
+        if alone { view.bringSubviewToFront(exitFullscreen) }
+    }
+
     /// Image › Rotate Canvas 90°: clockwise for `true`, as the Mac's.
     @objc func rotateCanvas(_ sender: UICommand) {
         guard let clockwise = sender.propertyList as? Bool else { return }
@@ -1572,6 +1617,10 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         case #selector(clearRecentProjects(_:)): return !PadRecentProjects.shared.urls.isEmpty
         // A sheet, which can't come over another.
         case #selector(showAbout(_:)): return isClear
+        // Not while an F belongs to a field or the text being typed, or an editor is open, as on the Mac.
+        case #selector(toggleFullscreen(_:)):
+            guard let session, !isTyping, isClear else { return false }
+            return session.canvasOnly || session.canToggleCanvasOnly
         case #selector(gridSettings(_:)): return hasDocument && isClear && session?.canStartProjectOperation == true
         case #selector(cut(_:)): return session.map { $0.selection != nil && $0.canCopyPixels } ?? false
         case #selector(copy(_:)): return session.map { $0.canCopyPixels || $0.canCopyLayer } ?? false
@@ -1670,6 +1719,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             command.title = activeTab?.session.activeLayer?.maskSourceID == nil ? "Create Clipping Mask" : "Release Clipping Mask"
         } else if command.action == #selector(toggleLayerVisibility(_:)) {
             command.title = activeTab?.session.activeLayer?.isVisible == false ? "Show Layer" : "Hide Layer"
+        } else if command.action == #selector(toggleFullscreen(_:)) {
+            command.state = activeTab?.session.canvasOnly == true ? .on : .off
         } else if command.action == #selector(repeatLastFilter(_:)) {
             command.title = activeTab?.session.lastFilter.map { "Last Filter: " + $0.rawValue } ?? "Last Filter"
         } else if command.action == #selector(mergeLayers(_:)) {
@@ -1904,6 +1955,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         let session = tab.session
         if action == #selector(escapeKey(_:)) {
             if session.brushStroke != nil || session.warpStroke != nil { return !session.isProjectBusy }
+            // In fullscreen, Escape with nothing else to cancel leaves it, as on the Mac.
+            if session.canvasOnly, session.escapeHasNothingToCancel, tab.canvas.input.textBox == nil { return true }
             return tab.canvas.input.textBox != nil || session.textDraft != nil || session.lassoDraft != nil
                 || session.shapeDraft != nil || session.gradientEdit != nil || (session.tool == .crop && session.cropRect != nil)
                 || session.transformEdit != nil
@@ -1935,6 +1988,10 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         guard let tab = activeTab else { return }
         let session = tab.session, input = tab.canvas.input
         if input.textBox != nil { input.endDrag(); return }
+        if session.canvasOnly, session.escapeHasNothingToCancel {
+            session.canvasOnly = false
+            return
+        }
         if session.textDraft != nil { session.cancelText(); return }
         if session.brushStroke != nil || session.warpStroke != nil {
             if !session.isProjectBusy { session.cancelBrush() }
