@@ -91,6 +91,19 @@ final class FilterEditorController: AdjustmentEditorController {
             .slider(Row(caption: "Amount", key: \.bloomAmount, range: 0...100, unit: "%", decimals: 0, logarithmic: false)),
             .slider(Row(caption: "Radius", key: \.bloomRadius, range: 1...150, unit: "px", decimals: 0, logarithmic: true)),
         ],
+        .progressiveBlur: [
+            .note("Drag two points on the canvas."),
+            .choice(caption: "Shape", titles: ["Linear", "Radial"],
+                    help: "Linear blurs along the line; Radial keeps the start sharp and blurs outwards",
+                    hints: ["Blurs along the line.", "Keeps the start sharp and blurs outwards."],
+                    chosen: { $0.progressiveRadial ? 1 : 0 }, choose: { $0.progressiveRadial = $1 == 1 }),
+            .slider(Row(caption: "From", key: \.progressiveFrom, range: 0...250, unit: "px", decimals: 1, logarithmic: false,
+                        help: "The blur where the line starts", hint: "Sets the blur where the line starts.")),
+            .slider(Row(caption: "To", key: \.progressiveTo, range: 0...250, unit: "px", decimals: 1, logarithmic: false,
+                        help: "The blur where the line ends, and past it", hint: "Sets the blur where the line ends, and past it.")),
+            .checkbox("Invert", \.progressiveInverted, help: "Swap From and To: blur the start and sharpen toward the end",
+                      hint: "Swaps From and To, blurring the start and sharpening toward the end."),
+        ],
         .sharpen: [
             .slider(Row(caption: "Amount", key: \.sharpenAmount, range: 0...300, unit: "%", decimals: 0, logarithmic: false,
                         help: "How strongly edges and fine detail are brought out",
@@ -277,6 +290,8 @@ final class FilterEditorController: AdjustmentEditorController {
     }
 
     override var isOpen: Bool { edit?.kind == kind }
+    /// Progressive Blur's makes way while its line is dragged on the canvas, which it may cover.
+    override var madeWayNote: String? { kind == .progressiveBlur ? "Moving the line, previewing live" : nil }
     override var previews: Bool { edit?.preview ?? true }
     override func setPreview(_ on: Bool) {
         guard let edit else { return }

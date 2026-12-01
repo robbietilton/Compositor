@@ -18,6 +18,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     var keysSeen: (UIKeyModifierFlags) -> Void = { _ in }
     /// The pressure under the stroke going on, handed on once a frame for the Brush bar to show.
     let strokePressure = StrokePressure()
+    /// Whether an editor's drag on the canvas is moving, for the editor to make way.
+    let editDrag = EditDrag()
     private let surface = MetalCanvasView(frame: .zero)
     private(set) lazy var overlayView = PadOverlayView(session: session)
     /// What touches do with the tools, all but the Hand, and with Clone Stamp's source.
@@ -61,6 +63,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         case hue
         /// Color Range's eyedroppers.
         case colorRange
+        /// An end of Progressive Blur's line: its end, or its start.
+        case progressive(end: Bool)
     }
     /// Where a targeted adjustment's drag began, in the view.
     private var hueTargetStart: CGPoint?
@@ -414,6 +418,9 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             activeTouch = touch
             drag = .tool
             (touchPointer, touchKeys) = (point, keys)
+        } else if progressiveDragBegan(at: point) {
+            activeTouch = touch
+            drag = .progressive(end: progressiveEnd)
         } else if colorRangeSamplingBegan(at: point, keys: keys) {
             activeTouch = touch
             drag = .colorRange
@@ -469,6 +476,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             self.drag = .pan(point)
         case .hue:
             hueTargetMoved(to: touch.location(in: self), keys: event?.modifierFlags ?? [])
+        case .progressive:
+            progressiveDragMoved(to: touch.location(in: self), keys: event?.modifierFlags ?? [])
         case .colorRange:
             break
         }
@@ -549,12 +558,70 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             if cancelled { input.cancelled() }
             else { input.ended(at: touch.location(in: self), keys: keys, tapCount: touch.tapCount) }
         case .hue:
-            hueTargetEnded()
+            hueTargetEnded(cancelled: cancelled)
         case .colorRange:
             colorRangeSamplingEnded(cancelled: cancelled)
+        case .progressive:
+            progressiveDragEnded(cancelled: cancelled)
         case .pan, nil:
             break
         }
+    }
+
+    // MARK: Progressive Blur's line
+
+    /// The overlay's reading of Progressive Blur's line, in the view.
+    private lazy var lineOverlay = CanvasOverlay(session: session)
+    /// Which end of Progressive Blur's line a drag moves: its end, or its start.
+    private var progressiveEnd = true
+    /// The line as it was before the drag going on, its start and end, to put back if a pinch takes the drag.
+    private var lineBefore: (start: CGPoint?, end: CGPoint?)?
+
+    /// Progressive Blur's line takes a touch on the canvas while its editor is open, as a click on the Mac's does, unless
+    /// Space is held to move the canvas: a touch near an end grabs it, its end first, and anywhere else starts a new line
+    /// there, sharp where it starts. Whether this one, at `point`, was taken.
+    func progressiveDragBegan(at point: CGPoint) -> Bool {
+        guard let edit = session.filterEdit, edit.kind == .progressiveBlur, !spaceHeld, let document = session.document else { return false }
+        lineBefore = (edit.settings.progressiveStart, edit.settings.progressiveEnd)
+        if let line = lineOverlay.progressiveLine {
+            if hypot(point.x - line.end.x, point.y - line.end.y) <= PadCanvasInput.reach {
+                progressiveEnd = true
+                return true
+            }
+            if hypot(point.x - line.start.x, point.y - line.start.y) <= PadCanvasInput.reach {
+                progressiveEnd = false
+                return true
+            }
+        }
+        let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
+        session.moveProgressiveBlur(start: pixel, end: pixel)
+        progressiveEnd = true
+        return true
+    }
+
+    /// The end grabbed follows the touch, held to 45° steps about the other with Shift, as on the Mac.
+    func progressiveDragMoved(to point: CGPoint, keys: UIKeyModifierFlags) {
+        guard let settings = session.filterEdit?.settings, let document = session.document else { return }
+        var pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
+        if keys.contains(.shift), let anchor = progressiveEnd ? settings.progressiveStart : settings.progressiveEnd {
+            pixel = GradientEdit.constrained(pixel, around: anchor)
+        }
+        session.moveProgressiveBlur(start: progressiveEnd ? nil : pixel, end: progressiveEnd ? pixel : nil)
+        editDrag.moving = true
+        setNeedsRender()
+    }
+
+    /// The drag is over: let go, the line stays as it's been dragged; taken by a second finger, to zoom or move the
+    /// canvas, it's put back as it was, since the first finger of a pinch landing away from the ends began a new line.
+    func progressiveDragEnded(cancelled: Bool) {
+        editDrag.moving = false
+        defer { lineBefore = nil }
+        guard cancelled, let before = lineBefore, let edit = session.filterEdit, edit.kind == .progressiveBlur else { return }
+        var settings = edit.settings
+        settings.progressiveStart = before.start
+        settings.progressiveEnd = before.end
+        session.updateFilter(settings, preview: edit.preview)
+        setNeedsRender()
     }
 
     // MARK: Color Range's and Hue/Saturation's eyedroppers
@@ -585,8 +652,9 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     /// Hue/Saturation's eyedroppers and targeted adjustment take a touch on the canvas, as a click on the Mac's does,
     /// unless Space is held to move the canvas: whether this one, at `point`, was taken.
     func hueSamplingBegan(at point: CGPoint) -> Bool {
-        guard session.hueSaturation != nil, !spaceHeld, session.hueSampleMode != nil || session.hueTargeting,
+        guard let edit = session.hueSaturation, !spaceHeld, session.hueSampleMode != nil || session.hueTargeting,
               let document = session.document else { return false }
+        hueBefore = edit.settings
         let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
         if session.hueSampleMode != nil {
             session.sampleHueRange(at: pixel)
@@ -600,13 +668,24 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     func hueTargetMoved(to point: CGPoint, keys: UIKeyModifierFlags) {
         guard let start = hueTargetStart else { return }
         session.dragHueTargeting(byViewDelta: point.x - start.x, adjustsHue: keys.contains(.command))
+        editDrag.moving = true
     }
 
-    func hueTargetEnded() {
-        guard hueTargetStart != nil else { return }
-        hueTargetStart = nil
-        session.endHueTargeting()
+    /// The touch is over: let go, Hue/Saturation keeps what it did; taken by a second finger, to zoom or move the canvas,
+    /// it's put back as it was, since a pinch's first finger picked a range, or set one's band, where it landed.
+    func hueTargetEnded(cancelled: Bool = false) {
+        editDrag.moving = false
+        defer { hueBefore = nil }
+        if hueTargetStart != nil {
+            hueTargetStart = nil
+            session.endHueTargeting()
+        }
+        guard cancelled, let before = hueBefore, let edit = session.hueSaturation else { return }
+        session.updateHueSaturation(before, preview: edit.preview)
     }
+
+    /// Hue/Saturation's settings before the touch going on, to put back if a pinch takes it.
+    private var hueBefore: HueSaturationSettings?
 
     // MARK: Gestures
 

@@ -986,6 +986,61 @@ import UIKit
         try await eventually { controller.presentedViewController == nil }
     }
 
+    /// A touch a second finger takes over, to zoom or move the canvas, puts Hue/Saturation back as it was: a pinch's first
+    /// finger would otherwise have picked a range, or set one's band, where it landed.
+    @Test func aPinchPutsBackWhatItsFirstFingerChanged() async throws {
+        let (window, controller, session, editor, canvas) = try await redUnderHueSaturation()
+        defer { window.isHidden = true }
+        try choose(.greens, in: session, editor: editor)
+        let before = try #require(session.hueSaturation?.settings)
+        session.hueTargeting = true
+        let start = try middle(of: session)
+        #expect(canvas.hueSamplingBegan(at: start))
+        canvas.hueTargetMoved(to: CGPoint(x: start.x + 40, y: start.y), keys: [])
+        #expect(session.hueSaturation?.settings != before)
+        canvas.hueTargetEnded(cancelled: true)
+        #expect(session.hueSaturation?.settings == before)
+        session.hueSampleMode = .replace
+        #expect(canvas.hueSamplingBegan(at: start))
+        #expect(session.hueSaturation?.settings != before)
+        canvas.hueTargetEnded(cancelled: true)
+        #expect(session.hueSaturation?.settings == before)
+        session.cancelHueSaturation()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
+    /// While a targeted adjustment's drag moves, the editor makes way for the canvas, as Progressive Blur's does for its
+    /// line, and comes back once it stops; an eyedropper's touch, which doesn't drag, leaves it be.
+    @Test func theEditorMakesWayForATargetedDrag() async throws {
+        let (window, controller, session, editor, canvas) = try await redUnderHueSaturation()
+        defer { window.isHidden = true }
+        #expect(editor.madeWayNote == "Adjusting the color touched, previewing live")
+        session.hueTargeting = true
+        let start = try middle(of: session)
+        #expect(canvas.hueSamplingBegan(at: start))
+        editor.updatePropertiesIfNeeded()
+        #expect(!editor.isCompact)
+        canvas.hueTargetMoved(to: CGPoint(x: start.x + 40, y: start.y), keys: [])
+        editor.updatePropertiesIfNeeded()
+        #expect(editor.isCompact)
+        #expect(views(UILabel.self, in: editor.view).contains { $0.text == "Adjusting the color touched, previewing live" })
+        canvas.hueTargetEnded()
+        editor.updatePropertiesIfNeeded()
+        try await eventually { !editor.isCompact }
+        #expect(!editor.isCompact)
+
+        session.hueTargeting = false
+        try choose(.greens, in: session, editor: editor)
+        session.hueSampleMode = .replace
+        #expect(canvas.hueSamplingBegan(at: start))
+        canvas.hueTargetMoved(to: CGPoint(x: start.x + 40, y: start.y), keys: [])
+        editor.updatePropertiesIfNeeded()
+        #expect(!editor.isCompact)
+        canvas.hueTargetEnded()
+        session.cancelHueSaturation()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
     /// Space still pans: a touch with it held is the canvas's to move, not the eyedropper's.
     @Test func spaceStillPansOverTheEyedroppers() async throws {
         let (window, controller, session, editor, canvas) = try await redUnderHueSaturation()

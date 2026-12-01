@@ -462,7 +462,7 @@ import UIKit
     @Test func everyAdjustmentKindIsOffered() async throws {
         let (window, controller, _) = try await shownWindow()
         defer { window.isHidden = true }
-        let withoutEditor: [AdjustmentKind] = [.progressiveBlur, .rgbSplit, .lensEffects]
+        let withoutEditor: [AdjustmentKind] = [.rgbSplit, .lensEffects]
         for kind in AdjustmentKind.allCases {
             let new = UICommand(title: kind.rawValue, action: #selector(EditorWindowController.newAdjustmentLayer(_:)),
                                 propertyList: kind.rawValue)
@@ -498,7 +498,8 @@ import UIKit
     @Test(arguments: [(FilterKind.motionBlur, ["Angle", "Distance"]), (.addNoise, ["Amount"]), (.exposure, ["Exposure", "Offset", "Gamma"]),
                       (.grain, ["Amount", "Size", "Roughness"]), (.bloomGlow, ["Amount", "Radius"]),
                       (.tonalContrast, ["Amount", "Shadows", "Midtones", "Highlights", "Radius"]), (.lensCorrection, ["Remove Distortion"]),
-                      (.sharpen, ["Amount", "Radius"]), (.reduceNoise, ["Strength", "Preserve Details", "Color Noise"])])
+                      (.sharpen, ["Amount", "Radius"]), (.reduceNoise, ["Strength", "Preserve Details", "Color Noise"]),
+                      (.progressiveBlur, ["From", "To"])])
     func rowsMatchTheMac(kind: FilterKind, captions expected: [String]) async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }
@@ -509,6 +510,152 @@ import UIKit
         if kind == .lensCorrection {
             #expect(views(UILabel.self, in: editor.view).contains { $0.text?.hasPrefix("Positive straightens lines that bow outward") == true })
         }
+        session.cancelFilter()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
+    // MARK: Progressive Blur
+
+    /// Progressive Blur's line, as the Mac's: a touch near an end grabs that end, and anywhere else starts a new line
+    /// there, sharp where it starts; Shift keeps the line to 45° steps. Its editor sets Linear or Radial, From, To and
+    /// Invert, and says to drag on the canvas.
+    @Test func progressiveBlursLineIsDraggedOnTheCanvas() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        choose(filterCommand(.progressiveBlur), in: controller)
+        let editor = try await filterEditor(over: controller)
+        #expect(views(UILabel.self, in: editor.view).contains { $0.text == "Drag two points on the canvas." })
+        let canvas = try #require(views(PadCanvasView.self, in: controller.view).first)
+        let size = try #require(session.document?.size)
+        func view(_ x: CGFloat, _ y: CGFloat) -> CGPoint { session.viewport.viewPoint(from: CGPoint(x: x, y: y), documentSize: size) }
+        func line() -> (CGPoint?, CGPoint?) { (session.filterEdit?.settings.progressiveStart, session.filterEdit?.settings.progressiveEnd) }
+        func near(_ a: CGPoint?, _ x: CGFloat, _ y: CGFloat) -> Bool { a.map { abs($0.x - x) < 0.5 && abs($0.y - y) < 0.5 } ?? false }
+        // From the top of the layer's upper third to its foot, as on the Mac.
+        #expect(near(line().0, 100, 35) && near(line().1, 100, 100))
+
+        // The end, grabbed a few points off it, follows the touch.
+        let end = view(100, 100)
+        #expect(canvas.progressiveDragBegan(at: CGPoint(x: end.x + 6, y: end.y - 4)))
+        canvas.progressiveDragMoved(to: view(150, 80), keys: [])
+        #expect(near(line().0, 100, 35) && near(line().1, 150, 80))
+        // The start too, held to 45° about the end with Shift.
+        #expect(canvas.progressiveDragBegan(at: view(100, 35)))
+        canvas.progressiveDragMoved(to: view(80, 70), keys: .shift)
+        let start = try #require(line().0)
+        #expect(abs(start.y - 80) < 0.5 && start.x < 150)
+        // Away from both, a new line starts where the touch does.
+        #expect(canvas.progressiveDragBegan(at: view(20, 20)))
+        #expect(near(line().0, 20, 20) && near(line().1, 20, 20))
+        canvas.progressiveDragMoved(to: view(60, 20), keys: [])
+        #expect(near(line().0, 20, 20) && near(line().1, 60, 20))
+        // Space still moves the canvas.
+        canvas.spaceHeld = true
+        #expect(!canvas.progressiveDragBegan(at: view(20, 20)))
+        canvas.spaceHeld = false
+
+        let shape = try #require(views(UISegmentedControl.self, in: editor.view).first)
+        #expect((0..<shape.numberOfSegments).map { shape.titleForSegment(at: $0) } == ["Linear", "Radial"])
+        shape.selectedSegmentIndex = 1
+        shape.sendActions(for: .valueChanged)
+        #expect(session.filterEdit?.settings.progressiveRadial == true)
+        let invert = try #require(views(UIButton.self, in: editor.view).first { $0.configuration?.title == "Invert" })
+        invert.isSelected = true
+        invert.sendActions(for: .primaryActionTriggered)
+        #expect(session.filterEdit?.settings.progressiveInverted == true)
+        session.cancelFilter()
+        try await eventually { controller.presentedViewController == nil }
+        // Only while its editor is open.
+        #expect(!canvas.progressiveDragBegan(at: view(20, 20)))
+    }
+
+    /// A drag of the line that a second finger takes over, to zoom or move the canvas, puts the line back as it was: a
+    /// pinch's first finger, landing away from the ends, would otherwise leave a new line there.
+    @Test func progressiveBlursLineComesBackWhenAPinchTakesTheDrag() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        choose(filterCommand(.progressiveBlur), in: controller)
+        _ = try await filterEditor(over: controller)
+        let canvas = try #require(views(PadCanvasView.self, in: controller.view).first)
+        let size = try #require(session.document?.size)
+        func view(_ x: CGFloat, _ y: CGFloat) -> CGPoint { session.viewport.viewPoint(from: CGPoint(x: x, y: y), documentSize: size) }
+        func line() -> (CGPoint?, CGPoint?) { (session.filterEdit?.settings.progressiveStart, session.filterEdit?.settings.progressiveEnd) }
+        let before = line()
+
+        #expect(canvas.progressiveDragBegan(at: view(20, 20)))
+        canvas.progressiveDragMoved(to: view(30, 25), keys: [])
+        canvas.progressiveDragEnded(cancelled: true)
+        #expect(line() == before)
+        // An end grabbed and moved comes back too.
+        #expect(canvas.progressiveDragBegan(at: view(100, 100)))
+        canvas.progressiveDragMoved(to: view(150, 80), keys: [])
+        canvas.progressiveDragEnded(cancelled: true)
+        #expect(line() == before)
+        // A drag let go keeps the line it made.
+        #expect(canvas.progressiveDragBegan(at: view(100, 100)))
+        canvas.progressiveDragMoved(to: view(150, 80), keys: [])
+        canvas.progressiveDragEnded(cancelled: false)
+        #expect(line().1.map { abs($0.x - 150) < 0.5 && abs($0.y - 80) < 0.5 } == true)
+        session.cancelFilter()
+        try await eventually { controller.presentedViewController == nil }
+    }
+
+    /// While an end of the line is dragged, the editor makes way for the canvas, down to a line saying the preview
+    /// follows the drag, and comes back once the drag has stopped a moment; a drag again before then keeps it down.
+    @Test func progressiveBlursEditorMakesWayWhileTheLineIsDragged() async throws {
+        let (window, controller, session) = try await shownWindow()
+        defer { window.isHidden = true }
+        choose(filterCommand(.progressiveBlur), in: controller)
+        let editor = try await filterEditor(over: controller)
+        let canvas = try #require(views(PadCanvasView.self, in: controller.view).first)
+        let size = try #require(session.document?.size)
+        func view(_ x: CGFloat, _ y: CGFloat) -> CGPoint { session.viewport.viewPoint(from: CGPoint(x: x, y: y), documentSize: size) }
+        editor.view.layoutIfNeeded()
+        let full = editor.preferredContentSize
+        #expect(!editor.isCompact)
+
+        // A touch alone, which may be a pinch's first finger, doesn't move it; the drag does.
+        #expect(canvas.progressiveDragBegan(at: view(100, 100)))
+        editor.updatePropertiesIfNeeded()
+        #expect(!editor.isCompact)
+        canvas.progressiveDragMoved(to: view(150, 80), keys: [])
+        editor.updatePropertiesIfNeeded()
+        editor.view.layoutIfNeeded()
+        #expect(editor.isCompact)
+        #expect(editor.preferredContentSize.width < full.width && editor.preferredContentSize.height < full.height / 3)
+        #expect(views(UILabel.self, in: editor.view).contains { $0.text == "Moving the line, previewing live" && $0.alpha == 1 })
+        // One shape, the popover's: the editor's own background, cornered otherwise at this height, gives way to it.
+        #expect(editor.view.backgroundColor == .clear)
+        // Its symbol at its own proportions.
+        let icon = try #require(views(UIImageView.self, in: editor.view).first { $0.image?.isSymbolImage == true && $0.alpha == 1 && $0.superview?.alpha == 1 })
+        #expect(icon.contentMode == .scaleAspectFit)
+        // Its note whole, not cut short.
+        let note = try #require(views(UILabel.self, in: editor.view).first { $0.text == "Moving the line, previewing live" })
+        #expect(note.bounds.width >= note.intrinsicContentSize.width - 0.5)
+        #expect(abs(icon.bounds.width - icon.intrinsicContentSize.width) < 1.5 && abs(icon.bounds.height - icon.intrinsicContentSize.height) < 1.5)
+        // Cancel and OK are out of the way, and out of VoiceOver's.
+        let ok = try #require(views(UIButton.self, in: editor.view).first { $0.configuration?.title == "OK" })
+        #expect(ok.superview.map { $0.alpha == 0 && $0.accessibilityElementsHidden } == true)
+
+        // Let go and taken up again at once, it stays down.
+        canvas.progressiveDragEnded(cancelled: false)
+        editor.updatePropertiesIfNeeded()
+        #expect(canvas.progressiveDragBegan(at: view(150, 80)))
+        canvas.progressiveDragMoved(to: view(140, 70), keys: [])
+        editor.updatePropertiesIfNeeded()
+        try await Task.sleep(for: AdjustmentEditorController.compactHold + .milliseconds(200))
+        editor.updatePropertiesIfNeeded()
+        #expect(editor.isCompact)
+
+        // Let go for good, it comes back as it was.
+        canvas.progressiveDragEnded(cancelled: false)
+        editor.updatePropertiesIfNeeded()
+        #expect(editor.isCompact)
+        try await eventually { !editor.isCompact }
+        editor.view.layoutIfNeeded()
+        #expect(!editor.isCompact)
+        #expect(editor.preferredContentSize == full)
+        #expect(ok.superview?.alpha == 1 && ok.superview?.accessibilityElementsHidden == false)
+        #expect(editor.view.backgroundColor == .secondarySystemBackground)
         session.cancelFilter()
         try await eventually { controller.presentedViewController == nil }
     }
@@ -556,7 +703,8 @@ import UIKit
 
     /// Motion Blur, Add Noise, Exposure and Grain layers open the same editor as their menu commands, and OK keeps what's
     /// set as one step.
-    @Test(arguments: [AdjustmentKind.motionBlur, .addNoise, .exposure, .grain, .blackWhite, .colorBalance, .sharpen, .reduceNoise])
+    @Test(arguments: [AdjustmentKind.motionBlur, .addNoise, .exposure, .grain, .blackWhite, .colorBalance, .sharpen, .reduceNoise,
+                      .progressiveBlur])
     func adjustmentLayersAreEdited(kind: AdjustmentKind) async throws {
         let (window, controller, session) = try await shownWindow()
         defer { window.isHidden = true }

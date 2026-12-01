@@ -82,6 +82,66 @@ class AdjustmentEditorController: UIViewController {
     /// Whether OK can be pressed now: not while a slow filter's preview is worked out, or can't be.
     var canCommit: Bool { true }
 
+    // MARK: Making way for the canvas
+
+    /// The editor's drag on the canvas, as Progressive Blur's line or Hue/Saturation's targeted adjustment; the window
+    /// hands it on.
+    var editDrag: EditDrag? { didSet { if editDrag !== oldValue { setNeedsUpdateProperties() } } }
+    /// What the editor says while it makes way for its drag on the canvas, down to its title and this note that the
+    /// preview follows the drag, so the canvas it covered can be seen and reached without zooming out; nil for an editor
+    /// with no drag there. It comes back once the drag has stopped for `compactHold`.
+    var madeWayNote: String? { nil }
+    /// How long the editor waits, the drag stopped, before it comes back: a drag taken up again meanwhile keeps it down.
+    static let compactHold: Duration = .milliseconds(600)
+    /// Whether the editor is making way for the canvas now.
+    private(set) var isCompact = false
+    private var comingBack: Task<Void, Never>?
+    private let compactView = UIStackView()
+    /// The editor as it shows in full, faded while it makes way.
+    private var fullViews: [UIView] = []
+    /// How the editor's controls are held while it makes way: as tall as they were, rather than squashed into it.
+    private var fullBottom: NSLayoutConstraint?, fullHeld: NSLayoutConstraint?
+
+    /// Makes way for the canvas while the editor's drag there moves, and comes back after.
+    private func followEditDrag() {
+        if madeWayNote != nil, editDrag?.moving == true {
+            comingBack?.cancel()
+            comingBack = nil
+            setCompact(true)
+        } else if isCompact, comingBack == nil {
+            comingBack = Task { [weak self] in
+                try? await Task.sleep(for: Self.compactHold)
+                guard !Task.isCancelled, let self else { return }
+                comingBack = nil
+                setCompact(false)
+            }
+        }
+    }
+
+    private func setCompact(_ compact: Bool) {
+        guard compact != isCompact else { return }
+        isCompact = compact
+        if compact {
+            // Held as tall as they are, to fade where they are.
+            fullHeld?.constant = fullViews.last.map { $0.frame.maxY } ?? 0
+            fullBottom?.isActive = false
+            fullHeld?.isActive = true
+        } else {
+            fullHeld?.isActive = false
+            fullBottom?.isActive = true
+        }
+        for view in fullViews { view.accessibilityElementsHidden = compact }
+        compactView.accessibilityElementsHidden = !compact
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        // The popover follows the size the editor asks for, animated.
+        view.setNeedsLayout()
+        UIView.animate(withDuration: 0.25) {
+            for view in self.fullViews { view.alpha = compact ? 0 : 1 }
+            self.compactView.alpha = compact ? 1 : 0
+            self.view.backgroundColor = compact ? .clear : .secondarySystemBackground
+        }
+    }
+
     // MARK: Picking colors
 
     /// The system's color picker, over the editor while one of its colors is being picked.
@@ -172,6 +232,32 @@ class AdjustmentEditorController: UIViewController {
             view.translatesAutoresizingMaskIntoConstraints = false
             self.view.addSubview(view)
         }
+        fullViews = [heading, scroll, line, footer]
+        // What shows while the editor makes way for the canvas: its title, and that the preview follows the drag.
+        let icon = UIImageView(image: UIImage(systemName: "point.topleft.down.to.point.bottomright.curvepath"))
+        icon.tintColor = .secondaryLabel
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+        // At the symbol's own proportions, neither squashed by the stack nor stretched.
+        icon.contentMode = .scaleAspectFit
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            icon.setContentHuggingPriority(.required, for: axis)
+            icon.setContentCompressionResistancePriority(.required, for: axis)
+        }
+        let compactTitle = OptionControls.caption(titleLabel.text ?? "", color: .label)
+        compactTitle.font = .preferredFont(forTextStyle: .headline)
+        let compactText = UIStackView(arrangedSubviews: [compactTitle, OptionControls.caption(madeWayNote ?? "", color: .secondaryLabel)])
+        compactText.axis = .vertical
+        // Each line as wide as it says, the stack as wide as the longer: filled, the title's width would cut the note short.
+        compactText.alignment = .leading
+        compactText.spacing = 2
+        compactView.addArrangedSubview(icon)
+        compactView.addArrangedSubview(compactText)
+        compactView.spacing = 12
+        compactView.alignment = .center
+        compactView.alpha = 0
+        compactView.accessibilityElementsHidden = true
+        compactView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(compactView)
         body.translatesAutoresizingMaskIntoConstraints = false
         // Inside the safe area, which keeps clear of the popover's arrow where it's drawn inside the editor, as on
         // iPadOS 26.
@@ -183,10 +269,10 @@ class AdjustmentEditorController: UIViewController {
         NSLayoutConstraint.activate([
             heading.topAnchor.constraint(equalTo: guide.topAnchor, constant: 18),
             heading.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
-            heading.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
+            heading.widthAnchor.constraint(equalToConstant: Self.width),
             scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 18),
             scroll.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
+            scroll.widthAnchor.constraint(equalToConstant: Self.width),
             fits,
             body.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             body.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
@@ -196,13 +282,18 @@ class AdjustmentEditorController: UIViewController {
             body.widthAnchor.constraint(equalToConstant: Self.width),
             line.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 14),
             line.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
-            line.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
+            line.widthAnchor.constraint(equalToConstant: Self.width),
             line.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)),
             footer.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 14),
             footer.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
-            footer.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
-            footer.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -18),
+            footer.widthAnchor.constraint(equalToConstant: Self.width),
+            compactView.topAnchor.constraint(equalTo: guide.topAnchor, constant: 14),
+            compactView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
         ])
+        // Footed in the editor; held as tall as they were while it makes way, since its room is less than theirs.
+        fullBottom = footer.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -18)
+        fullHeld = footer.bottomAnchor.constraint(equalTo: view.topAnchor)
+        fullBottom?.isActive = true
     }
 
     /// How wide the editor's controls are.
@@ -215,6 +306,15 @@ class AdjustmentEditorController: UIViewController {
         func height(_ view: UIView) -> CGFloat {
             view.systemLayoutSizeFitting(CGSize(width: Self.width, height: UIView.layoutFittingCompressedSize.height),
                                          withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+        }
+        if isCompact {
+            // As wide as its note, which sets the icon beside it at its own size.
+            let compact = compactView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            // Its sides' room too, which the popover's arrow takes from beside it.
+            let size = CGSize(width: ceil(view.safeAreaInsets.left + 20 + compact.width + 20 + view.safeAreaInsets.right),
+                              height: ceil(view.safeAreaInsets.top + 14 + compact.height + 14 + view.safeAreaInsets.bottom))
+            if preferredContentSize != size { preferredContentSize = size }
+            return
         }
         let tall = view.safeAreaInsets.top + 18 + height(heading) + 18 + height(body) + 14 + 1 + 14 + height(footer) + 18
             + view.safeAreaInsets.bottom
@@ -235,6 +335,7 @@ class AdjustmentEditorController: UIViewController {
         ok.isEnabled = canCommit
         refresh()
         colorPicker.follow()
+        followEditDrag()
     }
 }
 
@@ -903,6 +1004,8 @@ final class HueSaturationEditorController: AdjustmentEditorController {
     private var hue: SliderField?, saturation: SliderField?, lightness: SliderField?
 
     init(session: EditorSession) { super.init(session: session, title: "Hue/Saturation") }
+    /// It makes way while the targeted adjustment drags on the canvas, which it may cover.
+    override var madeWayNote: String? { "Adjusting the color touched, previewing live" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private var edit: HueSaturationEdit? { session.hueSaturation }

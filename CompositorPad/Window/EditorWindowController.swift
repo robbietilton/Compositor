@@ -356,6 +356,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         }
         guard let editor = AdjustmentEditors.editor(for: session) else { return }
         editor.modalPresentationStyle = .popover
+        // An editor makes way while its drag on the canvas moves, as Progressive Blur's line.
+        editor.editDrag = tab.canvas.editDrag
         if let popover = editor.popoverPresentationController {
             popover.sourceView = layersPanel
             point(popover, for: session)
