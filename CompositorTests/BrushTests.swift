@@ -24,7 +24,7 @@ struct BrushTests {
         return (0..<4).map { Int(bytes[index + $0]) }
     }
     private func render(_ session: EditorSession) async throws -> CGImage {
-        try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
     }
     private func preview(_ stroke: BrushStroke, canvas: CGSize) throws -> CGImage {
         let context = try BrushRaster.context(width: Int(canvas.width), height: Int(canvas.height), mask: false)
@@ -189,7 +189,7 @@ struct BrushTests {
         #expect(session.isMaskSelected)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Brush-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         let reopened = try await ImageExporter.shared.render(loaded)
         #expect(try pixel(reopened.image, x: 40, y: 40)[3] == 255)
@@ -266,7 +266,7 @@ struct BrushTests {
             session.redo()
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("ExpandedBrush-\(UUID()).comp")
             defer { try? FileManager.default.removeItem(at: url) }
-            try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+            try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
             let loaded = try await ProjectStore.shared.load(from: url)
             let reopened = try await ImageExporter.shared.render(loaded)
             #expect(try pixel(reopened.image, x: 12, y: 12)[1] > 240)

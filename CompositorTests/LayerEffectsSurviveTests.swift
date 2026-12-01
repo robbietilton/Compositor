@@ -64,7 +64,7 @@ struct LayerEffectsSurviveTests {
     @Test func canvasSizeKeepsEffectsTextAndShapes() async throws {
         let (session, ids) = try textAndShape()
         let before = extras(session, ids)
-        let resized = try await CanvasResizer.shared.resize(try #require(session.projectSnapshot()),
+        let resized = try await CanvasResizer.shared.resize(try #require(try session.projectSnapshot()),
             to: CanvasSizeOptions(width: 260, height: 160, anchor: 4))
         session.applyDocumentSize(resized, actionName: "Canvas Size")
         #expect(session.document?.width == 260)
@@ -92,7 +92,7 @@ struct LayerEffectsSurviveTests {
     @Test func resolutionOnlyImageSizeKeepsEffectsTextAndShapes() async throws {
         let (session, ids) = try textAndShape()
         let before = extras(session, ids)
-        let resized = try await ImageResizer.shared.resize(try #require(session.projectSnapshot()),
+        let resized = try await ImageResizer.shared.resize(try #require(try session.projectSnapshot()),
             to: ImageSizeOptions(width: 200, height: 120, resolution: 300))
         session.applyImageSize(resized)
         #expect(session.document?.resolution == 300)
@@ -102,7 +102,7 @@ struct LayerEffectsSurviveTests {
     /// The layer's pixels are resampled, so its effects are scaled with them, as Photoshop's Scale Styles does.
     @Test func imageSizeKeepsEffectsScaledWithTheImage() async throws {
         let session = try pixelLayer()
-        let resized = try await ImageResizer.shared.resize(try #require(session.projectSnapshot()),
+        let resized = try await ImageResizer.shared.resize(try #require(try session.projectSnapshot()),
             to: ImageSizeOptions(width: 24, height: 24, resolution: 72))
         session.applyImageSize(resized)
         #expect(session.document?.width == 24)

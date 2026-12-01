@@ -15,7 +15,7 @@ struct LayerAppearanceTests {
             session.previewBlendMode(mode, for: id)
             #expect(session.displayedBlendMode(for: try #require(session.activeLayer)) == mode)
             #expect(session.activeLayer?.blendMode == .normal)
-            #expect(session.projectSnapshot()?.manifest.layers.last?.blendMode == .normal)
+            #expect((try? session.projectSnapshot())?.manifest.layers.last?.blendMode == .normal)
             #expect(!session.isModified && session.history.undoCount == count)
         }
         session.previewBlendMode(nil, for: nil)
@@ -92,17 +92,17 @@ struct LayerAppearanceTests {
                                  (.colorDodge, 1), (.colorBurn, 0.25)] {
             session.setLayerBlendMode(mode)
             #expect(try JSONDecoder().decode(LayerBlendMode.self, from: JSONEncoder().encode(mode)) == mode)
-            let raster = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+            let raster = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
             let (value, alpha) = try pixel(raster.image)
             #expect(abs(value - expected) < 0.02, "\(mode.rawValue): \(value), expected \(expected)")
             #expect(alpha == 1)
         }
         session.setLayerBlendMode(.normal)
         session.setLayerOpacity(0.5)
-        let half = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        let half = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(abs(try pixel(half.image).0 - 0.6) < 0.02)
         session.setLayerOpacity(0)
-        let hidden = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        let hidden = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(abs(try pixel(hidden.image).0 - 0.4) < 0.02)
     }
     @Test func opacityDragIsOneUndoAndKeepsSources() throws {
@@ -129,14 +129,14 @@ struct LayerAppearanceTests {
         let id = try #require(session.activeLayerID)
         session.setLayerOpacity(0.25)
         session.setLayerBlendMode(.multiply)
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let raster = try await ImageExporter.shared.render(snapshot)
         #expect(abs(try pixel(raster.image).1 - 0.25) < 0.01)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Appearance-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
-        #expect(loaded.manifest.version == ProjectManifest.current)
+        #expect(loaded.manifest.version == 23)
         let resized = try await ImageResizer.shared.resize(loaded, to: ImageSizeOptions(width: 8, height: 8, resolution: 72))
         let canvas = try await CanvasResizer.shared.resize(resized, to: CanvasSizeOptions(width: 12, height: 12))
         let record = try #require(canvas.manifest.layers.first { $0.id == id })

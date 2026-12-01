@@ -31,7 +31,7 @@ import Testing
         let session = EditorSession()
         session.createNewProject(width: 2550, height: 3300, resolution: 300)
         #expect(session.document?.resolution == 300)
-        #expect(try #require(session.projectSnapshot()).manifest.resolution == 300)
+        #expect(try #require(try session.projectSnapshot()).manifest.resolution == 300)
     }
 
     /// White and black start the canvas with a Background layer of that color, in full-size pixels; transparent with an

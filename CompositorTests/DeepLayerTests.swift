@@ -120,8 +120,8 @@ struct DeepLayerTests {
         let before = try #require(session.activeLayer?.asset?.deep)
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".comp")
         defer { try? FileManager.default.removeItem(at: project) }
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         try await ProjectStore.shared.save(snapshot, to: project)
         let loaded = try await ProjectStore.shared.load(from: project)
         let after = try #require(loaded.images[id]?.deep, "reopened as a 16-bit layer")
@@ -131,7 +131,7 @@ struct DeepLayerTests {
     @Test func sixteenBitExportKeepsThePrecision() async throws {
         let (session, url) = try await importedSession()
         defer { try? FileManager.default.removeItem(at: url) }
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let deep = try await ImageExporter.shared.render(snapshot, sixteenBit: true).image
         #expect(deep.bitsPerComponent == 16)
         #expect(Set(try row(deep)).count > 200)
@@ -155,7 +155,7 @@ struct DeepLayerTests {
     @Test func imageSizeResamplesAtSixteenBits() async throws {
         let (session, url) = try await importedSession()
         defer { try? FileManager.default.removeItem(at: url) }
-        let result = try await ImageResizer.shared.resize(try #require(session.projectSnapshot()),
+        let result = try await ImageResizer.shared.resize(try #require(try session.projectSnapshot()),
             to: ImageSizeOptions(width: Self.width * 2, height: Self.height * 2, resolution: 72))
         session.applyImageSize(result)
         let deep = try #require(session.activeLayer?.asset?.deep, "the resized layer is still 16-bit")
@@ -192,7 +192,7 @@ struct DeepLayerTests {
         #expect(Set(values[64...]).count > 150, "and the rest keeps its fine steps")
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".comp")
         defer { try? FileManager.default.removeItem(at: project) }
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: project)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: project)
         let reopened = try #require(try await ProjectStore.shared.load(from: project).images[id]?.deep)
         #expect(try row(reopened) == values, "saved whole, at 16 bits")
     }
@@ -326,7 +326,7 @@ struct DeepLayerTests {
         session.adjustmentEditingID = nil
         if clipped { session.toggleClippingMask(id) }
         #expect((session.activeLayer?.maskSourceID != nil) == clipped)
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let values = try row(try await ImageExporter.shared.render(snapshot, sixteenBit: true).image)
         #expect(Set(values).count > 150, "\(Set(values).count) distinct values")
         #expect(values.first! < 3 * 257 && values.last! > 65535 - 3 * 257)
@@ -555,7 +555,7 @@ struct DeepLayerTests {
         await session.importImages([url])
         let id = try #require(session.activeLayerID)
         let before = try peak(try #require(session.activeLayer?.asset?.deep))
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         #expect(snapshot.manifest.layers.first?.imageFile == "\(id.uuidString).exr")
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".comp")
         defer { try? FileManager.default.removeItem(at: project) }
@@ -674,7 +674,7 @@ struct DeepLayerTests {
         let (session, url, before) = try await hdrSession()
         defer { try? FileManager.default.removeItem(at: url) }
         func exported() async throws -> Float {
-            let snapshot = try #require(session.projectSnapshot())
+            let snapshot = try #require(try session.projectSnapshot())
             let raster = try await ImageExporter.shared.render(snapshot, sixteenBit: true, hdr: true)
             let data = try await ImageExporter.shared.exrData(raster)
             let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
@@ -797,9 +797,11 @@ struct DeepLayerTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".comp")
         defer { try? FileManager.default.removeItem(at: project) }
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: project)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: project)
         let manifest = project.appendingPathComponent("manifest.json")
-        let text = try String(contentsOf: manifest, encoding: .utf8).replacingOccurrences(of: "\"version\" : \(ProjectManifest.current)", with: "\"version\" : 11")
+        let savedVersion = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])["version"] as? Int
+        let text = try String(contentsOf: manifest, encoding: .utf8)
+            .replacingOccurrences(of: "\"version\" : \(savedVersion!)", with: "\"version\" : 11")
         try text.write(to: manifest, atomically: true, encoding: .utf8)
         await #expect(throws: (any Error).self) { try await ProjectStore.shared.load(from: project) }
     }

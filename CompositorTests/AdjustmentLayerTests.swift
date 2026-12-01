@@ -16,7 +16,7 @@ import Testing
         return Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: image.width*image.height*4))
     }
     func rendered(_ session: EditorSession) async throws -> [UInt8] {
-        try pixels(await ImageExporter.shared.render(#require(session.projectSnapshot())).image)
+        try pixels(await ImageExporter.shared.render(#require(try session.projectSnapshot())).image)
     }
     func add(_ kind: AdjustmentKind, to s: EditorSession) throws -> UUID {
         s.addAdjustment(kind); s.adjustmentEditingID = nil
@@ -81,7 +81,7 @@ import Testing
         s.duplicateActiveLayer(); #expect(s.activeLayer?.adjustment == value)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Adjustment-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await ProjectStore.shared.save(#require(s.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(#require(try s.projectSnapshot()), to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         #expect(loaded.manifest.layers.last?.adjustment == value)
         let restored = EditorSession(); restored.installProject(loaded, from: url)

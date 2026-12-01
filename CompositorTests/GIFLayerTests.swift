@@ -118,8 +118,8 @@ struct GIFLayerTests {
         session.setGIFFrameTiming(timing, for: id)
         let project = FileManager.default.temporaryDirectory.appendingPathComponent("GIF-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: project) }
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         try await ProjectStore.shared.save(snapshot, to: project)
         let loaded = try await ProjectStore.shared.load(from: project)
         let reopened = EditorSession()
@@ -139,7 +139,7 @@ struct GIFLayerTests {
     @Test func exportWritesEveryFrameWithItsDelay() async throws {
         let (session, _, url) = try await imported()
         defer { try? FileManager.default.removeItem(at: url) }
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let result = try await GIFExporter.shared.encode(snapshot, width: 32, height: 24, options: GIFExportOptions()) { _, _ in }
         let source = try #require(CGImageSourceCreateWithData(result.data as CFData, nil))
         #expect(CGImageSourceGetCount(source) == 4)

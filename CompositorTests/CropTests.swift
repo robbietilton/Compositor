@@ -91,7 +91,7 @@ struct CropTests {
         await session.commitCrop()
         #expect(session.document?.size == CGSize(width: 140, height: 80))
         #expect(session.document?.layers.first?.origin == CGPoint(x: 30, y: 0))
-        let output = try await ImageExporter.shared.pngData(try #require(session.projectSnapshot()))
+        let output = try await ImageExporter.shared.pngData(try #require(try session.projectSnapshot()))
         let bitmap = try #require(NSBitmapImageRep(data: output))
         #expect(bitmap.pixelsWide == 140 && bitmap.pixelsHigh == 80)
         #expect(try #require(bitmap.colorAt(x: 0, y: 0)).alphaComponent == 0)

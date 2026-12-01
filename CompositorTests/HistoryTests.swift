@@ -177,4 +177,24 @@ struct HistoryTests {
         #expect(history.undoCount == 0)
         #expect(history.retainedBytes(current: doc) == 0)
     }
+
+    @Test func anOversizedUndoKeepsItsRedo() throws {
+        func solid(_ value: CGFloat) throws -> ImportedImage {
+            let context = try BrushRaster.context(width: 128, height: 128, mask: false)
+            context.setFillColor(CGColor(gray: value, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+            let image = try #require(context.makeImage())
+            return ImportedImage(image: image, thumbnail: image, name: "Layer")
+        }
+        let history = DocumentHistory(entryLimit: 8, retainedByteLimit: 1)
+        var doc = CanvasDocument(width: 128, height: 128)
+        doc.layers = [ImageLayer(asset: try solid(0.2), origin: .zero)]
+        history.begin("Edit", document: doc, selection: doc.layers[0].id)
+        doc.layers[0].asset = try solid(0.8)
+        history.end(document: doc, selection: doc.layers[0].id)
+        #expect(history.canUndo)
+        #expect(history.undo() != nil)
+        #expect(history.canRedo)
+        #expect(history.redo() != nil)
+    }
 }

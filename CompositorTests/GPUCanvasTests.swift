@@ -818,7 +818,7 @@ import Testing
             return (0..<3).map { Int(data[y * copy.bytesPerRow + x * 4 + $0]) }
         }
         let merged = try #require(try session.renderMergedPixels()).image
-        let exported = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let exported = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         // Where the clipped layer covers the stack, and where only the stack's base does.
         for (x, y) in [(20, 20), (80, 80)] {
             #expect(try pixel(merged, x, y) == pixel(exported, x, y), "\(mode.rawValue) at \(x),\(y): Copy Merged matches export")
@@ -855,7 +855,7 @@ import Testing
             return Int(try #require(copy.data).assumingMemoryBound(to: UInt8.self)[copy.bytesPerRow * 5 + 20])
         }
         // Photoshop: 2·0.5·(1 − 0.9) + √0.5·(2·0.9 − 1) = 0.666, 170 of 255.
-        let exported = try red(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        let exported = try red(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         let merged = try red(try #require(try session.renderMergedPixels()).image)
         #expect(abs(exported - 170) <= 2 && abs(merged - 170) <= 2, "export \(exported), Copy Merged \(merged)")
     }

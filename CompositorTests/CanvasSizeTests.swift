@@ -16,7 +16,7 @@ struct CanvasSizeTests {
         transform.flipX = true
         session.previewTransform(transform)
         session.commitTransform()
-        let source = try #require(session.projectSnapshot())
+        let source = try #require(try session.projectSnapshot())
         let layer = try #require(source.manifest.layers.first)
         for delta in [5, -5] {
             for anchor in 0...8 {
@@ -62,7 +62,7 @@ struct CanvasSizeTests {
         session.createDocument(width: 4, height: 4)
         session.addBlankLayer()
         let before = try #require(session.document)
-        let input = try #require(session.projectSnapshot())
+        let input = try #require(try session.projectSnapshot())
         let red = CanvasExtensionColor(red: 1, green: 0, blue: 0)
         // Mixed shrink/expand: only left/right bands should be colored.
         let output = try await CanvasResizer.shared.resize(input,
@@ -93,7 +93,7 @@ struct CanvasSizeTests {
     @Test func transparentResizeIsAllocationFreeAndShrinkDoesNotAddFill() async throws {
         let session = EditorSession()
         session.createDocument(width: 4, height: 4)
-        let input = try #require(session.projectSnapshot())
+        let input = try #require(try session.projectSnapshot())
         let large = try await CanvasResizer.shared.resize(input, to: CanvasSizeOptions(width: 30_000, height: 30_000))
         #expect(large.images.isEmpty)
         let white = CanvasExtensionColor(red: 1, green: 1, blue: 1)

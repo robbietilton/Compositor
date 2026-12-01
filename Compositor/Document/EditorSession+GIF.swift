@@ -121,7 +121,8 @@ extension EditorSession {
         guard var animation = layer.gifAnimation, let index = selectedGIFFrameIndex(for: layer.id) else {
             return ImageLayer(id: layer.id, asset: asset, name: layer.name, isVisible: layer.isVisible,
                 transform: transform, parentID: layer.parentID, isGroup: false, opacity: layer.opacity,
-                blendMode: layer.blendMode, mask: mask, maskSourceID: layer.maskSourceID, effects: layer.effects)
+                blendMode: layer.blendMode, mask: mask, maskSourceID: layer.maskSourceID, effects: layer.effects,
+                rawDevelopment: layer.rawDevelopment)
         }
         let width = animation.geometry?.width ?? animation.source.width
         let height = animation.geometry?.height ?? animation.source.height

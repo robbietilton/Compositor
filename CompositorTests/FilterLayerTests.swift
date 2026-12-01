@@ -47,7 +47,7 @@ struct FilterLayerTests {
         session.createDocument(width: 61, height: 61)
         let image = try square()
         session.insert(ImportedImage(image: image, thumbnail: image, name: "Square"))
-        let before = try reader(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        let before = try reader(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         for kind in [AdjustmentKind.progressiveBlur, .bloomGlow, .rgbSplit] {
             session.addAdjustment(kind)
             #expect(session.adjustmentEditingID != nil)
@@ -65,7 +65,7 @@ struct FilterLayerTests {
         #expect(layers[2].adjustment?.filterLayer.bloomRadius == 10)
         #expect(layers[1].adjustment?.filterLayer.progressiveStart != nil && layers[3].adjustment?.filterLayer.rgbSplitCenter != nil)
 
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let after = try reader(try await ImageExporter.shared.render(snapshot).image)
         #expect((0..<61).contains { x in after(x, 20) != before(x, 20) } || after(30, 30) != before(30, 30), "the layers change the image")
 
@@ -109,7 +109,7 @@ struct FilterLayerTests {
             session.createDocument(width: 80, height: 60)
             let image = try scene()
             session.insert(ImportedImage(image: image, thumbnail: image, name: "Scene"))
-            let before = try reader(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+            let before = try reader(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
             session.addAdjustment(kind)
             await session.beginAdjustmentEditing(try #require(session.adjustmentEditingID))
             #expect(session.filterEdit?.kind == kind.filterKind, "\(kind) opens its filter's panel")
@@ -126,8 +126,8 @@ struct FilterLayerTests {
             case .tonalContrast: #expect(layer.filterLayer.tonal?.amount == 100)
             default: #expect(layer.filterLayer.lens?.effect == .mist && layer.filterLayer.lens?.mistStrength == 90)
             }
-            let snapshot = try #require(session.projectSnapshot())
-            #expect(snapshot.manifest.version == ProjectManifest.current)
+            let snapshot = try #require(try session.projectSnapshot())
+            #expect(snapshot.manifest.version == 23)
             let after = try reader(try await ImageExporter.shared.render(snapshot).image)
             let changed = (0..<80).contains { x in (0..<60).contains { y in after(x, y) != before(x, y) } }
             #expect(changed, "\(kind) changes the image")
@@ -226,8 +226,8 @@ struct FilterLayerTests {
         session.addAdjustment(.sharpen)
         session.adjustmentEditingID = nil
         session.updateAdjustment(try #require(session.activeLayerID), value: adjustment)
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Sharpen-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)
@@ -277,8 +277,8 @@ struct FilterLayerTests {
         session.addAdjustment(.reduceNoise)
         session.adjustmentEditingID = nil
         session.updateAdjustment(try #require(session.activeLayerID), value: adjustment)
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ReduceNoise-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)

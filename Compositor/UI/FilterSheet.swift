@@ -45,6 +45,9 @@ struct FilterSheet: View {
                 }
             case .cameraRaw:
                 CameraRawControls(session: session)
+                    .environment(\.cameraRawSliderInteraction, CameraRawSliderInteraction(
+                        onBegin: { session.beginCameraRawSliderInteraction() },
+                        onEnd: { session.endCameraRawSliderInteraction() }))
                     .frame(maxHeight: .infinity, alignment: .top)
             case .colorBalance:
                 Text("Shadows").font(.headline)
@@ -230,6 +233,9 @@ struct FilterSheet: View {
                     // The first time only: the depth model is downloading (about 2.6 MB).
                     ProgressView().controlSize(.small)
                     Text("Getting depth…").font(.callout).foregroundStyle(.secondary)
+                } else if edit?.kind == .cameraRaw, session.preparingDepth {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing the depth model…").font(.callout).foregroundStyle(.secondary)
                 } else if let edit, edit.preparing, edit.kind == .rimLight && !RimLighting.hasSubject(for: edit.hdrPreviewSource ?? edit.previewSource)
                             || edit.kind == .volumetricLight && !VolumetricLighting.hasLooked(for: edit.hdrPreviewSource ?? edit.previewSource) {
                     // Only the first preview, which finds the subject: relighting it afterwards is quick.
@@ -243,7 +249,8 @@ struct FilterSheet: View {
                 }
                 Button("OK") { Task { await session.commitFilter() } }
                     .configuredNativeShortcut(.return).buttonStyle(.borderedProminent)
-                    .disabled(edit?.kind.isAutomatic == true && (edit?.preparing == true || edit?.previewError != nil) || volumetricWaiting)
+                    .disabled(edit?.kind.isAutomatic == true && (edit?.preparing == true || edit?.previewError != nil)
+                              || volumetricWaiting || cameraRawLensBlurDepthWaiting)
             }
         }
         .onPreferenceChange(LabelWidthKey.self) { labelWidth = max(60, $0) }
@@ -388,6 +395,15 @@ struct FilterSheet: View {
     private var volumetricWaiting: Bool {
         guard let edit, edit.kind == .volumetricLight else { return false }
         return session.preparingDepth || edit.preparing && !VolumetricLighting.hasLooked(for: edit.hdrPreviewSource ?? edit.previewSource)
+    }
+
+    /// Depth Focus with a non-zero amount but no valid map yet (same spirit as volumetricWaiting).
+    private var cameraRawLensBlurDepthWaiting: Bool {
+        guard let edit, edit.kind == .cameraRaw else { return false }
+        let blur = edit.settings.cameraRaw.optics.lensBlur
+        guard blur.needsDepth else { return false }
+        if session.preparingDepth || !DepthModel.isReady { return true }
+        return edit.lensBlurDepth?.isValidForLensBlur != true
     }
 
     @ViewBuilder private var volumetricLightControls: some View {

@@ -18,7 +18,7 @@ struct ShapeToolTests {
     }
     /// The flattened document as RGBA bytes, and a reader for one pixel's red and alpha.
     private func pixels(_ session: EditorSession) async throws -> (Int, Int) -> (red: Int, alpha: Int) {
-        let image = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let image = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let context = try #require(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
             bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
@@ -185,7 +185,7 @@ struct ShapeToolTests {
         session.finishShape()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Smoothing-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         try await ProjectStore.shared.save(snapshot, to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         #expect(loaded.manifest.layers.last?.shape?.smoothing == true)
@@ -262,7 +262,7 @@ struct ShapeToolTests {
         drag(session, from: CGPoint(x: 10, y: 20), to: CGPoint(x: 90, y: 20))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("LineStyle-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         try await ProjectStore.shared.save(snapshot, to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         #expect(loaded.manifest.layers.last?.shape?.lineStyle == .dotted)
@@ -586,7 +586,7 @@ struct ShapeToolTests {
         picker.hsb = PickerHSB(PaletteColor(red: 0, green: 1, blue: 0))
         session.previewShapeColor()
         let layer = try #require(session.activeLayer)
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let saved = try #require(snapshot.images[layer.id])
         let committed = try #require(layer.asset?.image)
         #expect(saved.image === committed, "a save keeps the fill that was committed, not the preview")
@@ -617,8 +617,8 @@ struct ShapeToolTests {
         drag(session, from: CGPoint(x: 10, y: 10), to: CGPoint(x: 50, y: 40))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Stroke-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         try await ProjectStore.shared.save(snapshot, to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         let style = try #require(loaded.manifest.layers.last?.shape)

@@ -55,8 +55,8 @@ struct GuideTests {
         let horizontal = CanvasGuide(id: UUID(), axis: .horizontal, position: 12)
         session.addGuide(vertical)
         session.addGuide(horizontal)
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         #expect(snapshot.manifest.guides == [vertical, horizontal])
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Guides-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -80,7 +80,7 @@ struct GuideTests {
         session.createDocument(width: 100, height: 50)
         session.addGuide(CanvasGuide(id: UUID(), axis: .vertical, position: 20))
         session.addGuide(CanvasGuide(id: UUID(), axis: .horizontal, position: 10))
-        let source = try #require(session.projectSnapshot())
+        let source = try #require(try session.projectSnapshot())
         let expanded = try await CanvasResizer.shared.resize(source, to: CanvasSizeOptions(width: 140, height: 80, anchor: 8))
         // Anchor 8 is bottom-right: extra pixels on the left and top.
         #expect(expanded.manifest.guides?.first { $0.axis == .vertical }?.position == 60)

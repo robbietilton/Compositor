@@ -49,7 +49,14 @@ final class ProjectController {
     func exportPNG() async {
         guard session.document != nil, begin() else { return }
         defer { session.isProjectBusy = false }
-        guard let snapshot = session.projectSnapshot() else { return }
+        let snapshot: ProjectSnapshot
+        do {
+            guard let snap = try session.projectSnapshot() else { return }
+            snapshot = snap
+        } catch {
+            await showError("Couldn’t export PNG", error: error)
+            return
+        }
         guard let url = await savePanel(for: .png) else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -66,7 +73,14 @@ final class ProjectController {
     func exportLayers() async {
         guard session.document != nil, begin() else { return }
         defer { session.isProjectBusy = false }
-        guard let snapshot = session.projectSnapshot() else { return }
+        let snapshot: ProjectSnapshot
+        do {
+            guard let snap = try session.projectSnapshot() else { return }
+            snapshot = snap
+        } catch {
+            await showError("Couldn’t export layers", error: error)
+            return
+        }
         let selected = session.selectedLayerIDs.isEmpty ? Set(session.activeLayerID.map { [$0] } ?? []) : session.selectedLayerIDs
         // Top first, as the panel lists them, so the upper of two layers of the same name keeps it.
         let layers = snapshot.manifest.layers.reversed().filter { selected.contains($0.id) }
@@ -147,8 +161,8 @@ final class ProjectController {
     func exportAs() async {
         guard let window, session.document != nil, begin() else { return }
         defer { session.isProjectBusy = false }
-        guard let snapshot = session.projectSnapshot() else { return }
         do {
+            guard let snapshot = try session.projectSnapshot() else { return }
             let raster = try await ImageExporter.shared.render(snapshot)
             // With a 16-bit layer in it, a PNG can be written at 16 bits a channel too.
             let deepRaster = snapshot.images.values.contains { $0.deep != nil }
@@ -235,8 +249,9 @@ final class ProjectController {
             })
             window.beginSheet(sheet)
         }
-        guard let options, let snapshot = session.projectSnapshot() else { return }
+        guard let options else { return }
         do {
+            guard let snapshot = try session.projectSnapshot() else { return }
             let resized = try await CanvasResizer.shared.resize(snapshot, to: options)
             session.applyDocumentSize(resized, actionName: "Canvas Size", keepingZoom: true)
         } catch { await showError("Couldn’t change canvas size", error: error) }
@@ -258,8 +273,9 @@ final class ProjectController {
             })
             window.beginSheet(sheet)
         }
-        guard let options, let snapshot = session.projectSnapshot() else { return }
+        guard let options else { return }
         do {
+            guard let snapshot = try session.projectSnapshot() else { return }
             let resized = try await ImageResizer.shared.resize(snapshot, to: options)
             session.applyImageSize(resized)
         } catch { await showError("Couldn’t resize the image", error: error) }
@@ -281,8 +297,9 @@ final class ProjectController {
             })
             window.beginSheet(sheet)
         }
-        guard let options, let snapshot = session.projectSnapshot() else { return }
+        guard let options else { return }
         do {
+            guard let snapshot = try session.projectSnapshot() else { return }
             guard let resized = try await ImageTrim.trim(snapshot, options: options) else {
                 return
             }
@@ -334,7 +351,14 @@ final class ProjectController {
     /// The document as it is now, and where it goes: asks with the Save panel when it has no file yet (or Save As).
     private func prepareSave(asNew: Bool) async -> (snapshot: ProjectSnapshot, destination: URL, revision: UUID)? {
         let revision = session.history.currentRevision
-        guard let snapshot = session.projectSnapshot() else { return nil }
+        let snapshot: ProjectSnapshot
+        do {
+            guard let snap = try session.projectSnapshot() else { return nil }
+            snapshot = snap
+        } catch {
+            await showError("Couldn’t save the project", error: error)
+            return nil
+        }
         var destination = asNew ? nil : session.projectURL
         if destination == nil {
             let panel = NSSavePanel()

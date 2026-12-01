@@ -34,7 +34,7 @@ struct SelectionClipboardTests {
         return (0..<4).map { Int(bytes[index + $0]) }
     }
     private func render(_ session: EditorSession) async throws -> CGImage {
-        try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
     }
     /// Renders only one layer, to check a layer's own pixels.
     private func layerPixel(_ session: EditorSession, _ id: UUID, x: Int, y: Int) async throws -> [Int] {

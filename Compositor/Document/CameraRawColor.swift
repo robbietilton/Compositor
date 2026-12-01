@@ -164,8 +164,12 @@ nonisolated struct CameraRawMixerSettings: Equatable, Sendable {
     var points: [CameraRawPointColor] = []
 
     var adjusts: Bool {
+        adjustsFamilies || points.contains { $0.hueShift != 0 || $0.saturationShift != 0 || $0.luminanceShift != 0 }
+    }
+
+    /// The eight family sliders, not Point Color. Those fold into the measured tables.
+    var adjustsFamilies: Bool {
         hue.contains { $0 != 0 } || saturation.contains { $0 != 0 } || luminance.contains { $0 != 0 }
-            || points.contains { $0.hueShift != 0 || $0.saturationShift != 0 || $0.luminanceShift != 0 }
     }
 
     /// How much each family shares a hue, in degrees. Neighbors overlap.
@@ -269,21 +273,61 @@ nonisolated struct CameraRawGradeWheel: Equatable, Sendable {
 }
 
 nonisolated extension CameraRawSettings {
-    /// Curve, Color Mixer and Color Grading run over a composed table (or no change, when there's none yet), so they
-    /// cost a pixel nothing more than the lookup it makes already.
-    func foldingColor(into composed: [Float]?) -> [Float]? {
+    /// Curve, Color Mixer and, unless Point Color needs to run between them, Color Grading. They run over a composed
+    /// table (or no change, when there's none yet), so they cost a pixel nothing more than the lookup it makes already.
+    /// Refine Saturation is baked into that curve with the same formula as the 8-bit pass. The 8-bit pass still
+    /// evaluates it per pixel, and only calls here when Refine Saturation is zero.
+    func foldingColor(into composed: [Float]?, includeGrading: Bool = true) -> [Float]? {
         guard var table = composed ?? CameraRawTables.identity() else { return composed }
         let curve = curve.normalized
         if curve.adjusts {
             let tone = curve.toneTable(), red = curve.channelTable(curve.red), green = curve.channelTable(curve.green)
             let blue = curve.channelTable(curve.blue)
-            camera_raw_table_curves(&table, Int32(CameraRawTables.grid), tone, red, green, blue)
+            camera_raw_table_curves(&table, Int32(CameraRawTables.grid), tone, red, green, blue, curve.refineSaturation / 100)
         }
-        let stages = CameraRawTables.mixerStages(for: mixer.normalized) + CameraRawTables.gradingStages(for: grading.normalized)
+        var stages = CameraRawTables.mixerStages(for: mixer.normalized)
+        if includeGrading { stages += CameraRawTables.gradingStages(for: grading.normalized) }
         stages.withUnsafeBufferPointer {
             camera_raw_compose_onto(&table, Int32(CameraRawTables.grid), $0.baseAddress, Int32($0.count), Int32(CameraRawTables.size))
         }
         return table
+    }
+
+    /// Point Color on premultiplied 16-bit pixels. The eight family sliders stay in the composed mixer table.
+    func applyPointColor16(pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int) {
+        let mixer = mixer.normalized
+        let floats = mixer.pointFloats
+        guard !mixer.points.isEmpty else { return }
+        floats.withUnsafeBufferPointer { points in
+            adjust_camera_raw_point_color16(pixels, width, height, stride, points.baseAddress, Int32(mixer.points.count))
+        }
+    }
+
+    /// Texture and Clarity on premultiplied 16-bit pixels. Radii follow the picture's long side.
+    func applyTextureClarity16(pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int) {
+        adjust_camera_raw_texture_clarity16(pixels, width, height, stride, texture, clarity)
+    }
+
+    /// Dehaze on premultiplied 16-bit pixels. The haze estimate is taken from these pixels.
+    func applyDehaze16(pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int) {
+        adjust_camera_raw_dehaze16(pixels, width, height, stride, dehaze)
+    }
+
+    func applyGlow16(pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int, scale: Double) {
+        adjust_camera_raw_glow16(pixels, width, height, stride, glow, glowStyle.kernelValue, glowRange, glowSpread,
+                                 glowWarmth, glowDirection, glowSoftness, scale)
+    }
+
+    func applyVignette16(pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int) {
+        adjust_camera_raw_vignette16(pixels, width, height, stride, vignetteAmount, vignetteMidpoint, vignetteRoundness,
+                                     vignetteFeather, vignetteHighlights, vignetteStyle.kernelValue)
+    }
+
+    func applyGrain16(pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int,
+                      seed: UInt32, scale: Double) {
+        let units = scale > 0 ? 1 / scale : 1
+        adjust_camera_raw_grain16(pixels, width, height, stride, grainAmount, grainKernelSize, grainRoughness, seed,
+                                  0, 0, units)
     }
 
     /// Runs Curve, then Color Mixer, then Color Grading. `visualize` dims pixels outside that point color.

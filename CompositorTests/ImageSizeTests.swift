@@ -34,7 +34,7 @@ struct ImageSizeTests {
         await session.importImages([url])
         let original = try #require(session.document)
         let layer = try #require(original.layers.first)
-        let result = try await ImageResizer.shared.resize(try #require(session.projectSnapshot()),
+        let result = try await ImageResizer.shared.resize(try #require(try session.projectSnapshot()),
             to: ImageSizeOptions(width: 128, height: 96, resolution: 300, sampling: .nearest))
         session.applyImageSize(result)
         #expect(session.document?.width == 128 && session.document?.height == 96)
@@ -56,7 +56,7 @@ struct ImageSizeTests {
         let session = EditorSession()
         session.createDocument(width: 32, height: 16)
         session.addBlankLayer()
-        let before = try #require(session.projectSnapshot())
+        let before = try #require(try session.projectSnapshot())
         let resized = try await ImageResizer.shared.resize(before,
             to: ImageSizeOptions(width: 32, height: 16, resolution: 300))
         #expect(resized.manifest.layers.first?.transform == before.manifest.layers.first?.transform)
@@ -79,7 +79,7 @@ struct ImageSizeTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let session = EditorSession()
         await session.importImages([url])
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let record = try #require(snapshot.manifest.layers.first)
         var manifest = snapshot.manifest
         let transform = LayerTransform(origin: CGPoint(x: -16, y: 4), size: CGSize(width: 64, height: 32), rotation: 90)

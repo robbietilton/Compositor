@@ -47,7 +47,7 @@ struct SpotHealingTests {
         await session.finishBrush()
         #expect(session.brushError == nil && session.history.undoCount == count + 1)
         let before = try pixels(original)
-        let after = try pixels(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        let after = try pixels(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         for (x, y) in [(60, 40), (56, 36), (64, 44)] {
             let healed = after(x, y)
             #expect(healed[0] - healed[1] < 30 && (80...130).contains(healed[1]) && healed[3] == 255,
@@ -98,7 +98,7 @@ struct SpotHealingTests {
             session.beginBrush(at: center)
             session.continueBrush(at: CGPoint(x: center.x + 0.5, y: center.y))
             await session.finishBrush()
-            let after = try pixels(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+            let after = try pixels(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
             var sum = 0.0, count = 0.0
             for y in 0..<200 {
                 for x in 0..<320 {

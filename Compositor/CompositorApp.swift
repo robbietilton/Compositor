@@ -158,6 +158,14 @@ struct CompositorApp: App {
                         Divider()
                         // Print: the canvas as the chosen CMYK profile will print it, tucked in a submenu as few need it. No
                         // shortcuts (Photoshop's ⌘Y sits by ⌘U and would be hit by mistake); Search Commands finds them.
+                        Menu("RGB Proof") {
+                            ForEach(RGBProofTarget.allCases) { target in
+                                Toggle(target.label, isOn: Binding(
+                                    get: { session.rgbProofTarget == target },
+                                    set: { session.rgbProofTarget = $0 ? target : nil }))
+                                    .disabled(session.document == nil || session.document?.layers.contains { $0.asset?.isHDR == true } == true)
+                            }
+                        }
                         Menu("CMYK") {
                             Toggle("Proof Colors", isOn: Binding(get: { session.proofsColors }, set: { session.proofsColors = $0 }))
                                 .assignableShortcut("CMYK Proof Colors")
@@ -280,13 +288,23 @@ struct CompositorApp: App {
                     Button("All") {
                         if NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) { return }
                         guard session.document != nil else { return }
-                        session.selectAll()
+                        if session.meshWarpEdit != nil {
+                            session.meshWarpSelectAll()
+                        } else {
+                            session.selectAll()
+                        }
                     }
                         // Never disabled: on macOS this menu item is what binds Cmd-A to selectAll:, so
                         // switching it off takes Select All away from every text field too. With no
                         // document and nothing being edited the action simply does nothing.
                         .configuredKeyboardShortcut("a")
-                    Button("Deselect") { session.deselect() }
+                    Button("Deselect") {
+                        if session.meshWarpEdit != nil {
+                            session.meshWarpClearSelection()
+                        } else {
+                            session.deselect()
+                        }
+                    }
                         .configuredKeyboardShortcut("d").disabled(session.selection == nil || !session.canEditSelection)
                     Button("Inverse") { session.invertSelection() }
                         .configuredKeyboardShortcut("i", modifiers: [.command, .shift])

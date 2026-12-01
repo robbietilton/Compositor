@@ -108,7 +108,7 @@ struct LevelsTests {
         session.redo(); #expect(session.activeLayer?.asset?.image === committed)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Levels-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await ProjectStore.shared.save(#require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(#require(try session.projectSnapshot()), to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         let result = try await ImageExporter.shared.render(loaded)
         #expect(try bytes(result.image) == preview)

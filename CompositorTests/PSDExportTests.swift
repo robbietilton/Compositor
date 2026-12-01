@@ -57,7 +57,7 @@ struct PSDExportTests {
 
     @Test func layersFoldersMasksAndClippingComeBackFromTheFile() async throws {
         let session = try document()
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let written = try await ImageExporter.shared.psdData(snapshot)
         let parsed = try PSDReader.read(written.data)
         #expect(parsed.width == 120 && parsed.height == 80)
@@ -120,7 +120,7 @@ struct PSDExportTests {
         session.insert(asset)
         let index = try #require(session.document?.layers.firstIndex { $0.name == "Ramp" })
         session.document?.layers[index].transform = LayerTransform(origin: .zero, size: CGSize(width: 64, height: 32))
-        let written = try await ImageExporter.shared.psdData(try #require(session.projectSnapshot()))
+        let written = try await ImageExporter.shared.psdData(try #require(try session.projectSnapshot()))
         // 16 bits a channel in the header, and macOS reads it.
         #expect(written.data[22] == 0 && written.data[23] == 16)
         let source = try #require(CGImageSourceCreateWithData(written.data as CFData, nil))

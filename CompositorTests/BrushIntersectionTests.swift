@@ -101,7 +101,7 @@ struct BrushIntersectionTests {
             }
         }
         #expect(session.finishBrushImmediately())
-        try await ImageExporter.shared.exportPNG(try #require(session.projectSnapshot()),
+        try await ImageExporter.shared.exportPNG(try #require(try session.projectSnapshot()),
             to: URL(fileURLWithPath: "/tmp/compositor-brush-crossing.png"))
     }
 }

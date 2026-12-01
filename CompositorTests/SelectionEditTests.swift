@@ -23,7 +23,7 @@ struct SelectionEditTests {
         return (0..<4).map { Int(bytes[index + $0]) }
     }
     private func render(_ session: EditorSession) async throws -> CGImage {
-        try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
     }
     private let red = PaletteColor(red: 1, green: 0, blue: 0)
 

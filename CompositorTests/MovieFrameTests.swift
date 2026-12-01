@@ -13,7 +13,7 @@ struct MovieFrameTests {
         await session.importImages([url])
         let original = try #require(session.activeLayer)
         let link = try #require(original.movie)
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".comp")
         defer { try? FileManager.default.removeItem(at: file) }
         try await ProjectStore.shared.save(snapshot, to: file)

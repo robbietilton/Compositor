@@ -25,7 +25,7 @@ struct ProjectTests {
         let session = EditorSession()
         await session.importImages([try ImageImportTests().fixture(.png)])
         let url = root.appendingPathComponent("Plain.comp")
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
         let manifest = url.appendingPathComponent("manifest.json")
         var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
         for version in 1...ProjectManifest.current {
@@ -48,7 +48,7 @@ struct ProjectTests {
         let painted = try #require(context.makeImage())
         session.insert(ImportedImage(image: painted, thumbnail: painted, name: "Half"))
         let url = root.appendingPathComponent("Layout.comp")
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
         let image = try #require(try await ProjectStore.shared.load(from: url).documentLayers.first?.asset?.image)
         #expect(image.alphaInfo == .premultipliedLast && image.bitsPerPixel == 32)
         func bytes(_ image: CGImage) -> [UInt8] { Array(try! BrushRaster.copy(image).makeImage()!.dataProvider!.data! as Data) }
@@ -77,7 +77,7 @@ struct ProjectTests {
         session.renameLayer(imageID, to: "Paint & sky 🌤")
         session.toggleLayerVisibility(imageID)
         session.addBlankLayer()
-        let before = try #require(session.projectSnapshot())
+        let before = try #require(try session.projectSnapshot())
         let original = root.appendingPathComponent("Original.comp")
         let moved = root.appendingPathComponent("Moved.comp")
         try await ProjectStore.shared.save(before, to: original)
@@ -125,7 +125,7 @@ struct ProjectTests {
         #expect(session.document?.layers.first { $0.id == folder }?.opacity == 0.5)
 
         let url = root.appendingPathComponent("Dimmed.comp")
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         let saved = try #require(loaded.manifest.layers.first { $0.isGroup == true })
         #expect(saved.opacity == 0.5)
@@ -139,10 +139,10 @@ struct ProjectTests {
         let session = EditorSession()
         await session.importImages([source])
         let destination = root.appendingPathComponent("Overwrite.comp")
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: destination)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: destination)
         session.deleteActiveLayer()
         session.addBlankLayer()
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: destination)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: destination)
         let loaded = try await ProjectStore.shared.load(from: destination)
         #expect(loaded.images.isEmpty)
         #expect(loaded.manifest.layers.count == 1)
@@ -155,7 +155,7 @@ struct ProjectTests {
         let session = EditorSession()
         session.createDocument(width: 100, height: 80)
         session.addBlankLayer()
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = root.appendingPathComponent("Safe.comp")
         try await ProjectStore.shared.save(snapshot, to: url)
         let original = try Data(contentsOf: url.appendingPathComponent("manifest.json"))
@@ -183,7 +183,7 @@ struct ProjectTests {
         let session = EditorSession()
         session.createDocument(width: 100, height: 80)
         session.addBlankLayer()
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = root.appendingPathComponent("Invalid.comp")
         try await ProjectStore.shared.save(snapshot, to: url)
         let metadata = url.appendingPathComponent("manifest.json")
@@ -213,7 +213,7 @@ struct ProjectTests {
         let session = EditorSession()
         session.createDocument(width: 100, height: 80)
         session.addBlankLayer()
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = root.appendingPathComponent("Earlier.comp")
         try await ProjectStore.shared.save(snapshot, to: url)
         let metadata = url.appendingPathComponent("manifest.json")
@@ -232,7 +232,7 @@ struct ProjectTests {
         defer { try? FileManager.default.removeItem(at: source) }
         let session = EditorSession()
         await session.importImages([source])
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = root.appendingPathComponent("Missing.comp")
         try await ProjectStore.shared.save(snapshot, to: url)
         let filename = try #require(snapshot.manifest.layers.first?.imageFile)
@@ -282,7 +282,7 @@ struct ProjectTests {
 
         #expect(session.activeLayer?.effects == effects)
 
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let record = try #require(snapshot.manifest.layers.first { $0.id == id })
         #expect(record.effects == effects)
 
@@ -339,7 +339,7 @@ struct ProjectTests {
         session.document?.layers[0].transform = LayerTransform(origin: CGPoint(x: 20, y: 20), size: CGSize(width: 20, height: 20))
 
         // Before adding effects, area outside the layer is transparent
-        let unstyledSnapshot = try #require(session.projectSnapshot())
+        let unstyledSnapshot = try #require(try session.projectSnapshot())
         let unstyledRaster = try await ImageExporter.shared.render(unstyledSnapshot)
         let unstyledBitmap = NSBitmapImageRep(cgImage: unstyledRaster.image)
         #expect(try #require(unstyledBitmap.colorAt(x: 15, y: 30)).alphaComponent == 0)
@@ -350,7 +350,7 @@ struct ProjectTests {
         effects.stroke = StrokeEffect(size: 6, red: 0, green: 1, blue: 0, opacity: 1, inside: false)
         session.setEffects(effects, on: id)
 
-        let styledSnapshot = try #require(session.projectSnapshot())
+        let styledSnapshot = try #require(try session.projectSnapshot())
         #expect(styledSnapshot.manifest.layers.first?.effects != nil)
 
         let styledRaster = try await ImageExporter.shared.render(styledSnapshot)

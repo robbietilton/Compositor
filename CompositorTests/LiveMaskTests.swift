@@ -10,7 +10,7 @@ import Testing
         let id = try #require(s.activeLayerID)
         s.toggleClippingMask(id)
         for i in 0..<2 { s.document?.layers[i].transform.sampling = .nearest }
-        let result = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        let result = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(result.image) == [255,128,32,0])
         let ctx = try BrushRaster.context(width: 2, height: 2, mask: false)
         BrushRaster.draw(result.image, in: CGRect(x: 0, y: 0, width: 2, height: 2), mask: false, context: ctx)
@@ -20,7 +20,7 @@ import Testing
             #expect(bytes[i*4+1] == 0 && bytes[i*4+2] == 0)
         }
         s.document?.layers[1].opacity = 0.5
-        let translucent = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        let translucent = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(translucent.image) == [255,128,32,0])
         s.document?.layers[1].opacity = 1
         let white = try BrushRaster.context(width: 2, height: 2, mask: false)
@@ -29,7 +29,7 @@ import Testing
         s.insert(ImportedImage(image: try #require(white.makeImage()), thumbnail: try #require(white.makeImage()), name: "White"))
         let background = try #require(s.activeLayerID)
         _ = s.placeLayer(background, in: nil, atBottom: true)
-        let flattened = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        let flattened = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(flattened.image) == [255,255,255,255])
         BrushRaster.draw(flattened.image, in: CGRect(x: 0, y: 0, width: 2, height: 2), mask: false, context: ctx)
         for i in 0..<4 { #expect(bytes[i*4] == 255) }
@@ -132,7 +132,7 @@ import Testing
         s.insert(try asset([255, 255, 0, 0])); s.insert(try asset([255, 255, 255, 255], color: 0)); s.insert(try asset([255, 255, 255, 255]))
         let ids = try #require(s.document?.layers.map(\.id))
         #expect(s.linkMask(source: ids[0], target: ids[1]) && s.linkMask(source: ids[0], target: ids[2]))
-        func shown() async throws -> [UInt8] { try alpha(await ImageExporter.shared.render(#require(s.projectSnapshot())).image) }
+        func shown() async throws -> [UInt8] { try alpha(await ImageExporter.shared.render(#require(try s.projectSnapshot())).image) }
         #expect(try await shown() == [255, 255, 0, 0])
         s.toggleLayerVisibility(ids[0])
         #expect(s.document?.effectiveVisibleIDs.isDisjoint(with: ids) == true, "the base and its clipped layers are hidden")
@@ -173,16 +173,16 @@ import Testing
     }
     @Test func hiddenBlackSourceSuppliesAlphaAndRasterMasksMultiply() async throws {
         let s = try fixture()
-        var raster = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        var raster = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(raster.image) == [255,0,128,255])
         s.document?.layers[1].opacity = 0.5
-        raster = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         let a = try alpha(raster.image)
         #expect(abs(Int(a[0])-128) <= 1 && a[1] == 0 && abs(Int(a[2])-64) <= 1)
         let gray = try BrushRaster.context(width: 2, height: 2, mask: true)
         gray.setFillColor(gray: 0.5, alpha: 1); gray.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
         s.document?.layers[0].mask = LayerMask(asset: try LayerMask.asset(from: #require(gray.makeImage())))
-        raster = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(raster.image)[0] < a[0])
     }
     @Test func cyclesUndoPersistenceBakeAndDelete() async throws {
@@ -191,7 +191,7 @@ import Testing
         #expect(!s.linkMask(source: target, target: target))
         s.undo(); #expect(s.document?.layers[0].maskSourceID == nil)
         s.redo(); #expect(s.document?.layers[0].maskSourceID == source)
-        let snapshot = try #require(s.projectSnapshot())
+        let snapshot = try #require(try s.projectSnapshot())
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("LiveMask-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)
@@ -200,7 +200,7 @@ import Testing
         let before = try await ImageExporter.shared.render(loaded)
         let baked = try #require(try LiveMaskBaker.bake(loaded, target: target))
         s.finishDeletingLayer(source, baked: [target:baked])
-        let after = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        let after = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(before.image) == alpha(after.image))
         #expect(s.document?.layers[0].maskSourceID == nil)
         s.undo(); #expect(s.document?.layers.count == 2 && s.document?.layers[0].maskSourceID == source)
@@ -210,13 +210,13 @@ import Testing
     @Test func movingSourceChangesCoverageAndChainsMultiply() async throws {
         let s = try fixture()
         s.document?.layers[1].transform.origin.x += 1
-        var raster = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        var raster = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(raster.image) == [0,255,0,128])
         s.document?.layers[1].transform.origin.x -= 1
         s.insert(try asset([0,255,255,255]))
         s.document?.layers[2].isVisible = false
         #expect(s.linkMask(source: s.document!.layers[2].id, target: s.document!.layers[1].id))
-        raster = try await ImageExporter.shared.render(#require(s.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(#require(try s.projectSnapshot()))
         #expect(try alpha(raster.image) == [0,0,128,255])
     }
 }

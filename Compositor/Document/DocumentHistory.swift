@@ -25,7 +25,9 @@ final class DocumentHistory {
     let entryLimit: Int
     let retainedByteLimit: Int
 
-    init(entryLimit: Int = 100, retainedByteLimit: Int = 256 * 1024 * 1024) {
+    /// The retained-byte budget can be exceeded when the newest undo (and its redo pair) is larger than the
+    /// budget. Older entries are dropped first so that one oversized transaction stays undoable.
+    init(entryLimit: Int = 100, retainedByteLimit: Int = 512 * 1024 * 1024) {
         self.entryLimit = max(0, entryLimit)
         self.retainedByteLimit = max(0, retainedByteLimit)
         savedRevision = revision
@@ -105,7 +107,8 @@ final class DocumentHistory {
     }
 
     private static func assets(of layer: ImageLayer) -> [ImportedImage] {
-        [layer.asset, layer.mask?.asset].compactMap { $0 } + Array(layer.gifAnimation?.framePixels.values ?? [:].values)
+        [layer.asset, layer.mask?.asset, layer.correctionStack?.source ?? layer.reshape?.source].compactMap { $0 }
+            + Array(layer.gifAnimation?.framePixels.values ?? [:].values)
     }
 
     /// Bytes retained only by history, excluding images in the live document.
@@ -143,10 +146,24 @@ final class DocumentHistory {
     }
 
     private func trim(current: CanvasDocument?) {
-        while past.count + future.count > entryLimit || retainedBytes(current: current) > retainedByteLimit {
-            if !past.isEmpty { past.removeFirst() }
+        while past.count + future.count > entryLimit {
+            if past.count > 1 { past.removeFirst() }
             else if !future.isEmpty { future.removeFirst() }
             else { break }
+        }
+        while retainedBytes(current: current) > retainedByteLimit {
+            if retainedByteLimit == 0 {
+                if !past.isEmpty { past.removeFirst() }
+                else if !future.isEmpty { future.removeFirst() }
+                else { break }
+            } else if past.count > 1 {
+                past.removeFirst()
+            } else if future.count > 1 {
+                future.removeFirst()
+            } else {
+                // The newest undo and its matching redo may each exceed the budget.
+                break
+            }
         }
     }
 }

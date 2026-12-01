@@ -17,6 +17,14 @@ long wand_mask(const uint8_t *rgba, size_t width, size_t height, size_t stride,
 long color_range_mask(const uint8_t *rgba, size_t width, size_t height, size_t stride,
                       const uint8_t *include, int includeCount, const uint8_t *exclude, int excludeCount,
                       int fuzziness, int invert, uint8_t *mask);
+// 16-bit premultiplied RGBA sibling of `color_range_mask` (UInt16 channels, straight include colors still 0…255).
+long color_range_mask16(const uint16_t *rgba, size_t width, size_t height, size_t stride,
+                        const uint8_t *include, int includeCount, const uint8_t *exclude, int excludeCount,
+                        int fuzziness, int invert, uint8_t *mask);
+// Half-float premultiplied extended sRGB. Include/exclude colors are straight sRGB bytes.
+long color_range_mask_half(const uint16_t *rgba, size_t width, size_t height, size_t stride,
+                           const uint8_t *include, int includeCount, const uint8_t *exclude, int excludeCount,
+                           int fuzziness, int invert, uint8_t *mask);
 // Outline of the nonzero pixels of `mask`, along pixel edges, as closed loops of corner points
 // (x, y pairs in pixel-edge coordinates). Outer boundaries run clockwise and holes
 // counterclockwise in top-left coordinates, so the winding rule fills exactly those pixels.

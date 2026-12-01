@@ -56,9 +56,10 @@ struct CameraRawDetailControls: View {
                                 assignDetail(key, stepped, maskingPreview: maskingPreview)
                             },
                             onReset: { assignDetail(key, reset, maskingPreview: false) })
-            TextField(title, value: Binding(get: { raw.detail[keyPath: key] }, set: { assignDetail(key, $0, maskingPreview: false) }),
-                      format: .number.precision(.fractionLength(0...decimals)))
-                .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+            CameraRawNumberField(title: title, value: raw.detail[keyPath: key], range: range, decimals: decimals,
+                                 help: help, inputs: session.filterEdit?.numericInputs) {
+                assignDetail(key, $0, maskingPreview: false)
+            }
         }
     }
 
@@ -92,15 +93,15 @@ struct CameraRawOpticsControls: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Remove Chromatic Aberration", isOn: binding(\.removeChromaticAberration))
                 .help("Pulls red and blue fringes apart toward the center to reduce color edging.")
-            Toggle("Enable Lens Profile Corrections", isOn: binding(\.enableLensProfile))
-                .help("Applies generic profile strength when camera metadata is not available.")
+            Toggle("Generic Lens Correction", isOn: binding(\.enableLensProfile))
+                .help("Applies a generic distortion and vignetting correction. This is not a camera-specific lens profile.")
             if raw.optics.enableLensProfile {
-                Text("No lens metadata on this layer. Profile sliders set generic correction strength.")
+                Text("Applies a generic distortion and vignetting correction. This is not a camera-specific lens profile.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 opticsSlider("Distortion", \.profileDistortion, range: CameraRawOpticsSettings.unitRange, reset: 100,
-                             help: "How much of the profile distortion correction is applied.")
+                             help: "How much of the generic distortion correction is applied.")
                 opticsSlider("Vignetting", \.profileVignetting, range: CameraRawOpticsSettings.unitRange, reset: 100,
-                             help: "How much of the profile vignetting correction is applied.")
+                             help: "How much of the generic vignetting correction is applied.")
             }
             Text("Manual").font(.subheadline)
             opticsSlider("Distortion", \.distortion, range: CameraRawOpticsSettings.toneRange, reset: 0,
@@ -134,6 +135,163 @@ struct CameraRawOpticsControls: View {
                          help: "Brightens or darkens the corners to counter lens falloff.")
             opticsSlider("Midpoint", \.vignetteMidpoint, range: CameraRawOpticsSettings.unitRange, reset: 50,
                          help: "Moves the vignette correction inward or outward.")
+            Text("Lens Blur").font(.subheadline)
+                .padding(.top, 2)
+            lensBlurControls
+            Text("Lens Profile").font(.subheadline)
+                .padding(.top, 2)
+            CameraRawLensProfileControls(session: session)
+        }
+    }
+
+    /// Optics › Lens Blur. New controls only; every control above keeps its place.
+    private var lensBlurControls: some View {
+        let blur = raw.optics.lensBlur
+        let depthReady = DepthModel.isReady
+        return VStack(alignment: .leading, spacing: 8) {
+            lensBlurSlider("Amount", \.amount, range: CameraRawLensBlurSettings.unitRange, reset: 0,
+                           help: "Blurs outside the focus region in the aperture's own shape. Zero leaves the picture alone.")
+            Picker("Focus", selection: Binding(get: { blur.focusMode },
+                                               set: { value in setFocusMode(value) })) {
+                ForEach(CameraRawLensBlurFocusMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .help("Focus Region keeps a circle sharp around one point. Depth Focus sharpens one depth and blurs everything in front of or behind it, using the picture's own depth estimate.")
+            .accessibilityIdentifier("lensBlurFocusModePicker")
+            Picker("Aperture", selection: Binding(get: { blur.aperture },
+                                                  set: { value in update { $0.cameraRaw.optics.lensBlur.aperture = value } })) {
+                ForEach(BokehShape.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .help("The shape out-of-focus lights open into: Round, Hexagon, an anamorphic Oval, or Cat's Eye toward the edges.")
+            if blur.focusMode == .depthFocus {
+                depthFocusControls(blur: blur, depthReady: depthReady)
+            } else {
+                Group {
+                    lensBlurSlider("Focus Range", \.focusRange, range: CameraRawLensBlurSettings.unitRange, reset: 35,
+                                   help: "How wide the sharp region is. 100 keeps the whole frame sharp.")
+                    lensBlurSlider("Falloff", \.falloff, range: CameraRawLensBlurSettings.unitRange, reset: 40,
+                                   help: "How gradually the sharp region gives way to the blur.")
+                    lensBlurSlider("Highlights", \.highlights, range: CameraRawLensBlurSettings.unitRange, reset: 50,
+                                   help: "Gathers more of each disc's light at its rim, as fast lenses draw it.")
+                }
+                .opacity(blur.amount > 0 ? 1 : 0.45)
+                .disabled(blur.amount <= 0)
+                HStack(spacing: 10) {
+                    Button {
+                        session.filterEdit?.movesCameraRawLensBlurFocus.toggle()
+                        session.brushRevision += 1
+                    } label: {
+                        Label("Move Focus", systemImage: "scope")
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(session.filterEdit?.movesCameraRawLensBlurFocus == true ? Color.accentColor : Color.secondary)
+                    .help("Click or drag on the preview to move the sharp region.")
+                    .accessibilityLabel("Move Focus Region")
+                    Spacer(minLength: 0)
+                }
+                .opacity(blur.amount > 0 ? 1 : 0.45)
+                .disabled(blur.amount <= 0)
+            }
+            Text(CameraRawLensBlur.drawsApertures
+                 ? "Out-of-focus light is drawn as the aperture's own discs."
+                 : "This Mac has no Metal device, so a Gaussian blur stands in for the aperture's discs.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Lens Blur › Depth Focus: the focal depth, its band, and whether an estimate is available.
+    @ViewBuilder private func depthFocusControls(blur: CameraRawLensBlurSettings, depthReady: Bool) -> some View {
+        Group {
+            lensBlurSlider("Focal Depth", \.depthFocalDistance, range: CameraRawLensBlurSettings.unitRange, reset: 50,
+                           help: "Which depth stays sharp, from the frame's farthest (0) to its nearest (100). A relative estimate, not a distance in meters.")
+            lensBlurSlider("Depth Range", \.depthRange, range: CameraRawLensBlurSettings.unitRange, reset: 25,
+                           help: "How much depth either side of the focal distance stays sharp.")
+            lensBlurSlider("Falloff", \.falloff, range: CameraRawLensBlurSettings.unitRange, reset: 40,
+                           help: "How gradually the sharp band gives way to the blur.")
+            lensBlurSlider("Highlights", \.highlights, range: CameraRawLensBlurSettings.unitRange, reset: 50,
+                           help: "Gathers more of each disc's light at its rim, as fast lenses draw it.")
+        }
+        .opacity(blur.amount > 0 && depthReady ? 1 : 0.45)
+        .disabled(blur.amount <= 0 || !depthReady)
+        HStack(spacing: 10) {
+            Button {
+                session.selectCameraRawLensBlurDepthFocus()
+            } label: {
+                Label("Set Focus", systemImage: "scope")
+            }
+            .buttonStyle(.borderless)
+            .tint(session.filterEdit?.picksCameraRawLensBlurDepth == true ? Color.accentColor : Color.secondary)
+            .help("Click on the preview to put the sharp band at that point's depth.")
+            .accessibilityLabel("Set Depth Focus")
+            .disabled(!depthReady)
+            Toggle("Show Depth", isOn: Binding(
+                get: { session.filterEdit?.visualizesLensBlurDepth == true },
+                set: { shown in
+                    session.filterEdit?.visualizesLensBlurDepth = shown
+                    if let edit = session.filterEdit { session.updateFilter(edit.settings, preview: edit.preview) }
+                }))
+            .toggleStyle(.button)
+            .help("Shows the depth estimate Depth Focus reads, from far (dark) to near (light). Preview only.")
+            .accessibilityIdentifier("lensBlurShowDepth")
+            Spacer(minLength: 0)
+        }
+        .opacity(blur.amount > 0 ? 1 : 0.45)
+        .disabled(blur.amount <= 0)
+        depthStatus(depthReady: depthReady)
+    }
+
+    /// Depth Focus's model status: never a silent claim that a radial blur is depth-aware.
+    @ViewBuilder private func depthStatus(depthReady: Bool) -> some View {
+        if depthReady {
+            Text("Depth Focus reads this picture's own depth estimate. It is relative: 0 is farthest and 100 nearest, "
+                 + "not a measured distance.")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else if session.preparingDepth {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Preparing the depth model…").font(.caption2).foregroundStyle(.secondary)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Depth Focus needs the depth model, which is not installed. Preparing it downloads about 3 MB "
+                     + "once, then it is kept on this Mac. Until then the picture keeps its own pixels.")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Prepare Depth Model") {
+                    Task { await session.prepareCameraRawLensBlurDepth() }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .accessibilityIdentifier("lensBlurPrepareDepthModel")
+                .help("Downloads and installs the depth model now. Nothing is downloaded until you press this.")
+            }
+        }
+    }
+
+    private func setFocusMode(_ mode: CameraRawLensBlurFocusMode) {
+        update { settings in
+            settings.cameraRaw.optics.lensBlur.focusMode = mode
+        }
+        // Depth Focus needs one estimate, and a render made without it would look like a radial blur that does nothing.
+        if mode == .depthFocus, DepthModel.isReady {
+            Task { await session.prepareCameraRawLensBlurDepth() }
+        }
+    }
+
+    private func lensBlurSlider(_ title: String, _ key: WritableKeyPath<CameraRawLensBlurSettings, Double>,
+                                range: ClosedRange<Double>, reset: Double, help: String) -> some View {
+        let value = raw.optics.lensBlur[keyPath: key]
+        return HStack(spacing: 10) {
+            Text(title).frame(minWidth: CameraRawControls.labelWidth, alignment: .leading).help(help)
+            CameraRawSlider(value: value, range: range, track: .plain, help: help,
+                            onChange: { rawValue in
+                                update { $0.cameraRaw.optics.lensBlur[keyPath: key] = rawValue.rounded() }
+                            },
+                            onReset: { update { $0.cameraRaw.optics.lensBlur[keyPath: key] = reset } })
+            CameraRawNumberField(title: title, value: raw.optics.lensBlur[keyPath: key], range: range, decimals: 0,
+                                 help: help, inputs: session.filterEdit?.numericInputs) { newValue in
+                update { $0.cameraRaw.optics.lensBlur[keyPath: key] = newValue }
+            }
         }
     }
 
@@ -155,9 +313,10 @@ struct CameraRawOpticsControls: View {
                                 update { $0.cameraRaw.optics[keyPath: key] = stepped }
                             },
                             onReset: { update { $0.cameraRaw.optics[keyPath: key] = reset } })
-            TextField(title, value: Binding(get: { raw.optics[keyPath: key] }, set: { newValue in update { $0.cameraRaw.optics[keyPath: key] = newValue } }),
-                      format: .number.precision(.fractionLength(0)))
-                .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+            CameraRawNumberField(title: title, value: raw.optics[keyPath: key], range: range, decimals: 0,
+                                 help: help, inputs: session.filterEdit?.numericInputs) { newValue in
+                update { $0.cameraRaw.optics[keyPath: key] = newValue }
+            }
         }
     }
 

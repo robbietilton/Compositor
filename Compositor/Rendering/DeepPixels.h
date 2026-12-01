@@ -52,6 +52,14 @@ void deep_cube_apply(uint16_t *pixels, size_t stride, size_t width, size_t heigh
 // above 1 where it holds light brighter than white (an HDR image).
 float deep_half_peak(const uint16_t *pixels, size_t stride, size_t width, size_t height);
 
+/// IEEE binary16 sample ↔ float32 conversion (native-endian half in a uint16 slot).
+float deep_half_float(uint16_t half);
+uint16_t deep_float_half(float value);
+
+/// Extended sRGB transfer (encoded value may exceed 1 or fall below 0).
+float deep_extended_linear(float encoded);
+float deep_extended_encoded(float linear);
+
 // HDR layers (half floats in extended sRGB, premultiplied, native-endian, 4 a pixel) through 8-bit operations: each
 // pixel brighter than white is divided by its brightest channel, into the 16-bit layout, so its color fits within white
 // with its hue; `scales` keeps each pixel's divisor (1 for the rest), `width` a row. The operation runs as on any
@@ -74,4 +82,10 @@ void deep_restore_alpha_hdr(uint16_t *rgba, size_t stride, const float *alpha, s
 // `deep_take_painted` for an HDR layer's half floats.
 void deep_take_painted_hdr(uint16_t *hdr, size_t hdrStride, const uint8_t *painted, const uint8_t *base, size_t stride,
                            size_t width, size_t height);
+
+// HDR half floats (extended sRGB, premultiplied) to 16-bit sRGB premultiplied for SDR export. With `clip` false, linear
+// luminance above 1 is brought in with a shoulder while hue is kept (each pixel scaled so its luminance follows the
+// shoulder). With `clip` true, linear channels are hard-clipped to white, as the on-screen 8-bit copy.
+void deep_hdr_tone_map_sdr(const uint16_t *hdr, size_t hdrStride, uint16_t *out, size_t outStride, size_t width,
+                           size_t height, int clip);
 #endif

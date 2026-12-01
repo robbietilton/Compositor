@@ -113,11 +113,12 @@ extension EditorSession {
         alert.addButton(withTitle: "Remove Links and Delete")
         let response = alert.runModal()
         if response == .alertThirdButtonReturn { finishDeletingLayers(ids, baked: [:]); return true }
-        guard response == .alertFirstButtonReturn, let snapshot = projectSnapshot() else { return true }
+        guard response == .alertFirstButtonReturn else { return true }
         isProjectBusy = true
         Task {
             defer { isProjectBusy = false }
             do {
+                guard let snapshot = try projectSnapshot() else { return }
                 let baked = try await Task.detached(priority: .userInitiated) {
                     var result: [UUID: ImportedImage] = [:]
                     for target in targets { result[target] = try LiveMaskBaker.bake(snapshot, target: target) }

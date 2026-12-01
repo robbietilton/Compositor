@@ -50,7 +50,7 @@ struct BrushPerformanceTests {
             frameTimes.sort()
             print("BRUSH BENCH diameter=\(diameter) opaque=\(opaque) frame median=\(frameTimes[frameTimes.count/2]) p95=\(frameTimes[Int(Double(frameTimes.count)*0.95)]) max=\(frameTimes.last!)ms")
             if diameter == 800, opaque {
-                try await ImageExporter.shared.exportPNG(try #require(session.projectSnapshot()),
+                try await ImageExporter.shared.exportPNG(try #require(try session.projectSnapshot()),
                     to: URL(fileURLWithPath: "/tmp/compositor-brush-benchmark.png"))
             }
             window.orderOut(nil)

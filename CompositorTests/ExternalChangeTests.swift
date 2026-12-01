@@ -20,7 +20,7 @@ struct ExternalChangeTests {
         session.renameLayer(try #require(session.activeLayerID), to: "Base")
         session.addBlankLayer()
         let url = root.appendingPathComponent("Watched.comp")
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
         return url
     }
 

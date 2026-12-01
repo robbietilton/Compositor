@@ -241,11 +241,11 @@ extension EditorSession {
         if CropGeometry.valid(next) { cropRect = next }
     }
     func commitCrop() async {
-        guard canStartProjectOperation, let rect = cropRect, CropGeometry.valid(rect),
-              let snapshot = projectSnapshot() else { return }
+        guard canStartProjectOperation, let rect = cropRect, CropGeometry.valid(rect) else { return }
         isProjectBusy = true
         defer { isProjectBusy = false }
         do {
+            guard let snapshot = try projectSnapshot() else { return }
             let result = try await CanvasResizer.shared.resize(snapshot,
                 to: CanvasSizeOptions(width: Int(rect.width), height: Int(rect.height),
                     contentOffset: CGPoint(x: -rect.minX, y: -rect.minY)))

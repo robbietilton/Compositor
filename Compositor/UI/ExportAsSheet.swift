@@ -62,6 +62,8 @@ struct ExportAsSheet: View {
         var sixteenBit: Bool
         /// In this CMYK profile's inks, for print (JPEG, TIFF and PDF); nil for RGB.
         var cmyk: CMYKProfile?
+        /// 8-bit RGB exports only; sRGB preserves the previous default.
+        var rgbProfile: ExportRGBProfile
         /// Channel Pack's sources; empty for the other formats.
         var channels: [ChannelPack.Source] = []
     }
@@ -74,16 +76,22 @@ struct ExportAsSheet: View {
     }
     private var settings: Settings {
         Settings(format: format, options: options, gifOptions: gifOptions, width: width, height: height, sixteenBit: sixteenBit && format == .png && deepRaster != nil,
-                 cmyk: cmyk && takesCMYK ? profile : nil, channels: format == .channelPack ? channels : [])
+                 cmyk: cmyk && takesCMYK ? profile : nil, rgbProfile: rgbProfile,
+                 channels: format == .channelPack ? channels : [])
     }
     /// The formats that can be written in a printer's inks.
     private var takesCMYK: Bool { format == .jpeg || format == .tiff || format == .pdf }
+    private var takesRGBProfile: Bool {
+        (format == .jpeg || format == .png || format == .tiff) && !cmyk && format != .exr
+            && (format != .jpeg || !sixteenBit)
+    }
     /// CMYK for print: off each time, as most exports are for screens.
     @State private var cmyk = false
     /// The CMYK profile, as View › CMYK › Profile sets it.
     private var profile: CMYKProfile? { session.proofProfile ?? CMYK.chosen }
     /// A PNG at 16 bits a channel: off by default, it's about twice the size.
     @State private var sixteenBit = false
+    @State private var rgbProfile: ExportRGBProfile = .sRGB
     @State private var result: Encoded?
     @State private var error: String?
     @State private var gifProgress: (completed: Int, total: Int)?
@@ -206,6 +214,19 @@ struct ExportAsSheet: View {
                         }
                     }
                 }
+                if takesRGBProfile {
+                    GridRow {
+                        Text("Profile")
+                        Picker("RGB profile", selection: $rgbProfile) {
+                            Text("sRGB").tag(ExportRGBProfile.sRGB)
+                            Text("Display P3").tag(ExportRGBProfile.displayP3)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 280)
+                        .help("Converts pixels into the chosen RGB color space before encoding")
+                    }
+                }
                 if format == .channelPack {
                     ForEach(Array(ChannelPack.Channel.allCases.enumerated()), id: \.offset) { index, channel in
                         GridRow {
@@ -254,7 +275,8 @@ struct ExportAsSheet: View {
                      : format == .channelPack ? "Each channel from a layer, read as grayscale · PNG"
                      : format == .gif ? "Up to 256 colors · sRGB" : format == .exr ? "Brighter than white kept · Transparency kept"
                      : takesCMYK && cmyk ? "CMYK – \(profile?.name ?? "No profile")"
-                     : format == .png || format == .tiff ? "Transparency kept · sRGB" : "sRGB")
+                     : format == .png || format == .tiff ? (takesRGBProfile && rgbProfile == .displayP3 ? "Transparency kept · Display P3" : "Transparency kept · sRGB")
+                     : takesRGBProfile && rgbProfile == .displayP3 ? "Display P3" : "sRGB")
                     .foregroundStyle(.secondary)
                 Spacer()
                 if isReady, let result {
@@ -323,7 +345,14 @@ struct ExportAsSheet: View {
                     return
                 }
                 let source = requested.format == .exr ? hdrRaster ?? raster : requested.sixteenBit ? deepRaster ?? raster : raster
-                let sized = try await ImageExporter.shared.resized(source, width: requested.width, height: requested.height)
+                var sized = try await ImageExporter.shared.resized(source, width: requested.width, height: requested.height)
+                if requested.cmyk == nil, requested.rgbProfile != .sRGB,
+                   requested.format == .jpeg || requested.format == .png || requested.format == .tiff {
+                    let matte = CGColor(srgbRed: requested.options.red, green: requested.options.green,
+                                        blue: requested.options.blue, alpha: 1)
+                    let converted = try await ImageExporter.shared.convertRGB(sized.image, to: requested.rgbProfile, over: matte)
+                    sized = ExportRaster(image: converted, resolution: sized.resolution)
+                }
                 let data: Data, preview: CGImage
                 switch requested.format {
                 case .jpeg:

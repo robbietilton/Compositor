@@ -23,7 +23,7 @@ struct GradientTests {
         return (0..<4).map { Int(bytes[index + $0]) }
     }
     private func render(_ session: EditorSession) async throws -> CGImage {
-        try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
     }
     private func drag(_ session: EditorSession, from start: CGPoint, to end: CGPoint) {
         session.beginGradient(at: start)

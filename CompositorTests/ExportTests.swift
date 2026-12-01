@@ -21,6 +21,67 @@ struct ExportTests {
             activeLayerID: id, layers: [record]), images: [id: ImportedImage(image: image, thumbnail: image, name: "Red")])
     }
 
+    @Test func displayP316BitPreservesSubEightBitSteps() async throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: 2, height: 1, bitsPerComponent: 16, bytesPerRow: 16,
+                                             space: space,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                                 | CGBitmapInfo.byteOrder16Little.rawValue))
+        let data = context.data!.assumingMemoryBound(to: UInt16.self)
+        let low: UInt16 = 32768
+        let high: UInt16 = 32896
+        for pixel in 0..<2 {
+            let v = pixel == 0 ? low : high
+            let o = pixel * 4
+            data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = 65535
+        }
+        let image = try #require(context.makeImage())
+        let converted = try await ImageExporter.shared.convertRGB(image, to: .displayP3, over: CGColor(gray: 1, alpha: 1))
+        #expect(converted.bitsPerComponent == 16)
+        let canon = try DeepLayer.canonical(converted)
+        let out = canon.data!.assumingMemoryBound(to: UInt16.self)
+        #expect(out[0] != out[4], "adjacent sub-8-bit source levels stay distinct after 16-bit Display P3 export")
+    }
+
+    @Test func displayP316BitExportConversionUsesDisplayP3Space() async throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 16, bytesPerRow: 16,
+                                             space: space,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                                 | CGBitmapInfo.byteOrder16Little.rawValue))
+        let white: UInt16 = 65535
+        let data = context.data!.assumingMemoryBound(to: UInt16.self)
+        for i in 0..<4 {
+            let o = i * 4
+            data[o] = 52428; data[o + 1] = 13107; data[o + 2] = 39321; data[o + 3] = white
+        }
+        let image = try #require(context.makeImage())
+        let matte = CGColor(gray: 1, alpha: 1)
+        let converted = try await ImageExporter.shared.convertRGB(image, to: .displayP3, over: matte)
+        #expect(converted.bitsPerComponent == 16)
+        #expect(converted.colorSpace?.name == CGColorSpace.displayP3)
+    }
+
+    @Test func displayP3ExportConversionUsesDisplayP3Space() async throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.2, green: 0.8, blue: 0.3, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let image = try #require(context.makeImage())
+        let matte = CGColor(gray: 1, alpha: 1)
+        let converted = try await ImageExporter.shared.convertRGB(image, to: .displayP3, over: matte)
+        #expect(converted.colorSpace?.name == CGColorSpace.displayP3)
+        let reference = NSBitmapImageRep(cgImage: image)
+        let result = NSBitmapImageRep(cgImage: converted)
+        let before = try #require(reference.colorAt(x: 0, y: 0))
+        let after = try #require(result.colorAt(x: 0, y: 0))
+        let delta = abs(before.greenComponent - after.greenComponent)
+            + abs(before.redComponent - after.redComponent)
+            + abs(before.blueComponent - after.blueComponent)
+        #expect(delta > 0.01)
+    }
+
     @Test func pngPreservesDimensionsAlphaOrientationAndTransforms() async throws {
         for (rotation, flip, redX, redY, clearX, clearY) in [
             (CGFloat(0), false, 1, 1, 4, 1), (0, true, 4, 1, 1, 1), (90, false, 1, 1, 1, 4)

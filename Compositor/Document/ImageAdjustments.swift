@@ -11,6 +11,26 @@ nonisolated enum ImageAdjustmentPixels {
         guard let result = context.makeImage() else { throw ExportError.render }
         return result
     }
+
+    /// Runs a kernel on canonical 16-bit premultiplied sRGB pixels, matching `DeepLayer`'s layout.
+    static func runSixteen(_ deep: CGImage, _ body: (UnsafeMutablePointer<UInt16>, Int, Int, Int) -> Void) throws -> CGImage {
+        let context = try DeepLayer.canonical(deep)
+        let width = deep.width, height = deep.height
+        guard let data = context.data else { throw ExportError.render }
+        body(data.assumingMemoryBound(to: UInt16.self), width, height, context.bytesPerRow)
+        guard let result = context.makeImage() else { throw ExportError.render }
+        return result
+    }
+
+    /// Runs a kernel on HDR half-float premultiplied extended sRGB pixels in `DeepLayer`'s layout.
+    static func runHDR(_ deep: CGImage, _ body: (UnsafeMutablePointer<UInt16>, Int, Int, Int) -> Void) throws -> CGImage {
+        let context = try DeepLayer.hdr(deep)
+        let width = deep.width, height = deep.height
+        guard let data = context.data else { throw ExportError.render }
+        body(data.assumingMemoryBound(to: UInt16.self), width, height, context.bytesPerRow)
+        guard let result = context.makeImage() else { throw ExportError.render }
+        return result
+    }
     static func clamp(_ value: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
         value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
     }

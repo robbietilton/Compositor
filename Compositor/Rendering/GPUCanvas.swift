@@ -367,18 +367,40 @@ import QuartzCore
     /// `dither`: the frame has tones between the drawable's 8-bit levels (a 16-bit or HDR layer's), rounded with a fine
     /// noise rather than straight, so a gentle gradient doesn't band on screen. The noise is under half a level, so
     /// tones already on a level (everything 8-bit) round to themselves exactly as before.
-    func present(_ image: CIImage, in layer: CAMetalLayer, dither: Bool = false) {
+    func present(_ image: CIImage, in layer: CAMetalLayer, dither: Bool = false, hdr: Bool = false,
+                 screen: NSScreen? = nil) {
         guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return }
+        let displayScreen = screen ?? NSScreen.main
+        if hdr, let screen = displayScreen,
+           screen.maximumExtendedDynamicRangeColorComponentValue > 1.001 {
+            layer.pixelFormat = .rgba16Float
+            layer.colorspace = DeepLayer.hdrSpace
+            layer.wantsExtendedDynamicRangeContent = true
+        } else if layer.pixelFormat != .bgra8Unorm {
+            layer.pixelFormat = .bgra8Unorm
+            layer.colorspace = space
+            layer.wantsExtendedDynamicRangeContent = false
+        }
         let size = layer.drawableSize
-        let image = dither ? Self.dithered(image) : image
+        let image = dither && !hdr ? Self.dithered(image) : image
         // Core Image writes a texture that can be rendered to bottom row first (a plain one, top row first), so the
         // frame is turned over to land top row first.
         let upright = drawable.texture.usage.contains(.renderTarget)
             ? image.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)) : image
+        let outputSpace = hdr && layer.pixelFormat == .rgba16Float ? DeepLayer.hdrSpace : space
         context.render(upright, to: drawable.texture, commandBuffer: buffer,
-                       bounds: CGRect(x: 0, y: 0, width: size.width, height: size.height), colorSpace: space)
+                       bounds: CGRect(x: 0, y: 0, width: size.width, height: size.height), colorSpace: outputSpace)
         buffer.commit()
         buffer.waitUntilScheduled()
+        let benchPresent = CameraRawBenchmarkCorrelation.enabled
+        let presentStarted = benchPresent ? CFAbsoluteTimeGetCurrent() : 0
+        let benchPair = benchPresent ? CameraRawBenchmarkCorrelation.pendingForDrawable(presentStarted: presentStarted) : (0, -1.0)
+        if benchPresent {
+            drawable.addPresentedHandler { _ in
+                fputs(String(format: "[BENCH] drawable_present_ms %.2f request %llu worker_to_present_ms %.2f\n",
+                             (CFAbsoluteTimeGetCurrent() - presentStarted) * 1000, benchPair.0, benchPair.1), stderr)
+            }
+        }
         drawable.present()
         endFrame()
     }

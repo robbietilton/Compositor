@@ -234,6 +234,11 @@ nonisolated struct FilterJob: @unchecked Sendable {
     var noiseOrigin: CGPoint = .zero
     /// A 16-bit layer's pixels, for a filter that works in Core Image (`FilterKind.runsAtSixteenBits`): rendered at 16 bits.
     var sixteenBit = false
+    /// Canonical 16-bit pixels for Camera Raw when the native table grade path is eligible.
+    var deepGradeSource: CGImage? = nil
+    /// Width and height of the 16-bit grade buffer for this request. Used so an older resolution cannot present.
+    var gradePixelWidth = 0
+    var gradePixelHeight = 0
     /// Camera Raw's Option-drag clipping view. Preview only; committing leaves this nil.
     var cameraRawClipping: CameraRawClipping? = nil
     /// Persistent histogram clipping indicators. Preview only; committing leaves these off.
@@ -247,6 +252,32 @@ nonisolated struct FilterJob: @unchecked Sendable {
     var visualizesPointColor = -1
     /// Option-drag on Sharpening Masking. Preview only.
     var showsSharpenMask = false
+    /// What the calibrated Lensfun pass needs from the layer: its lens metadata, the installed database
+    /// and the double-correction policy facts. Nil database or metadata keeps the pass off; the policy
+    /// facts decide whether it may run at all.
+    var lensMetadata: LensMetadata? = nil
+    var lensfunDatabase: LensfunDatabase? = nil
+    var lensPolicySource: CameraRawLensCorrectionPolicy.Source = .renderedImage
+    /// Whether the decoder's own correction is in these pixels right now.
+    var appleCorrectionActive = false
+    /// Crop After Transform editing on the canvas: the job renders uncropped so the rectangle can be
+    /// drawn over the whole corrected picture. Preview only; committing leaves this nil.
+    var editsCameraRawCrop = false
+    /// Lens Blur › Depth Focus: the frame's depth estimate, computed once per preview source so a slider move
+    /// never runs the model again. Nil asks the render to work it out (or, without the model, leaves the
+    /// picture alone).
+    var lensBlurDepth: DepthMap? = nil
+    /// Preview only: Lens Blur shows the depth estimate it reads. Never committed.
+    var visualizesLensBlurDepth = false
+    /// Preview only: the local mask painted over the picture while its overlay is shown. Never committed.
+    var visualizesLocalMask: UUID? = nil
+    /// Identifies this preview request so a newer one can discard it.
+    var requestID: UInt64 = 0
+    var sourceRevision: UInt64 = 0
+    var layerID: UUID?
+    /// Sharpen-mask, point-color, clipping, and depth views. Not a photograph, and never committed.
+    var diagnosticOverlay = false
+    var trace: CameraRawRenderTrace?
 }
 
 nonisolated enum PixelFilter {
@@ -340,6 +371,11 @@ nonisolated enum PixelFilter {
     }
 
     static func run(_ job: FilterJob) throws -> CGImage {
+        try runResult(job).image
+    }
+
+    /// Filter pixels plus optional Camera Raw Expand to Fit placement metadata.
+    static func runResult(_ job: FilterJob) throws -> (image: CGImage, geometryExpansion: CameraRawGeometryExpansion?) {
         let settings = job.settings.normalized
         let width = job.image.width, height = job.image.height
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
@@ -347,15 +383,101 @@ nonisolated enum PixelFilter {
         // smearing the border outwards and stopping at it.
         let edges = CIImage(cgImage: job.image)
         let image: CGImage
+        var geometryExpansion: CameraRawGeometryExpansion?
         switch job.kind {
         case .curves: image = try settings.curves.apply(job.image)
         case .exposure: image = try settings.exposure.apply(job.image)
         case .gradientMap: image = try settings.gradientMap.apply(job.image)
         case .blackWhite: image = try settings.blackWhite.apply(job.image)
         case .colorBalance: image = try settings.colorBalance.apply(job.image)
-        case .cameraRaw: image = try settings.cameraRaw.apply(job.image, clipping: job.cameraRawClipping, scale: job.scale, seed: job.seed,
-                                                                visualizePointColor: job.visualizesPointColor, sharpenMask: job.showsSharpenMask,
-                                                                brightness: job.cameraRawBrightness, usesGPU: job.cameraRawUsesGPU)
+        case .cameraRaw:
+            // Selection blend needs a matching footprint; Expand to Fit applies only to the full layer.
+            var rawSettings = settings.cameraRaw
+            if job.selection != nil { rawSettings.geometry.framingMode = .keepOriginalSize }
+            if let deep = job.deepGradeSource, DeepLayer.isHDR(deep),
+               let hdrPlan = {
+                   let plan = CameraRawGradePlan.make(settings: rawSettings, hasSelection: job.selection != nil,
+                                                      lensfunSelected: job.lensfunDatabase != nil && rawSettings.optics.lensProfile.provider == .lensfun,
+                                                      sharpenMask: job.showsSharpenMask,
+                                                      visualizesLensBlurDepth: job.visualizesLensBlurDepth,
+                                                      visualizesLocalMask: job.visualizesLocalMask != nil,
+                                                      sourceIsHDR: true)
+                   return plan.route == .nativeHDR && plan.legacyReason == nil ? plan : nil
+               }(),
+               job.cameraRawClipping == nil, job.visualizesPointColor < 0, !job.showsSharpenMask {
+                job.trace?.route = CameraRawGradePlan.Route.nativeHDR.rawValue
+                var graded = try rawSettings.applyNativeHDRGrade(deep, scale: job.scale, seed: job.seed,
+                                                                brightness: job.cameraRawBrightness,
+                                                                lensBlurDepth: job.lensBlurDepth,
+                                                                lensMetadata: job.lensMetadata,
+                                                                lensfunDatabase: job.lensfunDatabase,
+                                                                policySource: job.lensPolicySource,
+                                                                appleCorrectionActive: job.appleCorrectionActive,
+                                                                trace: job.trace)
+                if let selection = job.selection {
+                    graded = try PixelAdjust.blend(graded, over: deep, through: selection, pixelToDocument: job.mapping,
+                                                   isMask: false, sixteenBit: true)
+                }
+                image = graded
+                geometryExpansion = nil
+            } else if let deep = job.deepGradeSource, !DeepLayer.isHDR(deep),
+               CameraRawGradePlan.make(settings: rawSettings, hasSelection: job.selection != nil,
+                                       lensfunSelected: job.lensfunDatabase != nil && rawSettings.optics.lensProfile.provider == .lensfun,
+                                       sharpenMask: job.showsSharpenMask,
+                                       visualizesLensBlurDepth: job.visualizesLensBlurDepth,
+                                       visualizesLocalMask: job.visualizesLocalMask != nil,
+                                       sourceIsHDR: false).route == .native16,
+               job.cameraRawClipping == nil, job.visualizesPointColor < 0, !job.showsSharpenMask {
+                job.trace?.route = CameraRawGradePlan.Route.native16.rawValue
+                var graded = try rawSettings.applyNativeSixteenBitGrade(deep, scale: job.scale, seed: job.seed,
+                                                                        brightness: job.cameraRawBrightness,
+                                                                        lensBlurDepth: job.lensBlurDepth,
+                                                                        lensMetadata: job.lensMetadata,
+                                                                        lensfunDatabase: job.lensfunDatabase,
+                                                                        policySource: job.lensPolicySource,
+                                                                        appleCorrectionActive: job.appleCorrectionActive,
+                                                                        trace: job.trace)
+                if let selection = job.selection {
+                    graded = try PixelAdjust.blend(graded, over: deep, through: selection, pixelToDocument: job.mapping,
+                                                   isMask: false, sixteenBit: true)
+                }
+                image = try DeepLayer.dithered(graded)
+                geometryExpansion = nil
+            } else if let deep = job.deepGradeSource, DeepLayer.isHDR(deep) {
+                let plan = CameraRawGradePlan.make(settings: rawSettings, hasSelection: job.selection != nil,
+                                                   lensfunSelected: job.lensfunDatabase != nil && rawSettings.optics.lensProfile.provider == .lensfun,
+                                                   sharpenMask: job.showsSharpenMask,
+                                                   visualizesLensBlurDepth: job.visualizesLensBlurDepth,
+                                                   visualizesLocalMask: job.visualizesLocalMask != nil,
+                                                   sourceIsHDR: true)
+                if let reason = plan.legacyReason {
+                    throw LayerCorrectionError.unsupported("HDR Camera Raw does not support \(reason).")
+                }
+                if plan.route == .legacy8 {
+                    throw LayerCorrectionError.unsupported("HDR Camera Raw does not support \(plan.legacyReason ?? "this preview overlay").")
+                }
+                throw LayerCorrectionError.unsupported("HDR Camera Raw could not render this configuration.")
+            } else {
+                let legacy = CameraRawGradePlan.make(settings: rawSettings, hasSelection: job.selection != nil,
+                                                     lensfunSelected: job.lensfunDatabase != nil && rawSettings.optics.lensProfile.provider == .lensfun,
+                                                     sharpenMask: job.showsSharpenMask,
+                                                     visualizesLensBlurDepth: job.visualizesLensBlurDepth,
+                                                     visualizesLocalMask: job.visualizesLocalMask != nil,
+                                                     sourceIsHDR: DeepLayer.isHDR(job.deepGradeSource ?? job.image))
+                job.trace?.route = legacy.route.rawValue
+                job.trace?.legacyReason = legacy.legacyReason
+                let raw = try rawSettings.applyResult(job.image, clipping: job.cameraRawClipping, scale: job.scale, seed: job.seed,
+                                                      visualizePointColor: job.visualizesPointColor, sharpenMask: job.showsSharpenMask,
+                                                      brightness: job.cameraRawBrightness, usesGPU: job.cameraRawUsesGPU,
+                                                      lensMetadata: job.lensMetadata, lensfunDatabase: job.lensfunDatabase,
+                                                      policySource: job.lensPolicySource,
+                                                      appleCorrectionActive: job.appleCorrectionActive,
+                                                      lensBlurDepth: job.lensBlurDepth,
+                                                      visualizesLensBlurDepth: job.visualizesLensBlurDepth,
+                                                      visualizesLocalMask: job.visualizesLocalMask)
+                image = raw.image
+                geometryExpansion = job.selection == nil ? raw.expansion : nil
+            }
         // Grain sits in layer pixels; the job's seed gives each application its own pattern.
         case .grain: image = try settings.grain.apply(job.image, unitsPerPixel: 1 / job.scale, seed: job.seed)
         case .dither: image = try settings.dither.apply(job.image)
@@ -469,9 +591,10 @@ nonisolated enum PixelFilter {
             guard let corrected = destination.makeImage() else { throw ExportError.render }
             image = corrected
         }
-        guard let selection = job.selection else { return image }
-        return try PixelAdjust.blend(image, over: job.image, through: selection, pixelToDocument: job.mapping, isMask: false,
-                                     sixteenBit: job.sixteenBit)
+        guard let selection = job.selection else { return (image, geometryExpansion) }
+        let blended = try PixelAdjust.blend(image, over: job.image, through: selection, pixelToDocument: job.mapping, isMask: false,
+                                            sixteenBit: job.sixteenBit)
+        return (blended, nil)
     }
 
     /// A filter's preview on an HDR layer's pixels (`hdr`, at the preview's size), made the way OK makes the result: the
@@ -568,7 +691,7 @@ final class FilterEdit {
     var previewError: String?
     var preparing = false
     /// Add Noise's grain, fixed while the panel is open so changing Amount doesn't reshuffle it.
-    let seed = UInt32.random(in: .min ... .max)
+    var seed = UInt32.random(in: .min ... .max)
     /// Camera Raw panel eyes. Off drops that group's amounts from the preview and from OK, without clearing the sliders.
     var showsCameraRawLight = true
     var showsCameraRawColor = true
@@ -600,9 +723,94 @@ final class FilterEdit {
     var samplesWhiteBalance = false
     /// Defringe eyedropper, armed from Optics. Sets purple or green hue range from the clicked fringe.
     var samplesDefringe = false
-    /// Guided Upright: drag lines on the preview.
-    var drawingCameraRawGeometryGuide = false
-    var cameraRawGuideDraft: (start: CGPoint, end: CGPoint)?
+    /// Lens Blur's focus region is being dragged on the preview from the Optics section.
+    var movesCameraRawLensBlurFocus = false
+    /// Lens Blur › Depth Focus: show the depth estimate instead of the picture. Preview only.
+    var visualizesLensBlurDepth = false
+    /// Lens Blur › Depth Focus: the next click on the preview sets the focal distance from that point's depth.
+    var picksCameraRawLensBlurDepth = false
+    /// Local masks: which one the panel edits, and whether its coverage is painted on the preview.
+    var selectedLocalMaskID: UUID?
+    /// The preset the panel's Presets section is showing controls for, if any.
+    var selectedCameraRawPresetID: UUID?
+    var showsLocalMaskOverlay = false
+    /// The selected mask's own overlay is shown while the mask is being drawn or sampled, so the region being set is
+    /// visible without the panel's toggle.
+    var previewsSelectedLocalMask: Bool { showsLocalMaskOverlay || samplesLocalMask || drawsLocalMask || drawsLocalMaskBrush }
+    /// The eyedropper is armed to set the selected mask's Color Range sample, which replaces the raster kinds.
+    var samplesLocalMask = false
+    /// The next click adds an Object Selection mask from the foreground under it.
+    var picksLocalMaskObject = false
+    /// The next click adds a Color Range mask sampled there.
+    var picksLocalMaskColor = false
+    /// A gradient pair is being dragged on the preview for the selected mask.
+    var drawsLocalMask = false
+    /// The gradient handle grabbed at the press point.
+    var localMaskGradientHandle: CameraRawLocalMaskGradientHandle?
+    /// Where the gradient was when the drag began, so Escape can put it back exactly.
+    var localMaskGradientOriginal: (start: CGPoint, end: CGPoint)?
+    /// Brush painting is armed for the selected mask's coverage. Paint adds coverage; erase removes it.
+    var drawsLocalMaskBrush = false
+    /// The brush mode the panel set while `drawsLocalMaskBrush` is true: `.paint` adds coverage, `.erase` removes it.
+    var localMaskBrushMode: BrushToolMode = .paint
+    /// The in-progress brush stroke painting the selected mask's coverage, or nil when no stroke is live.
+    var localMaskBrushStroke: CameraRawLocalMaskBrush?
+    /// The mask coverage captured when the brush stroke began, so the stroke paints onto it and Escape can restore it.
+    var localMaskBrushStrokeBase: CGImage?
+    /// The mask as it was when the brush stroke began, so Escape can restore it exactly.
+    var localMaskBrushStrokeOriginalMask: CameraRawLocalMask?
+    /// Where the current brush stroke began on the preview, in normalized coordinates.
+    var localMaskBrushStrokeStart: CGPoint?
+    /// Miniature's focus region is being dragged on the preview from the Geometry section.
+    var movesCameraRawMiniatureFocus = false
+    /// The Miniature focus center captured when a canvas drag began, so Escape can put it back exactly.
+    var cameraRawMiniatureDragOriginalCenter: CGPoint?
+    /// Crop After Transform's rectangle is being drawn or dragged on the preview from the Geometry section.
+    var editsCameraRawCrop = false
+    /// The handle grabbed on the canvas, or a new rectangle being drawn from the press point.
+    var cameraRawCropDragTarget: CameraRawCropDragTarget?
+    /// The crop scalars captured when a canvas drag began, so Escape can put them back exactly.
+    var cameraRawCropDragOriginalScalars: [Double]?
+    /// Camera, lens, focal length and aperture of the layer being edited, for Optics › Lens Profile. Empty when the
+    /// layer came from a file with no tags.
+    var lensMetadata = LensMetadata()
+    /// The optional Lensfun database, captured when the edit began: a mid-edit import does not swap the
+    /// profile under the photograph; the next edit sees the new database.
+    var lensfunDatabase: LensfunDatabase?
+    /// The layer's retained RAW development, if it has any: what decides whether the decoder's lens correction can
+    /// still be taken back out. Nil for a JPEG, TIFF or any other rendered layer.
+    var rawDevelopment: RawDevelopmentPersistentState?
+/// Guided Upright: drag lines on the preview.
+var drawingCameraRawGeometryGuide = false
+var cameraRawGuideDraft: (start: CGPoint, end: CGPoint)?
+/// When endpoint dragging is in progress: the index of the guide in `geometry.guides`, and whether
+/// the endpoint being dragged is the end (true) or the start (false).
+var cameraRawDraggingGuideIndex: Int?
+var cameraRawDraggingEndpoint: Bool = false
+/// The original guide coordinates captured when an endpoint drag begins, so Escape can restore them exactly.
+var cameraRawDragOriginalGuide: CameraRawGeometryGuide?
+    /// Guided lines set aside while Auto is searching, so a miss or a return to Guided does not lose them.
+    var cameraRawManualGuides: [CameraRawGeometryGuide]?
+    /// True after Auto upright has searched the preview, so the panel can say when nothing was found.
+    var cameraRawUprightDetectionAttempted = false
+    /// Horizon › Horizontal / Vertical Reference: drag one line on the preview to define the reference.
+    /// Reuses the Guided Upright guide hit-testing and coordinate mapping; it never feeds the perspective solver.
+    var drawingCameraRawHorizonReference = false
+    /// Advanced Perspective Tools: the selected tool is armed to draw on the preview. Only one of this,
+    /// Guided Upright drawing and Horizon reference drawing may be armed at a time.
+    var drawingCameraRawPerspectiveTool = false
+    /// The unfinished guide for the active advanced tool, normalized like a guide. Nil when nothing is in progress.
+    var cameraRawPerspectiveDraft: (start: CGPoint, end: CGPoint)?
+    /// The handle being dragged, and the point it had when the drag began so Escape can put it back exactly.
+    var cameraRawPerspectiveDragTarget: CameraRawPerspectiveDragTarget?
+    var cameraRawPerspectiveDragOriginalPoint: CGPoint?
+    /// The last committed corner of an unfinished rectangle, so cancelling restores the real corner count.
+    var cameraRawPerspectiveCornerDraft: CGPoint?
+    /// The reference line being drawn, normalized image coordinates like a guide.
+    var cameraRawHorizonReferenceDraft: (start: CGPoint, end: CGPoint)?
+    /// Which Horizon reference mode the line belongs to. Captured when drawing starts so a mode change cannot
+    /// redirect a stroke half-way through.
+    var cameraRawHorizonDrawingMode: CameraRawHorizonMode?
     /// Set while Option is held on Exposure, Highlights, Shadows, Whites, or Blacks.
     var cameraRawClipping: CameraRawClipping?
     /// Set while Option is held on Sharpening Masking.
@@ -620,6 +828,8 @@ final class FilterEdit {
     /// The layer had no pixels yet (an empty layer); the filter started it from clear ones.
     @ObservationIgnored var startedEmpty = false
     @ObservationIgnored var preparedPreview: CGImage?
+    /// Target correction-stack node ID for Camera Raw Full / Geometry editing.
+    var cameraRawTargetNodeID: UUID? = nil
     /// Where `preparedPreview` goes: the grown layer it was made from, or nil for the layer's own place. A blur grows
     /// the layer as it gets bigger; the last preview stays up where it belongs until the next one replaces it.
     @ObservationIgnored var preparedTransform: LayerTransform?
@@ -641,19 +851,108 @@ final class FilterEdit {
     @ObservationIgnored var preparedSettings: FilterSettings?
     @ObservationIgnored var pending: FilterJob?
     @ObservationIgnored var previewTask: Task<Void, Never>?
+    /// Typed numeric fields flush here before OK reads the grade.
+    let numericInputs = CameraRawNumericInputs()
+    /// Bumped every time a preview is requested or abandoned, so an older result can be recognized.
+    var latestRequestID: UInt64 = 0
+    /// Bumped when the panel writes settings. A render keeps the revision it started with.
+    var settingsRevision: UInt64 = 0
+    /// The canvas is showing a diagnostic overlay rather than the photograph.
+    var preparedIsDiagnostic = false
+    /// While a slider is actively dragged at full zoom, previews grade a smaller deep buffer than the viewport alone would choose.
+    var cameraRawSliderInteracting = false
+    /// Recent preview traces, newest last. Capped so a long drag does not retain every frame.
+    var renderTraces: [CameraRawRenderTrace] = []
+    /// Application-level preview latency markers (seconds since reference date).
+    @ObservationIgnored var cameraRawControlChangedAt: CFAbsoluteTime = 0
+    @ObservationIgnored var cameraRawPreviewRequestedAt: CFAbsoluteTime = 0
+
+    func stampedPreviewJob() -> FilterJob {
+        latestRequestID &+= 1
+        var job = previewJob
+        job.requestID = latestRequestID
+        job.sourceRevision = previewSourceVersion
+        job.layerID = layerID
+        if kind == .cameraRaw, let deep = job.deepGradeSource {
+            job.gradePixelWidth = deep.width
+            job.gradePixelHeight = deep.height
+            activeGradePixelWidth = deep.width
+            activeGradePixelHeight = deep.height
+        } else if kind == .cameraRaw {
+            job.gradePixelWidth = previewSource.width
+            job.gradePixelHeight = previewSource.height
+            activeGradePixelWidth = previewSource.width
+            activeGradePixelHeight = previewSource.height
+        }
+        job.diagnosticOverlay = job.showsSharpenMask || job.visualizesPointColor >= 0 || job.visualizesLensBlurDepth
+            || job.visualizesLocalMask != nil || job.cameraRawClipping != nil
+            || job.showsShadowClipping || job.showsHighlightClipping
+        return job
+    }
+
+    /// Interactive Camera Raw preview scale from viewport zoom and whether a slider is being dragged.
+    /// At 100% zoom or more, dragging uses a half-size grade so the first preview updates faster; settle restores full size.
+    static func cameraRawInteractivePreviewFactor(viewportZoom: CGFloat, sliderInteracting: Bool = false) -> CGFloat {
+        guard viewportZoom.isFinite, viewportZoom > 0 else { return 1 }
+        if viewportZoom >= 1 {
+            return sliderInteracting ? 0.5 : 1
+        }
+        return viewportZoom
+    }
+
+    /// Resizes the preview grid and native deep grade source when the canvas zoom changes mid-edit.
+    func applyCameraRawPreviewResolution(viewportZoom: CGFloat) throws {
+        guard kind == .cameraRaw else { return }
+        cameraRawViewportZoom = viewportZoom
+        let factor = Self.cameraRawInteractivePreviewFactor(viewportZoom: viewportZoom,
+                                                            sliderInteracting: cameraRawSliderInteracting)
+        let placed = grownTransform ?? transform
+        let base = grownImage ?? original.image
+        guard factor < 1 else {
+            guard previewScale < 1 || previewSource.width != base.width else { return }
+            let ready = try Self.prepared(kind: kind, from: base, placed: placed, cameraRawFactor: 1)
+            mapping = ready.mapping
+            previewSource = ready.previewSource
+            previewScale = 1
+            previewMapping = ready.previewMapping
+            previewSourceVersion &+= 1
+            return
+        }
+        let width = max(1, Int(CGFloat(base.width) * factor))
+        let height = max(1, Int(CGFloat(base.height) * factor))
+        guard previewSource.width != width || previewSource.height != height else { return }
+        guard let scaled = try? DeepLayer.scaled(base, width: width, height: height) else { throw ExportError.render }
+        previewSource = scaled
+        previewScale = CGFloat(width) / CGFloat(base.width)
+        previewMapping = BrushRaster.pixelToDocument(placed, width: width, height: height)
+        previewSourceVersion &+= 1
+    }
+
+    func remember(_ trace: CameraRawRenderTrace) {
+        renderTraces.append(trace)
+        if renderTraces.count > 16 { renderTraces.removeFirst(renderTraces.count - 16) }
+        trace.logAcceptedFields()
+    }
     /// Volumetric Light's first preview, held for the depth model (`beginFilter`).
     @ObservationIgnored var waitsForDepth = false
     /// Previews render from a copy no larger than this on its longest side.
     static let previewLimit: CGFloat = 2048
+    /// Last viewport zoom used for an adaptive Camera Raw preview. 1 or more keeps full resolution.
+    var cameraRawViewportZoom: CGFloat = 1
+    var activeGradePixelWidth = 0
+    var activeGradePixelHeight = 0
 
     /// `growingTo`: a document area the layer's grid should cover (Content-Aware Fill's selection on the canvas).
     /// A blur grows the grid by its own reach instead, and again if its amount is raised.
     init(kind: FilterKind, layer: ImageLayer, selection: SelectionClip?, settings: FilterSettings, growingTo area: CGRect? = nil,
-         canvas: CGSize? = nil) throws {
+         canvas: CGSize? = nil, lensfunDatabase: LensfunDatabase? = nil) throws {
         guard let asset = layer.asset else { throw ProjectError.invalid }
         self.kind = kind
         self.settings = settings.normalized
         layerID = layer.id; original = asset; transform = layer.transform; self.selection = selection
+        lensMetadata = asset.lensMetadata
+        self.lensfunDatabase = lensfunDatabase
+        rawDevelopment = layer.rawDevelopment
         let ready = try Self.prepared(kind: kind, from: asset.image, placed: layer.transform)
         mapping = ready.mapping
         previewSource = ready.previewSource
@@ -733,13 +1032,20 @@ final class FilterEdit {
 
     /// What the filter and its preview read: the full-size grid, and a copy no larger than `previewLimit` for
     /// everything but the filters that must be made at full size.
-    private static func prepared(kind: FilterKind, from source: CGImage, placed: LayerTransform) throws
+    private static func prepared(kind: FilterKind, from source: CGImage, placed: LayerTransform,
+                               cameraRawFactor: CGFloat = 1) throws
         -> (mapping: CGAffineTransform, previewSource: CGImage, previewScale: CGFloat, previewMapping: CGAffineTransform) {
         let mapping = BrushRaster.pixelToDocument(placed, width: source.width, height: source.height)
-        // Camera Raw keeps native detail throughout slider drags. Noise, grain, dither and scanlines also need
-        // full-size pixels: made on a smaller copy they would look coarser once enlarged.
-        let factor = [.cameraRaw, .addNoise, .grain, .dither, .scanlines, .contentAwareFill, .removeBackground].contains(kind)
-            ? 1 : min(1, previewLimit / CGFloat(max(source.width, source.height)))
+        // Camera Raw keeps native detail throughout slider drags unless viewport zoom scales it down.
+        // Noise, grain, dither and scanlines also need full-size pixels: made on a smaller copy they would look coarser once enlarged.
+        let factor: CGFloat
+        if kind == .cameraRaw {
+            factor = cameraRawFactor
+        } else if [.addNoise, .grain, .dither, .scanlines, .contentAwareFill, .removeBackground].contains(kind) {
+            factor = 1
+        } else {
+            factor = min(1, previewLimit / CGFloat(max(source.width, source.height)))
+        }
         guard factor < 1 else { return (mapping, source, 1, mapping) }
         let w = max(1, Int(CGFloat(source.width) * factor)), h = max(1, Int(CGFloat(source.height) * factor))
         let context = try BrushRaster.context(width: w, height: h, mask: false)
@@ -782,6 +1088,18 @@ final class FilterEdit {
                                                         showsMixer: showsCameraRawMixer, showsGrading: showsCameraRawGrading,
                                                         showsDetail: showsCameraRawDetail, showsOptics: showsCameraRawOptics,
                                                         showsGeometry: showsCameraRawGeometry, showsCalibration: showsCameraRawCalibration)
+            // Never silently expand a 16-bit/HDR layer through an 8-bit surface.
+            if !CameraRawGeometrySettings.supportsExpandToFit(on: original, settings: value.cameraRaw) {
+                if value.cameraRaw.geometry.framingMode == .expandToFit {
+                    value.cameraRaw.geometry.framingMode = .keepOriginalSize
+                }
+                if !value.cameraRaw.geometry.anamorphic.isIdentity {
+                    value.cameraRaw.geometry.anamorphic = CameraRawAnamorphicSettings()
+                }
+                if !value.cameraRaw.crop.isNoCrop {
+                    value.cameraRaw.crop = CameraRawGeometryCropRequest()
+                }
+            }
         }
         return value
     }
@@ -798,8 +1116,92 @@ final class FilterEdit {
         if kind == .cameraRaw {
             job.cameraRawBrightness = previewBrightness
             job.cameraRawUsesGPU = previewSource.width * previewSource.height >= MetalCameraRawLookup.minimumPixels
+            job.lensMetadata = lensMetadata
+            job.lensfunDatabase = lensfunDatabase
+            job.lensPolicySource = lensCorrectionSource
+            job.appleCorrectionActive = appleLensCorrectionActive
+            // Crop editing draws over the whole corrected picture, so its job must render uncropped.
+            job.editsCameraRawCrop = editsCameraRawCrop
+            job.visualizesLensBlurDepth = visualizesLensBlurDepth
+            // The selected mask's overlay paints its region instead of showing the mask's own grade, so it is a
+            // preview of coverage: only asked for while the panel shows it.
+            job.visualizesLocalMask = previewsSelectedLocalMask ? selectedLocalMaskID : nil
+            // Depth Focus reads one estimate per preview source; the renderer asks for it only when it is needed.
+            if settings.cameraRaw.optics.lensBlur.needsDepth
+                || (visualizesLensBlurDepth && settings.cameraRaw.optics.lensBlur.focusMode == .depthFocus) {
+                job.lensBlurDepth = lensBlurDepth
+            }
+            if let deep = try? DeepLayer.flattened(original) {
+                if DeepLayer.isHDR(deep),
+                   let scaled = try? DeepLayer.scaledHDR(deep, width: previewSource.width, height: previewSource.height) {
+                    job.deepGradeSource = scaled
+                } else if let scaled = try? DeepLayer.scaled(deep, width: previewSource.width, height: previewSource.height) {
+                    job.deepGradeSource = scaled
+                }
+            }
         }
         return job
+    }
+
+    /// Identity of the canonical pixels the depth model reads; excludes zoom and blur sliders.
+    private struct LensBlurDepthCacheKey: Equatable {
+        var layerID: UUID
+        var deepSourceID: ObjectIdentifier?
+        var width: Int
+        var height: Int
+        var depthModelRevision: String
+    }
+
+  /// The depth estimate Depth Focus reads, computed once from the layer's canonical pixels — not the zoomed preview grid.
+  /// Asking with the model not yet loaded gives nil, and the picture keeps its own pixels until the user prepares it.
+    @ObservationIgnored private var cachedLensBlurDepth: (key: LensBlurDepthCacheKey, depth: DepthMap)?
+    private func lensBlurDepthCacheKey(for deep: CGImage) -> LensBlurDepthCacheKey {
+        LensBlurDepthCacheKey(layerID: layerID, deepSourceID: original.deep.map { ObjectIdentifier($0) },
+                              width: deep.width, height: deep.height, depthModelRevision: DepthModel.installedRevision)
+    }
+
+    /// Stable description of which canonical source owns the cached depth estimate.
+    var lensBlurDepthCacheIdentity: String? {
+        guard let deep = try? DeepLayer.flattened(original) else { return nil }
+        let key = lensBlurDepthCacheKey(for: deep)
+        return "\(key.layerID)-\(ObjectIdentifier(deep))-\(key.width)x\(key.height)-\(key.depthModelRevision)"
+    }
+
+    /// Whether Depth Focus can be committed: amount zero, a radial blur, or a valid depth map when the model is ready.
+    var hasValidLensBlurDepthForCommit: Bool {
+        let blur = renderSettings().cameraRaw.optics.lensBlur
+        guard blur.needsDepth else { return true }
+        guard DepthModel.isReady else { return false }
+        guard let depth = lensBlurDepth, depth.isValidForLensBlur else { return false }
+        return true
+    }
+
+    var lensBlurDepth: DepthMap? {
+        guard let deep = try? DeepLayer.flattened(original) else { return nil }
+        let key = lensBlurDepthCacheKey(for: deep)
+        if let cached = cachedLensBlurDepth, cached.key == key { return cached.depth }
+        guard DepthModel.isReady else { return nil }
+        guard let depth = DepthModel.depth(for: deep), depth.isValidForLensBlur else { return nil }
+        cachedLensBlurDepth = (key, depth)
+        return depth
+    }
+
+    /// The depth at a normalized point of the preview, for the panel's readout and its click-to-focus. Nil without
+    /// a model.
+    func lensBlurDepth(atNormalizedX x: Double, y: Double) -> Double? {
+        guard let map = lensBlurDepth else { return nil }
+        return CameraRawLensBlur.focalDistance(forDepthAtX: x, y: y, in: previewSource, depth: map)
+    }
+
+    /// Drops the held estimate so the next render asks the model again, after it was prepared or released.
+    func invalidateLensBlurDepth() {
+        cachedLensBlurDepth = nil
+    }
+
+    /// Restores a depth map saved on a correction stack node so re-edit previews match persisted Depth Focus.
+    func adoptPersistedLensBlurDepth(_ map: DepthMap) {
+        guard map.isValidForLensBlur, let deep = try? DeepLayer.flattened(original) else { return }
+        cachedLensBlurDepth = (lensBlurDepthCacheKey(for: deep), map)
     }
 }
 
@@ -816,7 +1218,15 @@ extension EditorSession {
             return
         }
         commitTransform(); cancelCrop(); cancelLasso()
+        // The edit snapshots the Lensfun database; a database installed on disk but not read in this
+        // session must be read now, so the first edit sees it instead of waiting for a panel to open.
+        if kind == .cameraRaw { lensfunDatabase.ensureLoadedForEdit() }
         guard var layer = activeLayer, let document else { return }
+        // Destructive filters (Camera Raw included) refuse editable ReShape; bake is explicit.
+        if let message = reshapeDestructiveRefusal(for: layer) {
+            brushError = message
+            return
+        }
         pauseGIFForEditing(for: layer.id)
         layer = pixelEditingLayer(for: layer)
         do {
@@ -828,6 +1238,11 @@ extension EditorSession {
                 layer.asset = ImportedImage(image: clear, thumbnail: try PixelAdjust.thumbnail(of: clear), name: layer.name)
             }
             var settings = filterSettings
+            // RAW import seeds focal / sensor onto the asset for Camera Raw volume Auto.
+            if kind == .cameraRaw, !repeating, let asset = layer.asset {
+                if asset.focalLengthMm > 0 { settings.cameraRaw.geometry.focalLengthMm = asset.focalLengthMm }
+                if asset.sensorWidthMm > 0 { settings.cameraRaw.geometry.sensorWidthMm = asset.sensorWidthMm }
+            }
             // Progressive Blur starts sharp at the top of the layer's visible part, blurring to its foot; Last Filter
             // keeps the line it had.
             if kind == .progressiveBlur, !repeating {
@@ -862,11 +1277,14 @@ extension EditorSession {
                 ? selection.map { $0.path.boundingBoxOfPath.intersection(canvas) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 }
                 : fillsCanvas ? canvas : nil
             let edit = try FilterEdit(kind: kind, layer: layer, selection: selection?.clip(canvas: document.size), settings: settings,
-                                      growingTo: area, canvas: document.size)
+                                      growingTo: area, canvas: document.size, lensfunDatabase: lensfunDatabase.database)
             if fillsCanvas { edit.canvas = canvas }
             edit.startedEmpty = startedEmpty
             edit.repeating = repeating
             filterEdit = edit
+            if kind == .cameraRaw {
+                try edit.applyCameraRawPreviewResolution(viewportZoom: viewport.zoom)
+            }
             // Volumetric Light's depth model, downloaded the first time: the first preview waits for it, so the fog
             // doesn't draw from its own guess and then jump to the depth. Fetching and compiling it takes about 3 seconds;
             // a slow connection holds it only 5: then the fog guesses until the model is here, and redraws.
@@ -942,13 +1360,48 @@ extension EditorSession {
         updateFilter(settings, preview: edit.preview)
     }
 
+    func beginCameraRawSliderInteraction() {
+        guard let edit = filterEdit, edit.kind == .cameraRaw, !edit.cameraRawSliderInteracting else { return }
+        edit.cameraRawSliderInteracting = true
+        do { try edit.applyCameraRawPreviewResolution(viewportZoom: edit.cameraRawViewportZoom) }
+        catch { brushError = error.localizedDescription }
+    }
+
+    func endCameraRawSliderInteraction() {
+        guard let edit = filterEdit, edit.kind == .cameraRaw else { return }
+        guard edit.cameraRawSliderInteracting else { return }
+        edit.cameraRawSliderInteracting = false
+        do { try edit.applyCameraRawPreviewResolution(viewportZoom: edit.cameraRawViewportZoom) }
+        catch { brushError = error.localizedDescription }
+        updateFilter(edit.settings, preview: edit.preview)
+    }
+
     func updateFilter(_ settings: FilterSettings, preview: Bool) {
         guard let edit = filterEdit, !edit.committing else { return }
         // The panel's sliders write their values back as it opens; while the first preview waits for the depth model,
         // that isn't a change to draw (only one that changes something is).
         if edit.waitsForDepth, settings.normalized == edit.settings, preview == edit.preview { return }
         edit.settings = settings.normalized
+        edit.settingsRevision &+= 1
         edit.preview = preview
+        if edit.kind == .cameraRaw {
+            edit.cameraRawControlChangedAt = CFAbsoluteTimeGetCurrent()
+        }
+        if edit.kind == .cameraRaw,
+           !CameraRawGeometrySettings.supportsExpandToFit(on: edit.original, settings: edit.settings.cameraRaw) {
+            if edit.settings.cameraRaw.geometry.framingMode == .expandToFit {
+                edit.settings.cameraRaw.geometry.framingMode = .keepOriginalSize
+                edit.previewError = CameraRawGeometrySettings.expandUnsupportedOnDeepLayersMessage
+            }
+            if !edit.settings.cameraRaw.geometry.anamorphic.isIdentity {
+                edit.settings.cameraRaw.geometry.anamorphic = CameraRawAnamorphicSettings()
+                edit.previewError = CameraRawGeometrySettings.anamorphicUnsupportedOnDeepLayersMessage
+            }
+            if !edit.settings.cameraRaw.crop.isNoCrop {
+                edit.settings.cameraRaw.crop = CameraRawGeometryCropRequest()
+                edit.previewError = CameraRawGeometrySettings.cropAfterTransformUnsupportedOnDeepLayersMessage
+            }
+        }
         // A bigger blur needs more room around the layer than it was given.
         if FilterEdit.blurMargin(edit.kind, edit.settings) > edit.grownMargin {
             do { try edit.growForBlur() }
@@ -957,10 +1410,22 @@ extension EditorSession {
         if previewAdjustmentEditing(preview: preview) { return }
         if edit.kind.isAutomatic, edit.preparedPreview != nil, edit.preparedSettings == edit.settings { brushRevision += 1; return }
         guard preview else {
-            edit.pending = nil; edit.preparedPreview = nil; brushRevision += 1
+            edit.latestRequestID &+= 1
+            edit.pending = nil
+            edit.preparedPreview = nil
+            edit.preparedIsDiagnostic = false
+            brushRevision += 1
             return
         }
-        edit.pending = edit.previewJob
+        let job = edit.stampedPreviewJob()
+        if edit.kind == .cameraRaw {
+            edit.cameraRawPreviewRequestedAt = CFAbsoluteTimeGetCurrent()
+        }
+        if !job.diagnosticOverlay && edit.preparedIsDiagnostic {
+            edit.preparedPreview = nil
+            edit.preparedIsDiagnostic = false
+        }
+        edit.pending = job
         edit.pendingTransform = edit.grownTransform
         renderFilterPreview(edit)
     }
@@ -970,54 +1435,129 @@ extension EditorSession {
     private func renderFilterPreview(_ edit: FilterEdit) {
         guard filterEdit === edit, edit.previewTask == nil, var job = edit.pending else { return }
         if job.kind == .cameraRaw { job.cameraRawBrightness = edit.previewBrightness }
+        if job.kind == .cameraRaw {
+            let trace = CameraRawRenderTrace(id: job.requestID, purpose: .preview)
+            trace.documentID = document?.id
+            trace.layerID = job.layerID
+            trace.sourceRevision = job.sourceRevision
+            trace.settingsRevision = edit.settingsRevision
+            trace.settings = job.settings.cameraRaw
+            trace.diagnosticOverlay = job.diagnosticOverlay
+            trace.wantsChecksums = ProcessInfo.processInfo.environment["CAMERA_RAW_TRACE_CHECKSUM"] == "1"
+            job.trace = trace
+        }
         edit.pending = nil
         let placement = edit.pendingTransform
         let sourceVersion = edit.previewSourceVersion
         let hdrSource = edit.kind.isAutomatic ? nil : edit.hdrPreviewSource
+        let baseTransform = edit.transform
+        let trace = job.trace
         edit.preparing = true
         edit.previewError = nil
+        let previewRequested = CFAbsoluteTimeGetCurrent()
         edit.previewTask = Task { @MainActor [weak self, weak edit] in
-            let result = await Task.detached(priority: .userInitiated) { () -> (CGImage?, CameraRawScope?, String?, CameraRawTables.Brightness?) in
+            let result = await Task.detached(priority: .userInitiated) {
+                () -> (CGImage?, CameraRawScope?, String?, CameraRawTables.Brightness?, LayerTransform?, Double) in
+                let processingStarted = CFAbsoluteTimeGetCurrent()
+                defer { FilterPreviewTesting.didSettle?(job.requestID) }
+                if let hold = FilterPreviewTesting.hold {
+                    await hold(job.requestID)
+                }
                 var run = job
                 // Measure once on the worker, then reuse it for every slider update in this session.
                 if run.kind == .cameraRaw, run.cameraRawBrightness == nil {
-                    run.cameraRawBrightness = CameraRawTables.brightness(of: run.image)
+                    if let deep = run.deepGradeSource {
+                        run.cameraRawBrightness = CameraRawTables.brightness(deep: deep)
+                    } else {
+                        run.cameraRawBrightness = CameraRawTables.brightness(of: run.image)
+                    }
                 }
                 do {
-                    // An HDR layer previews from its HDR pixels, as OK makes it, shown clipped to white.
+                    // HDR Camera Raw previews from half-float pixels with the same native grade as OK; other filters keep the prior path.
+                    if let hdrSource, run.kind == .cameraRaw {
+                        var gradeJob = run
+                        gradeJob.deepGradeSource = hdrSource
+                        let made = try CameraRawScope.previewResult(gradeJob)
+                        let placed = made.geometryExpansion?.layerTransform(from: baseTransform) ?? placement
+                        return (made.image, made.scope, nil, run.cameraRawBrightness, placed, processingStarted)
+                    }
                     if let hdrSource {
                         let made = try PixelFilter.previewHDR(run, from: hdrSource)
                         let scope = run.kind == .cameraRaw ? try CameraRawScope.preview(run).scope : nil
-                        return (try DeepLayer.dithered(made), scope, nil, run.cameraRawBrightness)
+                        return (try DeepLayer.dithered(made), scope, nil, run.cameraRawBrightness, placement, processingStarted)
                     }
                     if run.kind == .cameraRaw {
-                        let made = try CameraRawScope.preview(run)
-                        return (made.image, made.scope, nil, run.cameraRawBrightness)
+                        let made = try CameraRawScope.previewResult(run)
+                        let placed = made.geometryExpansion?.layerTransform(from: baseTransform) ?? placement
+                        return (made.image, made.scope, nil, run.cameraRawBrightness, placed, processingStarted)
                     }
-                    return (try PixelFilter.run(run), nil, nil, run.cameraRawBrightness)
+                    return (try PixelFilter.run(run), nil, nil, run.cameraRawBrightness, placement, processingStarted)
                 } catch {
-                    return (nil, nil, error.localizedDescription, run.cameraRawBrightness)
+                    return (nil, nil, error.localizedDescription, run.cameraRawBrightness, placement, processingStarted)
                 }
             }.value
-            guard let self, let edit, self.filterEdit === edit, !Task.isCancelled else {
+            guard let self, let edit, self.filterEdit === edit else {
+                trace?.disposition = .cancelled
                 if job.cameraRawUsesGPU { Task.detached(priority: .utility) { MetalCameraRawLookup.shared?.discardBuffers() } }
+                FilterPreviewTesting.didSettle?(job.requestID)
                 return
             }
             edit.previewTask = nil
             edit.preparing = false
-            // Made before the layer grew for a bigger blur: it still shows, in the place it was made for, until the
-            // render from the grown layer replaces it.
             let current = sourceVersion == edit.previewSourceVersion
             if current, let brightness = result.3 { edit.cachePreviewBrightness(brightness) }
-            edit.previewError = result.2
-            if let scope = result.1 { edit.cameraRawScope = scope }
-            if (edit.preview || edit.kind.isAutomatic), current || !edit.kind.isAutomatic {
+            let decision = CameraRawPreviewDecision(
+                requestID: job.requestID,
+                latestRequestID: edit.latestRequestID,
+                layerID: job.layerID ?? edit.layerID,
+                activeLayerID: edit.layerID,
+                sourceRevision: job.sourceRevision,
+                activeSourceRevision: edit.previewSourceVersion,
+                previewEnabled: edit.preview || edit.kind.isAutomatic,
+                committing: edit.committing,
+                cancelled: Task.isCancelled,
+                editStillOpen: true,
+                newerPending: edit.pending != nil,
+                gradePixelWidth: job.gradePixelWidth,
+                gradePixelHeight: job.gradePixelHeight,
+                activeGradePixelWidth: edit.activeGradePixelWidth,
+                activeGradePixelHeight: edit.activeGradePixelHeight)
+            // Camera Raw refuses an obsolete result. Other filters keep the previous presentation rule.
+            let present = job.kind == .cameraRaw
+                ? decision.shouldPresent
+                : (edit.preview || edit.kind.isAutomatic) && (current || !edit.kind.isAutomatic) && !edit.committing && !Task.isCancelled
+            if present {
+                edit.previewError = result.2
+                if let scope = result.1 { edit.cameraRawScope = scope }
                 edit.preparedPreview = result.0
-                edit.preparedTransform = placement
-                edit.preparedSettings = current ? job.settings : nil
+                edit.preparedTransform = result.4
+                edit.preparedSettings = job.kind == .cameraRaw || current ? job.settings : nil
+                edit.preparedIsDiagnostic = job.diagnosticOverlay
+                trace?.disposition = .presented
+                if trace?.outputIdentity == nil {
+                    trace?.outputIdentity = result.0.map { "\(ObjectIdentifier($0))" }
+                }
+                let benchPreview = ProcessInfo.processInfo.environment["CAMERA_RAW_BENCHMARK"] == "1"
+                    || ProcessInfo.processInfo.environment["TEST_RUNNER_CAMERA_RAW_BENCHMARK"] == "1"
+                if benchPreview, job.kind == .cameraRaw {
+                    // Worker time only. This is not drawable presentation: renderFilterPreview runs after this line
+                    // and no GPU present is waited on here.
+                    let now = CFAbsoluteTimeGetCurrent()
+                    let queue = (result.5 - previewRequested) * 1000
+                    let process = (now - result.5) * 1000
+                    let control = edit.cameraRawControlChangedAt > 0
+                        ? (edit.cameraRawPreviewRequestedAt - edit.cameraRawControlChangedAt) * 1000 : -1
+                    fputs(String(format: "[BENCH] preview_worker_ms %.2f queue_ms %.2f process_ms %.2f control_to_request_ms %.2f request %llu\n",
+                                 queue + process, queue, process, control, job.requestID), stderr)
+                    CameraRawBenchmarkCorrelation.notePreviewPresented(requestID: job.requestID)
+                }
                 self.brushRevision += 1
+            } else if job.kind == .cameraRaw {
+                trace?.disposition = Task.isCancelled || edit.committing ? .cancelled : .discarded
             }
+            if let trace { edit.remember(trace) }
             self.renderFilterPreview(edit)
+            FilterPreviewTesting.didSettle?(job.requestID)
         }
     }
 
@@ -1030,6 +1570,12 @@ extension EditorSession {
         if case .dither = colorPicker?.target { closeColorPicker(commit: false) }
         if finishAdjustmentEditing(commit: false) { return }
         guard let edit = filterEdit, !edit.committing else { return }
+        // A Camera Raw correction-stack node edit is cancelled without touching
+        // the node or the document.
+        if edit.kind == .cameraRaw, edit.cameraRawTargetNodeID != nil {
+            cancelCameraRawNodeEdit()
+            return
+        }
         edit.previewTask?.cancel()
         if edit.kind == .cameraRaw, edit.previewJob.cameraRawUsesGPU {
             Task.detached(priority: .utility) { MetalCameraRawLookup.shared?.discardBuffers() }
@@ -1045,6 +1591,21 @@ extension EditorSession {
         if case .dither = colorPicker?.target { closeColorPicker(commit: true) }
         if finishAdjustmentEditing(commit: true) { return }
         guard let edit = filterEdit, !edit.committing else { return }
+        // A number still sitting in a text field is part of the grade, even if Return was not pressed.
+        edit.numericInputs.flush()
+        if edit.kind == .cameraRaw, !edit.hasValidLensBlurDepthForCommit {
+            brushError = "Depth Focus needs a depth estimate for this picture. Prepare the depth model or wait until it finishes."
+            return
+        }
+
+        // A Camera Raw correction-stack node edit commits back to the node
+        // (one undo entry) rather than painting the layer destructively.
+        if edit.kind == .cameraRaw, edit.cameraRawTargetNodeID != nil {
+            let committed = commitCameraRawNodeEdit()
+            if !committed { brushError = "Could not commit the Camera Raw correction." }
+            return
+        }
+
         if edit.kind.isAutomatic {
             await edit.previewTask?.value
             guard filterEdit === edit, !edit.committing, edit.preparedPreview != nil, edit.previewError == nil else { return }
@@ -1069,6 +1630,7 @@ extension EditorSession {
             || (edit.kind == .grain && edit.settings.grain.amount == 0)
             || (edit.kind == .cameraRaw && rendered.cameraRaw.isIdentity) { cancelFilter(); return }
         edit.committing = true
+        edit.latestRequestID &+= 1
         edit.previewTask?.cancel()
         if edit.kind != .cameraRaw { filterSettings = edit.settings }
         if edit.kind.repeatsAsLastFilter { lastFilter = edit.kind }
@@ -1091,9 +1653,31 @@ extension EditorSession {
             : edit.mapping
         var job = FilterJob(kind: edit.kind, image: keepsOutline ? edit.original.image : edit.grownImage ?? edit.original.image,
                             settings: edit.renderSettings(), scale: 1, selection: edit.selection, mapping: mapping, seed: edit.seed)
+        if edit.kind == .cameraRaw, let deep = try? DeepLayer.flattened(edit.original) {
+            job.deepGradeSource = deep
+        }
+        if edit.kind == .cameraRaw {
+            let trace = CameraRawRenderTrace(id: edit.latestRequestID, purpose: .commit)
+            trace.documentID = document?.id
+            trace.layerID = edit.layerID
+            trace.sourceRevision = edit.previewSourceVersion
+            trace.settingsRevision = edit.settingsRevision
+            trace.settings = job.settings.cameraRaw
+            trace.wantsChecksums = ProcessInfo.processInfo.environment["CAMERA_RAW_TRACE_CHECKSUM"] == "1"
+            job.trace = trace
+        }
         job.canvas = edit.canvas
         job.canvasSides = edit.canvasSides
+        if edit.kind == .cameraRaw {
+            job.lensMetadata = edit.lensMetadata
+            job.lensfunDatabase = edit.lensfunDatabase
+            job.lensPolicySource = edit.lensCorrectionSource
+            job.appleCorrectionActive = edit.appleLensCorrectionActive
+            // Depth Focus uses the canonical estimate the cache holds, independent of canvas zoom.
+            if edit.settings.cameraRaw.optics.lensBlur.needsDepth { job.lensBlurDepth = edit.lensBlurDepth }
+        }
         let cached = edit.kind.isAutomatic && edit.preparedSettings == edit.settings ? edit.preparedPreview : nil
+        let baseTransform = edit.transform
         do {
             let grown = keepsOutline ? nil : edit.grownTransform
             let spreads = edit.kind == .gaussianBlur || edit.kind == .motionBlur || edit.kind == .progressiveBlur || edit.kind == .bloomGlow
@@ -1126,16 +1710,86 @@ extension EditorSession {
                     return (try DeepLayer.asset(result, name: job.kind.rawValue), grown)
                 }
                 if let deep {
+                    // Expand on 16-bit/HDR is refused (renderSettings already coerces Keep Original Size). Preserve
+                    // precision through DeepLayer.run; never commit an 8-bit expanded substitute.
                     let input = try deepGrid.map { try DeepLayer.padded(deep, to: $0.size, inside: $0.inside) } ?? deep
+                    var keepSettings = job.settings
+                    if job.kind == .cameraRaw, keepSettings.cameraRaw.geometry.framingMode == .expandToFit {
+                        let expandPlan = CameraRawGradePlan.make(
+                            settings: keepSettings.cameraRaw, hasSelection: job.selection != nil,
+                            lensfunSelected: job.lensfunDatabase != nil
+                                && keepSettings.cameraRaw.optics.lensProfile.provider == .lensfun,
+                            sourceIsHDR: DeepLayer.isHDR(input))
+                        if expandPlan.route == .legacy8 {
+                            keepSettings.cameraRaw.geometry.framingMode = .keepOriginalSize
+                        }
+                    }
+                    var runJob = FilterJob(kind: job.kind, image: job.image, settings: keepSettings, scale: job.scale,
+                                           selection: job.selection, mapping: job.mapping, seed: job.seed)
+                    runJob.canvas = job.canvas
+                    runJob.canvasSides = job.canvasSides
+                    runJob.deepGradeSource = job.deepGradeSource
+                    runJob.cameraRawBrightness = job.cameraRawBrightness
+                    runJob.cameraRawUsesGPU = job.cameraRawUsesGPU
+                    runJob.lensMetadata = job.lensMetadata
+                    runJob.lensfunDatabase = job.lensfunDatabase
+                    runJob.lensPolicySource = job.lensPolicySource
+                    runJob.appleCorrectionActive = job.appleCorrectionActive
+                    runJob.trace = job.trace
                     var result: CGImage
-                    if job.kind.runsAtSixteenBits {
-                        var run = job
+                    let gradePlan = CameraRawGradePlan.make(
+                        settings: runJob.settings.cameraRaw, hasSelection: runJob.selection != nil,
+                        lensfunSelected: runJob.lensfunDatabase != nil && runJob.settings.cameraRaw.optics.lensProfile.provider == .lensfun,
+                        sourceIsHDR: DeepLayer.isHDR(input))
+                    if runJob.kind == .cameraRaw {
+                        let line: String
+                        switch gradePlan.route {
+                        case .native16: line = "[CameraRaw] route native16\n"
+                        case .nativeHDR: line = gradePlan.legacyReason.map { "[CameraRaw] route nativeHDR unsupported \($0)\n" }
+                            ?? "[CameraRaw] route nativeHDR\n"
+                        case .legacy8: line = "[CameraRaw] route legacy8 \(gradePlan.legacyReason ?? "")\n"
+                        }
+                        fputs(line, stderr)
+                        fflush(stderr)
+                    }
+                    runJob.trace?.route = gradePlan.route.rawValue
+                    runJob.trace?.legacyReason = gradePlan.legacyReason
+                    if runJob.kind == .cameraRaw,
+                       let deepGrade = runJob.deepGradeSource ?? Optional(input),
+                       gradePlan.route == .nativeHDR, gradePlan.legacyReason == nil {
+                        let graded = try runJob.settings.cameraRaw.applyNativeHDRGradeReturningExpansion(
+                            deepGrade, scale: runJob.scale, seed: runJob.seed,
+                            brightness: runJob.cameraRawBrightness, lensBlurDepth: runJob.lensBlurDepth,
+                            lensMetadata: runJob.lensMetadata, lensfunDatabase: runJob.lensfunDatabase,
+                            policySource: runJob.lensPolicySource, appleCorrectionActive: runJob.appleCorrectionActive,
+                            selection: runJob.selection, pixelToDocument: runJob.mapping,
+                            trace: runJob.trace).image
+                        result = graded
+                    } else if runJob.kind == .cameraRaw, gradePlan.route == .nativeHDR, gradePlan.legacyReason != nil {
+                        throw LayerCorrectionError.unsupported(
+                            "HDR Camera Raw does not support \(gradePlan.legacyReason ?? "this configuration").")
+                    } else if runJob.kind == .cameraRaw,
+                       let deepGrade = runJob.deepGradeSource ?? Optional(input),
+                       gradePlan.route == .native16 {
+                        var graded = try runJob.settings.cameraRaw.applyNativeSixteenBitGrade(
+                            deepGrade, scale: runJob.scale, seed: runJob.seed,
+                            brightness: runJob.cameraRawBrightness, lensBlurDepth: runJob.lensBlurDepth,
+                            lensMetadata: runJob.lensMetadata, lensfunDatabase: runJob.lensfunDatabase,
+                            policySource: runJob.lensPolicySource, appleCorrectionActive: runJob.appleCorrectionActive,
+                            trace: runJob.trace)
+                        if let selection = runJob.selection {
+                            graded = try PixelAdjust.blend(graded, over: deepGrade, through: selection,
+                                                           pixelToDocument: runJob.mapping, isMask: false, sixteenBit: true)
+                        }
+                        result = graded
+                    } else if runJob.kind.runsAtSixteenBits {
+                        var run = runJob
                         run.image = input
                         run.sixteenBit = true
                         result = try PixelFilter.run(run)
                     } else {
-                        result = try DeepLayer.run(input, mixesChannels: job.kind.mixesChannels) { half in
-                            var run = job
+                        result = try DeepLayer.run(input, mixesChannels: runJob.kind.mixesChannels) { half in
+                            var run = runJob
                             run.image = half
                             return try PixelFilter.run(run)
                         }
@@ -1146,10 +1800,15 @@ extension EditorSession {
                         placed = PixelFilter.trimmedTransform(grown, crop: crop, width: result.width, height: result.height)
                         result = cropped
                     }
-                    return (try DeepLayer.asset(result, name: job.kind.rawValue), placed)
+                    let asset = DeepLayer.isHDR(result)
+                        ? try DeepLayer.wideAsset(result, name: runJob.kind.rawValue)
+                        : try DeepLayer.asset(result, name: runJob.kind.rawValue)
+                    return (asset, placed)
                 }
-                var image = try cached ?? PixelFilter.run(job)
-                var placed = grown
+                let rendered = try cached.map { (image: $0, geometryExpansion: nil as CameraRawGeometryExpansion?) }
+                    ?? PixelFilter.runResult(job)
+                var image = rendered.image
+                var placed = rendered.geometryExpansion?.layerTransform(from: baseTransform) ?? grown
                 if spreads, let grown {
                     let trimmed = try PixelFilter.trimmed(image, placed: grown)
                     image = trimmed.image
@@ -1161,18 +1820,30 @@ extension EditorSession {
             guard let index = document?.layers.firstIndex(where: { $0.id == edit.layerID }),
                   let current = document?.layers[index],
                   displayedAsset(for: current)?.image === edit.original.image || (edit.startedEmpty && current.asset == nil),
-                  pixelEditTransformMatches(current, transform: edit.transform) else { return }
-            // A grown layer's mask (covering the old grid) is carried onto the new one, its edge tone past the old edge.
+                  pixelEditTransformMatches(current, transform: edit.transform) else {
+                job.trace?.disposition = .discarded
+                lastCameraRawCommitTrace = job.trace
+                return
+            }
+            job.trace?.disposition = .committed
+            if job.trace?.outputIdentity == nil {
+                job.trace?.outputIdentity = "\(ObjectIdentifier(asset.image))"
+            }
+            job.trace?.logAcceptedFields()
+            lastCameraRawCommitTrace = job.trace
+            // A grown / expanded layer's mask (covering the old grid) is carried onto the new one.
             var mask = current.mask
-            if current.gifAnimation == nil, let grown, let owned = current.mask, owned.placement == nil,
+            let placedTransform = made.transform ?? current.transform
+            if current.gifAnimation == nil, placedTransform != current.transform,
+               let owned = current.mask, owned.placement == nil,
                owned.asset.image.width > 1 || owned.asset.image.height > 1 {
                 var enabled = owned
                 enabled.isEnabled = true
-                guard let carried = enabled.clipImage(placement: current.transform, over: grown,
+                guard let carried = enabled.clipImage(placement: current.transform, over: placedTransform,
                                                       width: asset.image.width, height: asset.image.height) else { throw ExportError.render }
                 mask = owned.replacing(try LayerMask.asset(from: carried))
             }
-            let edited = try layerByEditingPixels(current, asset: asset, transform: made.transform ?? current.transform, mask: mask)
+            let edited = try layerByEditingPixels(current, asset: asset, transform: placedTransform, mask: mask)
             beginEdit(edit.kind.rawValue)
             document?.layers[index] = edited
             endEdit()
@@ -1214,5 +1885,36 @@ extension EditorSession {
             isMaskSelected = true
             endEdit()
         } catch { brushError = error.localizedDescription }
+    }
+}
+
+// MARK: - Lens correction policy
+
+extension FilterEdit {
+    /// What the layer's pixels are, as far as lens correction goes, so the panel can say whether a profile may be
+    /// applied without correcting the same distortion twice.
+    ///
+    /// A RAW that Compositor still holds the bytes for can be developed again with the decoder's lens correction
+    /// switched off. One that was developed and baked cannot: whatever the decoder did is in its pixels. Anything
+    /// that is not a RAW may already carry the camera's own correction, which no metadata here can rule out.
+    var lensCorrectionSource: CameraRawLensCorrectionPolicy.Source {
+        guard let raw = rawDevelopment else { return .renderedImage }
+        // Retained RAW bytes: the decoder can run again, so its correction is still a choice.
+        return raw.source.rawData.isEmpty ? .previouslyDevelopedRaw : .redevelopableRaw
+    }
+
+    /// Whether Apple's correction is in these pixels right now. Read from the layer's RAW development settings, so a
+    /// baked develop is reported as baked rather than as still being a choice.
+    var appleLensCorrectionActive: Bool {
+        rawDevelopment?.settings.lensCorrection ?? false
+    }
+
+    /// The policy the panel explains, for the provider in the current settings.
+    var lensCorrectionPolicy: CameraRawLensCorrectionPolicy {
+        CameraRawLensCorrectionPolicy(
+            source: lensCorrectionSource,
+            provider: settings.cameraRaw.optics.lensProfile.provider,
+            appleCorrectionActive: appleLensCorrectionActive,
+            manualAdjustmentsActive: settings.cameraRaw.optics.adjusts)
     }
 }

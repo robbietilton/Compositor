@@ -21,7 +21,7 @@ import Testing
 
     /// The red value of every pixel of the flattened canvas, row by row from the top left.
     private func reds(_ session: EditorSession) async throws -> [Int] {
-        let image = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let image = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let pixels = try BrushRaster.copy(image)
         let data = try #require(pixels.data).assumingMemoryBound(to: UInt8.self)
         return (0..<image.height).flatMap { y in (0..<image.width).map { x in Int(data[y * pixels.bytesPerRow + x * 4]) } }

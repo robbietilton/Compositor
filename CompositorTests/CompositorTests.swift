@@ -185,7 +185,7 @@ struct CompositorTests {
         session.viewport.resize(to: CGSize(width: 1000, height: 800), backingScale: 2, documentSize: nil)
         session.createDocument(width: 600, height: 400, emptyLayer: true)
         let zoom = session.viewport.zoom
-        let resized = try await ImageResizer.shared.resize(try #require(session.projectSnapshot()),
+        let resized = try await ImageResizer.shared.resize(try #require(try session.projectSnapshot()),
                                                            to: ImageSizeOptions(width: 300, height: 200, resolution: 72))
         session.applyImageSize(resized)
         #expect(session.document?.size == CGSize(width: 300, height: 200))
@@ -199,7 +199,7 @@ struct CompositorTests {
         session.viewport.resize(to: CGSize(width: 1000, height: 800), backingScale: 2, documentSize: nil)
         session.createDocument(width: 600, height: 400, emptyLayer: true)
         let zoom = session.viewport.zoom
-        let resized = try await CanvasResizer.shared.resize(try #require(session.projectSnapshot()),
+        let resized = try await CanvasResizer.shared.resize(try #require(try session.projectSnapshot()),
                                                             to: CanvasSizeOptions(width: 300, height: 200))
         session.applyDocumentSize(resized, actionName: "Canvas Size", keepingZoom: true)
         #expect(session.document?.size == CGSize(width: 300, height: 200))

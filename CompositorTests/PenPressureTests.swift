@@ -15,7 +15,7 @@ struct PenPressureTests {
 
     /// The canvas as exported, and one pixel's alpha from it.
     private func canvas(_ session: EditorSession) async throws -> NSBitmapImageRep {
-        NSBitmapImageRep(cgImage: try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        NSBitmapImageRep(cgImage: try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
     }
     private func alpha(_ bitmap: NSBitmapImageRep, _ x: Int, _ y: Int) -> Int {
         var pixel = [Int](repeating: 0, count: 4)

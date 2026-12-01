@@ -6,7 +6,7 @@ extension EditorSession {
     func beginAdjustmentEditing(_ id: UUID) async {
         guard adjustmentEditingID == id, adjustmentOriginal == nil,
               levels == nil, hueSaturation == nil, filterEdit == nil,
-              let snapshot = projectSnapshot(),
+              let snapshot = try? projectSnapshot(),
               let index = snapshot.manifest.layers.firstIndex(where: { $0.id == id }),
               let original = snapshot.manifest.layers[index].adjustment else { return }
         var manifest = snapshot.manifest

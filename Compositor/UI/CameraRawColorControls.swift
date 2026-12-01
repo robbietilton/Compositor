@@ -128,9 +128,10 @@ struct CameraRawCurveControls: View {
             CameraRawSlider(value: raw.curve[keyPath: key], range: range, track: .plain, help: help,
                             onChange: { value in update { $0.curve[keyPath: key] = value } },
                             onReset: { update { $0.curve[keyPath: key] = reset } })
-            TextField(title, value: Binding(get: { raw.curve[keyPath: key] }, set: { value in update { $0.curve[keyPath: key] = value } }),
-                      format: .number.precision(.fractionLength(0...0)))
-                .frame(width: 48).help(help)
+            CameraRawNumberField(title: title, value: raw.curve[keyPath: key], range: range, decimals: 0, width: 48,
+                                 help: help, inputs: session.filterEdit?.numericInputs) { value in
+                update { $0.curve[keyPath: key] = value }
+            }
         }
     }
 
@@ -321,9 +322,11 @@ struct CameraRawMixerControls: View {
             CameraRawSlider(value: raw.mixer[keyPath: key][index], range: -100...100, track: familyTrack(index, key), help: help,
                             onChange: { value in update { $0.mixer[keyPath: key][index] = value } },
                             onReset: { update { $0.mixer[keyPath: key][index] = 0 } })
-            TextField(CameraRawMixerSettings.names[index], value: Binding(get: { raw.mixer[keyPath: key][index] }, set: { value in update { $0.mixer[keyPath: key][index] = value } }),
-                      format: .number.precision(.fractionLength(0...0)))
-                .frame(width: 48).help(help)
+            CameraRawNumberField(title: CameraRawMixerSettings.names[index], value: raw.mixer[keyPath: key][index],
+                                 range: -100...100, decimals: 0, width: 48, help: help,
+                                 inputs: session.filterEdit?.numericInputs) { value in
+                update { $0.mixer[keyPath: key][index] = value }
+            }
         }
     }
 

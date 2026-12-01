@@ -137,7 +137,7 @@ struct ImageAdjustmentTests {
         #expect(session.filterEdit?.kind == .gradientMap, "edited in the floating filter panel, like Curves")
         session.finishAdjustmentEditing(commit: false)
 
-        let rendered = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let rendered = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let middle = try pixels(rendered)[210]
         let mappedRed = middle[0], mappedGreen = middle[1], mappedBlue = middle[2]
         #expect(mappedRed > 100, "gray maps between red and blue: \(middle)")

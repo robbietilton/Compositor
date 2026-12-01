@@ -72,7 +72,7 @@ struct RasterSnapshotTests {
         // Saving/reopening consumes the lazy CGImage through the normal project format.
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("SparseBrush-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         let reopened = try await ImageExporter.shared.render(loaded)
         #expect(reopened.image.width == 4000 && reopened.image.height == 4000)

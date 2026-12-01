@@ -55,9 +55,26 @@ enum CameraRawSliderTrack {
     }
 }
 
+struct CameraRawSliderInteraction {
+    var onBegin: () -> Void = {}
+    var onEnd: () -> Void = {}
+}
+
+private struct CameraRawSliderInteractionKey: EnvironmentKey {
+    static let defaultValue = CameraRawSliderInteraction()
+}
+
+extension EnvironmentValues {
+    var cameraRawSliderInteraction: CameraRawSliderInteraction {
+        get { self[CameraRawSliderInteractionKey.self] }
+        set { self[CameraRawSliderInteractionKey.self] = newValue }
+    }
+}
+
 /// Camera Raw slider. A double-click on the knob restores the default. A gradient track, when set, colors the whole
 /// track, not only the side before the knob.
 struct CameraRawSlider: View {
+    @Environment(\.cameraRawSliderInteraction) private var interaction
     var value: Double
     var range: ClosedRange<Double>
     var track: CameraRawSliderTrack
@@ -68,9 +85,9 @@ struct CameraRawSlider: View {
     var body: some View {
         SliderTrackView(fraction: SliderGeometry.fraction(of: value, in: range),
                         colors: track.colors?.map { Color(nsColor: $0) },
-                        onBegin: {},
+                        onBegin: interaction.onBegin,
                         onChange: { fraction in onChange(range.lowerBound + fraction * (range.upperBound - range.lowerBound)) },
-                        onEnd: {},
+                        onEnd: interaction.onEnd,
                         onReset: onReset)
             .help(help)
             .accessibilityLabel(help)

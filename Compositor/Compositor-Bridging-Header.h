@@ -6,5 +6,7 @@
 #import "Rendering/LensPixels.h"
 #import "Rendering/PatchPixels.h"
 #import "Rendering/AdjustPixels.h"
+#import "Rendering/AdjustPixelsHDR.h"
+#import "Rendering/CameraRawHDRGrade.h"
 #import "Rendering/DitherPixels.h"
 #import "Rendering/DeepPixels.h"

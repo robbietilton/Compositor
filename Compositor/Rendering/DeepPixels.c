@@ -293,17 +293,23 @@ void deep_hdr_restore(const uint16_t *normal, size_t normalStride, const float *
     });
 }
 
+float deep_half_float(uint16_t half) { return deep_half(half); }
+uint16_t deep_float_half(float value) { return deep_to_half(value); }
+
 // sRGB's curve, carried on past white (and mirrored below black) as extended sRGB does.
-static inline float deep_linear(float encoded) {
+float deep_extended_linear(float encoded) {
     float magnitude = fabsf(encoded);
     float linear = magnitude <= 0.04045f ? magnitude / 12.92f : powf((magnitude + 0.055f) / 1.055f, 2.4f);
     return encoded < 0 ? -linear : linear;
 }
-static inline float deep_encoded(float linear) {
+float deep_extended_encoded(float linear) {
     float magnitude = fabsf(linear);
     float encoded = magnitude <= 0.0031308f ? magnitude * 12.92f : 1.055f * powf(magnitude, 1 / 2.4f) - 0.055f;
     return linear < 0 ? -encoded : encoded;
 }
+
+static inline float deep_linear(float encoded) { return deep_extended_linear(encoded); }
+static inline float deep_encoded(float linear) { return deep_extended_encoded(linear); }
 
 void deep_hdr_exposure(uint16_t *hdr, size_t stride, size_t width, size_t height, float scale, float offset, float inverseGamma) {
     deep_rows(height, ^(size_t first, size_t last) {
@@ -357,6 +363,58 @@ void deep_restore_alpha_hdr(uint16_t *rgba, size_t stride, const float *alpha, s
                 float a = alpha[y * width + x];
                 for (int c = 0; c < 3; ++c) p[c] = deep_to_half(deep_half(p[c]) * a);
                 p[3] = deep_to_half(a);
+            }
+        }
+    });
+}
+
+static float tone_map_shoulder_luminance(float linear) {
+    if (linear <= 1.0f) return linear;
+    float excess = linear - 1.0f;
+    return 1.0f + excess / (1.0f + excess);
+}
+
+void deep_hdr_tone_map_sdr(const uint16_t *hdr, size_t hdrStride, uint16_t *out, size_t outStride, size_t width,
+                           size_t height, int clip) {
+    deep_rows(height, ^(size_t first, size_t last) {
+        for (size_t y = first; y < last; ++y) {
+            const uint16_t *in = (const uint16_t *)((const uint8_t *)hdr + y * hdrStride);
+            uint16_t *row = (uint16_t *)((uint8_t *)out + y * outStride);
+            for (size_t x = 0; x < width; ++x) {
+                const uint16_t *p = in + x * 4;
+                uint16_t *o = row + x * 4;
+                float alpha = deep_half(p[3]);
+                if (!(alpha > 0)) {
+                    for (int c = 0; c < 4; ++c) o[c] = 0;
+                    continue;
+                }
+                float linear[3];
+                for (int c = 0; c < 3; ++c) {
+                    float enc = deep_half(p[c]) / alpha;
+                    linear[c] = deep_extended_linear(enc);
+                }
+                if (clip) {
+                    for (int c = 0; c < 3; ++c) linear[c] = fminf(linear[c], 1.0f);
+                } else {
+                    float lum = 0.2126f * linear[0] + 0.7152f * linear[1] + 0.0722f * linear[2];
+                    if (lum > 1.0f) {
+                        float mapped = tone_map_shoulder_luminance(lum);
+                        float scale = mapped / lum;
+                        for (int c = 0; c < 3; ++c) linear[c] *= scale;
+                    }
+                }
+                for (int c = 0; c < 3; ++c) {
+                    float enc = deep_extended_encoded(linear[c]);
+                    if (!clip && alpha > 0.0f) {
+                        float straight = enc;
+                        if (straight > 0.999f) straight = 0.999f;
+                        enc = straight * alpha;
+                    } else {
+                        enc *= alpha;
+                    }
+                    o[c] = (uint16_t)lrintf(fminf(65535.0f, fmaxf(0.0f, enc * 65535.0f)));
+                }
+                o[3] = (uint16_t)lrintf(fminf(65535.0f, fmaxf(0.0f, alpha * 65535.0f)));
             }
         }
     });

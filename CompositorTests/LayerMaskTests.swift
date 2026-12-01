@@ -66,20 +66,20 @@ struct LayerMaskTests {
     @Test func coverageOpacityAndDisabledMasksRenderCorrectly() async throws {
         let session = try session()
         session.addLayerMask()
-        var raster = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        var raster = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(try alphas(raster.image) == [255, 255, 255, 255])
         session.deleteLayerMask()
         session.addLayerMask(revealing: false)
-        raster = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(try alphas(raster.image) == [0, 0, 0, 0])
         session.toggleLayerMask()
-        raster = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(try alphas(raster.image) == [255, 255, 255, 255])
         session.document?.layers[0].mask = try coverage()
-        raster = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(try alphas(raster.image) == [255, 0, 128, 255])
         session.setLayerOpacity(0.5)
-        raster = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        raster = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         let values = try alphas(raster.image)
         #expect(zip(values, [128, 0, 64, 128]).allSatisfy { abs($0 - $1) <= 1 })
     }
@@ -87,7 +87,7 @@ struct LayerMaskTests {
         let session = try session()
         session.document?.layers[0].mask = try coverage()
         session.document?.layers[0].transform.flipX = true
-        let input = try #require(session.projectSnapshot())
+        let input = try #require(try session.projectSnapshot())
         let flipped = try await ImageExporter.shared.render(input)
         #expect(try alphas(flipped.image) == [0, 255, 255, 128])
         let resized = try await ImageResizer.shared.resize(input,
@@ -104,7 +104,7 @@ struct LayerMaskTests {
         #expect(session.document?.width == 2 && session.activeLayer?.mask?.asset.image.width == 2)
         // Rotation uses the same local coverage as image pixels; total covered area is unchanged.
         session.document?.layers[0].transform.rotation = 90
-        let rotated = try await ImageExporter.shared.render(try #require(session.projectSnapshot()))
+        let rotated = try await ImageExporter.shared.render(try #require(try session.projectSnapshot()))
         #expect(try alphas(rotated.image).sorted() == [0, 128, 255, 255])
     }
     @Test func projectAndPNGPreserveCoverageAndDisabledState() async throws {
@@ -114,9 +114,9 @@ struct LayerMaskTests {
         defer { try? FileManager.default.removeItem(at: url) }
         for enabled in [true, false] {
             session.document?.layers[0].mask?.isEnabled = enabled
-            try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+            try await ProjectStore.shared.save(try #require(try session.projectSnapshot()), to: url)
             let loaded = try await ProjectStore.shared.load(from: url)
-            #expect(loaded.manifest.version == ProjectManifest.current)
+            #expect(loaded.manifest.version == 23)
             session.installProject(loaded, from: url)
             #expect(session.activeLayer?.mask?.isEnabled == enabled)
             let png = try await ImageExporter.shared.pngData(loaded)
@@ -125,14 +125,14 @@ struct LayerMaskTests {
             #expect(try alphas(image) == (enabled ? [255, 0, 128, 255] : [255, 255, 255, 255]))
         }
         // Missing mask assets must fail instead of silently revealing the image.
-        let record = try #require(session.projectSnapshot()?.manifest.layers.first)
+        let record = try #require(try session.projectSnapshot()?.manifest.layers.first)
         try FileManager.default.removeItem(at: url.appendingPathComponent("images").appendingPathComponent(try #require(record.maskFile)))
         await #expect(throws: (any Error).self) { try await ProjectStore.shared.load(from: url) }
     }
     @Test func masksRejectOlderSchemaAndUnsafePaths() async throws {
         let session = try session()
         session.addLayerMask()
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("InvalidMask-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         var old = snapshot.manifest
@@ -159,7 +159,7 @@ struct LayerMaskTests {
     }
     /// Export and the canvas's own composite (used for sampling and Copy Merged) must agree.
     private func renderBoth(_ session: EditorSession) async throws -> [Int] {
-        let exported = try alphas(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        let exported = try alphas(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         let context = try BrushRaster.context(width: 2, height: 2, mask: false)
         session.drawLiveComposite(try #require(session.document), in: context)
         #expect(try alphas(try #require(context.makeImage())) == exported)
@@ -217,12 +217,12 @@ struct LayerMaskTests {
         session.beginBrush(at: CGPoint(x: 10, y: 10))
         session.continueBrush(at: CGPoint(x: 11, y: 10))
         await session.finishBrush()
-        var values = try alphas(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        var values = try alphas(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         #expect(values[10 * 40 + 10] == 0 && values[10 * 40 + 30] == 255)
         #expect(session.activeLayerID == folder && session.isMaskSelected)
         // Invert swaps what the folder hides.
         await session.invertPixels()
-        values = try alphas(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        values = try alphas(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         #expect(values[10 * 40 + 10] == 255 && values[10 * 40 + 30] == 0)
         // Cmd-click on the folder's mask thumbnail selects its black areas.
         session.loadMaskSelection(layerID: folder)
@@ -285,10 +285,10 @@ struct LayerMaskTests {
         session.document?.layers[folderIndex].mask = try coverage()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("FolderMask-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         try await ProjectStore.shared.save(snapshot, to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
-        #expect(loaded.manifest.version == ProjectManifest.current && loaded.masks[folder] != nil)
+        #expect(loaded.manifest.version == 23 && loaded.masks[folder] != nil)
         #expect(try alphas(try await ImageExporter.shared.render(loaded).image) == [255, 0, 128, 255])
         let resized = try await ImageResizer.shared.resize(loaded,
             to: ImageSizeOptions(width: 4, height: 4, resolution: 72, sampling: .nearest))

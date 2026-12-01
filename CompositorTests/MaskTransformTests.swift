@@ -122,7 +122,7 @@ struct MaskTransformTests {
         session.selectLayerTarget(layer.id, mask: true)
         let moved = try #require(move(session, by: 100))
         session.commitTransform()
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let records = try JSONDecoder().decode([ProjectLayerRecord].self, from: try JSONEncoder().encode(snapshot.manifest.layers))
         let record = try #require(records.first)
         let restored = try #require(snapshot.mask(for: record))

@@ -61,7 +61,7 @@ struct ChannelPackTests {
     @Test func blackWhiteAndHiddenLayersAtAnotherSize() async throws {
         let session = try document(alpha: 0.5)
         session.document!.layers[0].isVisible = false
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let red = snapshot.manifest.layers[0].id
         let packed = try await ImageExporter.shared.channelPack(snapshot, sources: [.layer(red), .black, .white, .white],
                                                                 width: 4, height: 2)
@@ -95,7 +95,7 @@ struct ChannelPackTests {
         #expect(layers[0].isGroup && layers.dropFirst().allSatisfy { $0.parentID == layers[0].id })
         #expect(session.activeLayer?.name == "Red")
 
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let sources = ChannelPack.Channel.allCases.map { ChannelPack.defaultSource(for: $0, in: snapshot.manifest.layers) }
         let packed = try await ImageExporter.shared.channelPack(snapshot, sources: sources, width: 8, height: 4)
         let pixel = try firstPixel(packed.data)

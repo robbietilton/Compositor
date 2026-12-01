@@ -34,6 +34,30 @@ nonisolated enum DeepLayer {
         return result
     }
 
+    /// High-quality resample into the standard 16-bit layout at another size.
+    static func scaled(_ deep: CGImage, width: Int, height: Int) throws -> CGImage {
+        guard width > 0, height > 0 else { throw ProjectError.invalid }
+        if isHDR(deep) { return try scaledHDR(deep, width: width, height: height) }
+        if deep.width == width, deep.height == height { return try image(deep) }
+        let context = try context(width: width, height: height)
+        context.interpolationQuality = .high
+        BrushRaster.draw(deep, in: CGRect(x: 0, y: 0, width: width, height: height), mask: false, context: context)
+        guard let result = context.makeImage() else { throw ExportError.render }
+        return result
+    }
+
+    /// High-quality resample of half-float HDR pixels into the same layout at another size.
+    static func scaledHDR(_ deep: CGImage, width: Int, height: Int) throws -> CGImage {
+        guard isHDR(deep) else { return try scaled(deep, width: width, height: height) }
+        guard width > 0, height > 0 else { throw ProjectError.invalid }
+        if deep.width == width, deep.height == height { return deep }
+        let context = try context(width: width, height: height, hdr: true)
+        context.interpolationQuality = .high
+        BrushRaster.draw(deep, in: CGRect(x: 0, y: 0, width: width, height: height), mask: false, context: context)
+        guard let result = context.makeImage() else { throw ExportError.render }
+        return result
+    }
+
     /// The layer's 8-bit copy: rounded with a fine noise rather than straight down, so gradients don't step.
     static func dithered(_ deep: CGImage) throws -> CGImage {
         let wide = try canonical(deep)
@@ -149,6 +173,22 @@ nonisolated enum DeepLayer {
         context.interpolationQuality = .high
         BrushRaster.draw(deep, in: CGRect(x: 0, y: 0, width: preview.width, height: preview.height), mask: false, context: context)
         return context.makeImage()
+    }
+
+    /// Flattens HDR half floats to 16-bit sRGB. By default uses a luminance-preserving shoulder above white; `clipHighlights`
+    /// hard-clips to white as the on-screen 8-bit copy does.
+    static func toneMappedSDR(_ hdrImage: CGImage, clipHighlights: Bool = false) throws -> CGImage {
+        guard isHDR(hdrImage) else { return try canonical(hdrImage).makeImage() ?? hdrImage }
+        let normal = try context(width: hdrImage.width, height: hdrImage.height, hdr: false)
+        let source = try hdr(hdrImage)
+        guard let inData = source.data, let outData = normal.data else { throw ExportError.render }
+        withExtendedLifetime(source) {
+            deep_hdr_tone_map_sdr(inData.assumingMemoryBound(to: UInt16.self), source.bytesPerRow,
+                                  outData.assumingMemoryBound(to: UInt16.self), normal.bytesPerRow,
+                                  hdrImage.width, hdrImage.height, clipHighlights ? 1 : 0)
+        }
+        guard let image = normal.makeImage() else { throw ExportError.render }
+        return image
     }
 
     /// Exposure on HDR pixels, exactly: nothing clipped at white, so turning it down brings highlights into view.

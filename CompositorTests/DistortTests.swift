@@ -50,7 +50,7 @@ struct DistortTests {
         let transform = try #require(session.activeLayer?.transform)
         #expect(transform.origin == CGPoint(x: 10, y: 10) && transform.size == CGSize(width: 50, height: 20) && transform.rotation == 0)
 
-        let result = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let result = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let read = try #require(CGContext(data: nil, width: result.width, height: result.height, bitsPerComponent: 8,
             bytesPerRow: result.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
@@ -87,7 +87,7 @@ struct DistortTests {
         // The shape's bounds are 50 × 20; the square's warp is far smaller.
         #expect(transform.size.width < 20 && transform.size.height <= 12, "layer bounds \(transform)")
         #expect(transform.origin.x >= 20 && transform.origin.y >= 14)
-        let result = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let result = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let read = try #require(CGContext(data: nil, width: result.width, height: result.height, bitsPerComponent: 8,
             bytesPerRow: result.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))

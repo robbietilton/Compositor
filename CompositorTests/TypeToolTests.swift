@@ -110,7 +110,7 @@ struct TypeToolTests {
         draft.style.alignment = .right
         draft.style.tracking = 3
         #expect(session.applyText(draft))
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".compositor")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)
@@ -122,7 +122,7 @@ struct TypeToolTests {
         let replacement = try EditorSession.shapeImage(.rectangle, size: CGSize(width: 10, height: 10), color: PaletteColor(red: 1, green: 0, blue: 0))
         reopened.document?.layers[index].asset = ImportedImage(image: replacement, thumbnail: replacement, name: "Painted")
         #expect(reopened.activeLayer?.liveText == nil)
-        #expect(reopened.projectSnapshot()?.manifest.layers[index].text == nil)
+        #expect((try? reopened.projectSnapshot())?.manifest.layers[index].text == nil)
     }
 
     @Test func rasterHasTransparentBackgroundAndColoredGlyphs() throws {
@@ -151,7 +151,7 @@ struct TypeToolTests {
         let fill = try EditorSession.shapeImage(.rectangle, size: size, color: PaletteColor(red: 1, green: 0, blue: 0))
         session.addPixelLayer(fill, at: .zero, name: "Clipped color", editName: "Fill")
         #expect(session.linkMask(source: source, target: try #require(session.activeLayerID)))
-        let exported = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let exported = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let context = try #require(CGContext(data: nil, width: exported.width, height: exported.height,
             bitsPerComponent: 8, bytesPerRow: exported.width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -414,8 +414,8 @@ struct TypeToolTests {
         let pixels = redAndDarkPixels(image)
         #expect(pixels.red > 50 && pixels.dark > 50)
 
-        let snapshot = try #require(session.projectSnapshot())
-        #expect(snapshot.manifest.version == ProjectManifest.current)
+        let snapshot = try #require(try session.projectSnapshot())
+        #expect(snapshot.manifest.version == 23)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("TextColors-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)
@@ -476,7 +476,7 @@ struct TypeToolTests {
         session.textDraft?.selection = NSRange(location: 0, length: 2)
         session.changeTextStyle { $0.setFont("Courier", in: session.textDraft?.selection ?? NSRange()) }
         #expect(session.finishText())
-        let snapshot = try #require(session.projectSnapshot())
+        let snapshot = try #require(try session.projectSnapshot())
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("TextFonts-\(UUID()).comp")
         defer { try? FileManager.default.removeItem(at: url) }
         try await ProjectStore.shared.save(snapshot, to: url)

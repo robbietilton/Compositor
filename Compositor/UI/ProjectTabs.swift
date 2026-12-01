@@ -15,6 +15,7 @@ struct ProjectWorkspaceView: View {
             .disabled(workspace.isManaging)
             .psdConversionSheet(workspace.current.session)
             .rawDevelopSheet(workspace.current.session)
+            .rawDevelopEditorSheet(workspace.current.session)
             .background {
                 ProjectWindowBridge(controller: workspace.current.controller).frame(width: 0, height: 0)
             }

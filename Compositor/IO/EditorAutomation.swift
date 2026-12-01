@@ -222,7 +222,7 @@ final class EditorAutomation {
             guard await workspace.current.controller.save() else { throw Failure("The project wasn’t saved.") }
             return project(workspace.current)
         case "save_project_copy", "export_png", "preview":
-            guard let snapshot = session.projectSnapshot() else { throw busy }
+            guard let snapshot = try session.projectSnapshot() else { throw busy }
             if action == "save_project_copy" {
                 try await ProjectStore.shared.save(snapshot, to: folder.appendingPathComponent("result.comp"))
             } else if action == "export_png" {

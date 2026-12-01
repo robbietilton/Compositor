@@ -2,8 +2,89 @@
 #include "LensPixels.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
+#include <os/lock.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+// Printed only when CAMERA_RAW_BENCHMARK=1, so ordinary renders stay quiet.
+static double camera_raw_now(void) {
+    struct timespec time;
+    clock_gettime(CLOCK_UPTIME_RAW, &time);
+    return (double)time.tv_sec + (double)time.tv_nsec * 1e-9;
+}
+
+static void camera_raw_bench(const char *name, double start) {
+    static int enabled = -1;
+    if (enabled < 0) enabled = getenv("CAMERA_RAW_BENCHMARK") != NULL;
+    if (!enabled) return;
+    fprintf(stderr, "[BENCH] %s %.4f\n", name, camera_raw_now() - start);
+}
+
+static os_unfair_lock camera_raw_stage_lock = OS_UNFAIR_LOCK_INIT;
+static CameraRawNativeStageCounts camera_raw_stage_counts;
+static _Thread_local CameraRawNativeStageCounts *camera_raw_active_trace;
+
+void camera_raw_native_stages_reset(void) {
+    os_unfair_lock_lock(&camera_raw_stage_lock);
+    memset(&camera_raw_stage_counts, 0, sizeof camera_raw_stage_counts);
+    os_unfair_lock_unlock(&camera_raw_stage_lock);
+}
+
+void camera_raw_native_stages_read(CameraRawNativeStageCounts *out) {
+    if (!out) return;
+    os_unfair_lock_lock(&camera_raw_stage_lock);
+    *out = camera_raw_stage_counts;
+    os_unfair_lock_unlock(&camera_raw_stage_lock);
+}
+
+void camera_raw_native_trace_begin(CameraRawNativeStageCounts *trace) {
+    camera_raw_active_trace = trace;
+}
+
+void camera_raw_native_trace_end(void) {
+    camera_raw_active_trace = NULL;
+}
+
+static void camera_raw_stage_add(CameraRawNativeStageCounts delta) {
+    os_unfair_lock_lock(&camera_raw_stage_lock);
+    camera_raw_stage_counts.detail += delta.detail;
+    camera_raw_stage_counts.sharpen += delta.sharpen;
+    camera_raw_stage_counts.noiseLuminance += delta.noiseLuminance;
+    camera_raw_stage_counts.noiseColor += delta.noiseColor;
+    camera_raw_stage_counts.pointColor += delta.pointColor;
+    camera_raw_stage_counts.textureClarity += delta.textureClarity;
+    camera_raw_stage_counts.dehaze += delta.dehaze;
+    camera_raw_stage_counts.glow += delta.glow;
+    camera_raw_stage_counts.vignette += delta.vignette;
+    camera_raw_stage_counts.grain += delta.grain;
+    camera_raw_stage_counts.lensBlur += delta.lensBlur;
+    camera_raw_stage_counts.calibration += delta.calibration;
+    camera_raw_stage_counts.shadows += delta.shadows;
+    camera_raw_stage_counts.lookup += delta.lookup;
+    os_unfair_lock_unlock(&camera_raw_stage_lock);
+    CameraRawNativeStageCounts *trace = camera_raw_active_trace;
+    if (!trace) return;
+    trace->detail += delta.detail;
+    trace->sharpen += delta.sharpen;
+    trace->noiseLuminance += delta.noiseLuminance;
+    trace->noiseColor += delta.noiseColor;
+    trace->pointColor += delta.pointColor;
+    trace->textureClarity += delta.textureClarity;
+    trace->dehaze += delta.dehaze;
+    trace->glow += delta.glow;
+    trace->vignette += delta.vignette;
+    trace->grain += delta.grain;
+    trace->lensBlur += delta.lensBlur;
+    trace->calibration += delta.calibration;
+    trace->shadows += delta.shadows;
+    trace->lookup += delta.lookup;
+}
+
+void camera_raw_native_stage_lens_blur(void) {
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .lensBlur = 1 });
+}
 
 // Runs `body` over `count` items split into a few runs per core, each a (start, end) range, all at once.
 static void in_bands(size_t count, void (^body)(size_t start, size_t end)) {
@@ -221,6 +302,22 @@ static double srgb_encode(double linear) {
     return linear <= 0.0031308 ? linear * 12.92 : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
 }
 
+// Decode of a straight 16-bit code. An opaque pixel indexes this. A partial pixel is decoded from
+// channel/alpha; the stored premultiplied code is not an index.
+static const double *srgb_decode_codes(void) {
+    static double codes[65536];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (int i = 0; i < 65536; ++i) codes[i] = srgb_decode((double)i / 65535.0);
+    });
+    return codes;
+}
+
+static double srgb_decode_straight16(uint16_t code, uint16_t alphaCode, double alpha, const double *codes) {
+    if (alphaCode == 65535) return codes[code];
+    return srgb_decode(fmin(1.0, (double)code / 65535.0 / alpha));
+}
+
 static double rec709(double r, double g, double b) {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -336,6 +433,47 @@ static void write_premultiplied(uint8_t *p, double r, double g, double b, double
     p[2] = (uint8_t)fmin(alpha, fmax(0.0, round(b * alpha)));
 }
 
+static void write_premultiplied16(uint16_t *p, double r, double g, double b, double alpha) {
+    double scale = 65535.0;
+    p[0] = (uint16_t)fmin(alpha * scale, fmax(0.0, round(r * alpha * scale)));
+    p[1] = (uint16_t)fmin(alpha * scale, fmax(0.0, round(g * alpha * scale)));
+    p[2] = (uint16_t)fmin(alpha * scale, fmax(0.0, round(b * alpha * scale)));
+}
+
+void adjust_camera_raw16(uint16_t *rgba, size_t width, size_t height, size_t stride, const float *table, int grid,
+                         int clipping) {
+    if (table && clipping == 0) camera_raw_stage_add((CameraRawNativeStageCounts){ .lookup = 1 });
+    const double inv = 1.0 / 65535.0;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double r = fmin(1.0, p[0] * inv / alpha);
+            double g = fmin(1.0, p[1] * inv / alpha);
+            double b = fmin(1.0, p[2] * inv / alpha);
+            if (table) composed_lookup(table, grid, &r, &g, &b);
+            if (clipping == 1) {
+                int rc = r >= 65534.0 / 65535.0, gc = g >= 65534.0 / 65535.0, bc = b >= 65534.0 / 65535.0;
+                r = rc ? 1 : 0;
+                g = gc ? 1 : 0;
+                b = bc ? 1 : 0;
+            } else if (clipping == 2) {
+                int rc = r <= 0.5 / 65535.0, gc = g <= 0.5 / 65535.0, bc = b <= 0.5 / 65535.0;
+                if (rc || gc || bc) {
+                    r = rc ? 0 : 1;
+                    g = gc ? 0 : 1;
+                    b = bc ? 0 : 1;
+                } else {
+                    r = g = b = 1;
+                }
+            }
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+}
+
 void camera_raw_statistics(const uint8_t *rgba, size_t width, size_t height, size_t stride, double *out) {
     enum { bands = 32 };
     double sums[bands][4];
@@ -358,6 +496,44 @@ void camera_raw_statistics(const uint8_t *rgba, size_t width, size_t height, siz
                 if (p[3] == 255) { r = decode[p[0]]; g = decode[p[1]]; b = decode[p[2]]; }
                 else { r = srgb_decode(fmin(1.0, p[0] / alpha)); g = srgb_decode(fmin(1.0, p[1] / alpha)); b = srgb_decode(fmin(1.0, p[2] / alpha)); }
                 double top = fmax(r, fmax(g, b)), w = alpha / 255.0;
+                brightest += w * top;
+                luminance += w * rec709(r, g, b);
+                logBrightest += w * log(top + 3e-4);
+                weight += w;
+            }
+        }
+        parts[band][0] = brightest; parts[band][1] = luminance; parts[band][2] = logBrightest; parts[band][3] = weight;
+    });
+    double brightest = 0, luminance = 0, logBrightest = 0, weight = 0;
+    for (int band = 0; band < bands; ++band) {
+        brightest += sums[band][0]; luminance += sums[band][1]; logBrightest += sums[band][2]; weight += sums[band][3];
+    }
+    if (weight <= 0) { out[0] = out[1] = out[2] = 0.5; return; }
+    out[0] = srgb_encode(brightest / weight);
+    out[1] = srgb_encode(luminance / weight);
+    out[2] = srgb_encode(exp(logBrightest / weight) - 3e-4);
+}
+
+void camera_raw_statistics16(const uint16_t *rgba, size_t width, size_t height, size_t stride, double *out) {
+    enum { bands = 32 };
+    double sums[bands][4];
+    memset(sums, 0, sizeof sums);
+    double (*parts)[4] = sums;
+    const double inv = 1.0 / 65535.0;
+    size_t rows = (height + bands - 1) / bands;
+    dispatch_apply(bands, DISPATCH_APPLY_AUTO, ^(size_t band) {
+        double brightest = 0, luminance = 0, logBrightest = 0, weight = 0;
+        size_t end = (band + 1) * rows < height ? (band + 1) * rows : height;
+        for (size_t y = band * rows; y < end; ++y) {
+            const uint16_t *row = (const uint16_t *)((const uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                const uint16_t *p = row + x * 4;
+                double alpha = p[3] * inv;
+                if (!alpha) continue;
+                double r = srgb_decode(fmin(1.0, p[0] * inv / alpha));
+                double g = srgb_decode(fmin(1.0, p[1] * inv / alpha));
+                double b = srgb_decode(fmin(1.0, p[2] * inv / alpha));
+                double top = fmax(r, fmax(g, b)), w = alpha;
                 brightest += w * top;
                 luminance += w * rec709(r, g, b);
                 logBrightest += w * log(top + 3e-4);
@@ -517,6 +693,71 @@ static int box_blur_plane(const float *src, float *dst, size_t width, size_t hei
     return 1;
 }
 
+// One plane value at a fractional position, bilinear with edge clamping, for the directional glow's sampling.
+static float sample_plane(const float *plane, size_t width, size_t height, double x, double y) {
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x > (double)(width - 1)) x = (double)(width - 1);
+    if (y > (double)(height - 1)) y = (double)(height - 1);
+    size_t x0 = (size_t)x, y0 = (size_t)y;
+    size_t x1 = x0 + 1 < width ? x0 + 1 : x0;
+    size_t y1 = y0 + 1 < height ? y0 + 1 : y0;
+    double fx = x - (double)x0, fy = y - (double)y0;
+    double top = plane[y0 * width + x0] * (1 - fx) + plane[y0 * width + x1] * fx;
+    double bottom = plane[y1 * width + x0] * (1 - fx) + plane[y1 * width + x1] * fx;
+    return (float)(top * (1 - fy) + bottom * fy);
+}
+
+// The directional glow: the highlight plane smeared along one axis, so a bright source trails the way light streaks
+// across a lens. Motion runs one way from each highlight; Streak runs both ways. `directionDegrees` is measured
+// counterclockwise from the picture's +x axis (0 is right, 90 is up), the same convention as Motion Blur's angle.
+// `softness` 0 is a flat bar, 100 fades linearly to nothing at the reach. Taps are capped so a long reach costs a
+// bounded amount, and bilinear spacing keeps the trail continuous rather than stepped. Returns 0 if a tap buffer
+// could not be allocated; `dst` may not alias `src`.
+static int directional_glow_plane(const float *src, float *dst, size_t width, size_t height,
+                                  int reach, double directionDegrees, double softness, int bidirectional) {
+    if (reach < 1) {
+        memcpy(dst, src, width * height * sizeof(float));
+        return 1;
+    }
+    double radians = directionDegrees * M_PI / 180.0;
+    double ux = cos(radians), uy = -sin(radians);
+    double taper = fmin(1.0, fmax(0.0, softness / 100.0));
+    int taps = bidirectional ? 2 * reach + 1 : reach + 1;
+    if (taps > 33) taps = 33;
+    if (taps < 2) taps = 2;
+    double first = bidirectional ? -(double)reach : 0;
+    double last = (double)reach;
+    double step = (last - first) / (double)(taps - 1);
+    if (step <= 0) step = 1;
+    // Weights are the taper profile at each tap's distance from the pixel; normalized once so the glow carries the
+    // highlights' own brightness rather than growing with the tap count. Allocated rather than a stack array because
+    // the band block below has to capture it.
+    double *weights = malloc((size_t)taps * sizeof(double));
+    if (!weights) return 0;
+    double total = 0;
+    for (int i = 0; i < taps; ++i) {
+        double distance = fabs(first + step * i) / (double)(reach > 0 ? reach : 1);
+        double weight = 1.0 - taper * fmin(1.0, distance);
+        weights[i] = weight > 0 ? weight : 0;
+        total += weights[i];
+    }
+    if (total <= 0) total = 1;
+    in_bands(height, ^(size_t bandFirst, size_t bandLast) { for (size_t y = bandFirst; y < bandLast; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            double sum = 0;
+            for (int i = 0; i < taps; ++i) {
+                double offset = first + step * i;
+                sum += weights[i] * sample_plane(src, width, height,
+                                                 (double)x - ux * offset, (double)y - uy * offset);
+            }
+            dst[y * width + x] = (float)(sum / total);
+        }
+    } });
+    free(weights);
+    return 1;
+}
+
 // An edge-aware blur (He's guided filter, the plane guiding itself): smooth within regions, stopping at edges, so
 // the detail taken against it has no halos. `epsilon` is the variance an edge needs to be kept.
 static int guided_filter_plane(const float *src, float *dst, size_t width, size_t height, int radius, float epsilon) {
@@ -544,19 +785,23 @@ static int guided_filter_plane(const float *src, float *dst, size_t width, size_
 // The mean of each pixel's square neighborhood, `radius` either side, over the part of it inside the plane (the window
 // shrinks at the edges rather than repeating them). For planes a few hundred pixels across; `dst` may not alias `src`.
 static int box_mean_plane(const float *src, float *dst, size_t width, size_t height, int radius) {
-    float *temp = malloc(width * height * sizeof(float));
+    size_t count = width * height;
+    float *temp = malloc(count * sizeof(float));
     if (!temp) return 0;
-    for (size_t y = 0; y < height; ++y) {
-        const float *row = src + y * width;
-        double sum = 0;
-        size_t lo = 0, hi = 0;   // the window is [lo, hi)
-        for (size_t x = 0; x < width; ++x) {
-            size_t want_lo = x > (size_t)radius ? x - radius : 0, want_hi = x + radius + 1 < width ? x + radius + 1 : width;
-            while (hi < want_hi) sum += row[hi++];
-            while (lo < want_lo) sum -= row[lo++];
-            temp[y * width + x] = (float)(sum / (double)(hi - lo));
+    in_bands(height, ^(size_t first, size_t last) {
+        for (size_t y = first; y < last; ++y) {
+            const float *row = src + y * width;
+            double sum = 0;
+            size_t lo = 0, hi = 0;   // the window is [lo, hi)
+            for (size_t x = 0; x < width; ++x) {
+                size_t want_lo = x > (size_t)radius ? x - radius : 0, want_hi = x + radius + 1 < width ? x + radius + 1 : width;
+                while (hi < want_hi) sum += row[hi++];
+                while (lo < want_lo) sum -= row[lo++];
+                temp[y * width + x] = (float)(sum / (double)(hi - lo));
+            }
         }
-    }
+    });
+    // Vertical pass scans full columns; parallelizing over x thrashes cache on large frames.
     for (size_t x = 0; x < width; ++x) {
         double sum = 0;
         size_t lo = 0, hi = 0;
@@ -706,6 +951,153 @@ void adjust_camera_raw_shadows(uint8_t *rgba, size_t width, size_t height, size_
     free(low); free(weight); free(mean); free(square); free(a); free(b);
 }
 
+static os_unfair_lock shadows16_lock = OS_UNFAIR_LOCK_INIT;
+static float *shadows16_scratch = NULL;
+static size_t shadows16_cells = 0;
+
+void adjust_camera_raw_shadows16(uint16_t *rgba, size_t width, size_t height, size_t stride, const float *coefficients,
+                                 int xCount, float xLow, float xStep, int kCount, float kLow, float kStep) {
+    if (!width || !height || xCount < 2 || kCount < 1) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .shadows = 1 });
+    double bench = camera_raw_now();
+    const double floorY = 1.0 / 8192.0, inv = 1.0 / 65535.0;
+    const double *codes = srgb_decode_codes();
+    enum { bands = 32 };
+    double sums[bands][4];
+    memset(sums, 0, sizeof sums);
+    double (*parts)[4] = sums;
+    size_t rows = (height + bands - 1) / bands;
+    dispatch_apply(bands, DISPATCH_APPLY_AUTO, ^(size_t band) {
+        double total = 0, count = 0, all = 0, allCount = 0;
+        size_t start = band * rows, end = start + rows < height ? start + rows : height;
+        for (size_t y = start; y < end; ++y) {
+            const uint16_t *row = (const uint16_t *)((const uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                const uint16_t *p = row + x * 4;
+                if (!p[3]) continue;
+                double alpha = p[3] * inv;
+                double r = srgb_decode_straight16(p[0], p[3], alpha, codes);
+                double g = srgb_decode_straight16(p[1], p[3], alpha, codes);
+                double b = srgb_decode_straight16(p[2], p[3], alpha, codes);
+                double luminance = rec709(r, g, b);
+                all += luminance; allCount += 1;
+                uint16_t v = p[1];
+                int textured = (x > 0 && p[-3] != v) || (x + 1 < width && p[5] != v)
+                    || (y > 0 && ((const uint16_t *)((const uint8_t *)p - stride))[1] != v)
+                    || (y + 1 < height && ((const uint16_t *)((const uint8_t *)p + stride))[1] != v);
+                if (textured) { total += luminance; count += 1; }
+            }
+        }
+        parts[band][0] = total; parts[band][1] = count; parts[band][2] = all; parts[band][3] = allCount;
+    });
+    double total = 0, count = 0, all = 0, allCount = 0;
+    for (int band = 0; band < bands; ++band) { total += sums[band][0]; count += sums[band][1]; all += sums[band][2]; allCount += sums[band][3]; }
+    double key = log2(fmax(floorY, count > 0 ? total / count : allCount > 0 ? all / allCount : 0.18));
+    camera_raw_bench("shadows16.key", bench);
+    bench = camera_raw_now();
+    size_t shortSide = width < height ? width : height;
+    size_t scale = shortSide / 384 > 1 ? shortSide / 384 : 1;
+    size_t lw = (width + scale - 1) / scale, lh = (height + scale - 1) / scale, cells = lw * lh;
+    os_unfair_lock_lock(&shadows16_lock);
+    if (shadows16_cells < cells) {
+        float *grown = realloc(shadows16_scratch, cells * 6 * sizeof(float));
+        if (!grown) { os_unfair_lock_unlock(&shadows16_lock); return; }
+        shadows16_scratch = grown;
+        shadows16_cells = cells;
+    }
+    float *low = shadows16_scratch, *weight = low + cells, *mean = weight + cells;
+    float *square = mean + cells, *a = square + cells, *b = a + cells;
+    memset(low, 0, cells * 2 * sizeof(float));
+    int ok = 1;
+    if (ok) {
+        // Each low-res row owns the source rows that fall into it, so the adds stay in the same order as one
+        // pass down the picture and the rows can run together.
+        in_bands(lh, ^(size_t first, size_t last) { for (size_t ly = first; ly < last; ++ly) {
+            size_t y0 = ly * scale, y1 = y0 + scale < height ? y0 + scale : height;
+            float *lowRow = low + ly * lw, *weightRow = weight + ly * lw;
+            for (size_t y = y0; y < y1; ++y) {
+                const uint16_t *row = (const uint16_t *)((const uint8_t *)rgba + y * stride);
+                for (size_t x = 0; x < width; ++x) {
+                    const uint16_t *p = row + x * 4;
+                    if (!p[3]) continue;
+                    double alpha = p[3] * inv;
+                    double r = srgb_decode_straight16(p[0], p[3], alpha, codes);
+                    double g = srgb_decode_straight16(p[1], p[3], alpha, codes);
+                    double bl = srgb_decode_straight16(p[2], p[3], alpha, codes);
+                    lowRow[x / scale] += (float)log2(fmax(floorY, rec709(r, g, bl)));
+                    weightRow[x / scale] += 1;
+                }
+            }
+            for (size_t x = 0; x < lw; ++x) lowRow[x] = weightRow[x] > 0 ? lowRow[x] / weightRow[x] : (float)key;
+        } });
+        camera_raw_bench("shadows16.downsample", bench);
+        bench = camera_raw_now();
+        size_t lowShort = lw < lh ? lw : lh;
+        int radius = (int)lround(0.25 * lowShort);
+        if (radius < 1) radius = 1;
+        const float epsilon = 1.5f;
+        ok = box_mean_plane(low, mean, lw, lh, radius);
+        if (ok) {
+            for (size_t i = 0; i < cells; ++i) a[i] = low[i] * low[i];
+            ok = box_mean_plane(a, square, lw, lh, radius);
+        }
+        if (ok) {
+            for (size_t i = 0; i < cells; ++i) {
+                float variance = fmaxf(0, square[i] - mean[i] * mean[i]);
+                a[i] = variance / (variance + epsilon);
+                b[i] = mean[i] - a[i] * mean[i];
+            }
+            ok = box_mean_plane(a, mean, lw, lh, radius) && box_mean_plane(b, square, lw, lh, radius);
+        }
+        camera_raw_bench("shadows16.guided", bench);
+    }
+    bench = camera_raw_now();
+    if (ok) {
+        const float *ma = mean, *mb = square;
+        size_t plane = (size_t)xCount * (size_t)kCount;
+        double kp = fmin(kCount - 1, fmax(0, (key - kLow) / kStep));
+        int k0 = (int)kp < kCount - 1 ? (int)kp : kCount - 1, k1 = k0 + 1 < kCount ? k0 + 1 : k0;
+        double kt = kp - k0;
+        in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+            double fy = fmin(lh - 1, fmax(0, (y + 0.5) / scale - 0.5));
+            size_t y0 = (size_t)fy, y1 = y0 + 1 < lh ? y0 + 1 : y0;
+            double ty = fy - y0;
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                uint16_t *p = row + x * 4;
+                double alpha = p[3] * inv;
+                if (!alpha) continue;
+                double r = srgb_decode_straight16(p[0], p[3], alpha, codes);
+                double g = srgb_decode_straight16(p[1], p[3], alpha, codes);
+                double bl = srgb_decode_straight16(p[2], p[3], alpha, codes);
+                double luminance = rec709(r, g, bl);
+                if (luminance <= floorY) continue;
+                double fx = fmin(lw - 1, fmax(0, (x + 0.5) / scale - 0.5));
+                size_t x0 = (size_t)fx, x1 = x0 + 1 < lw ? x0 + 1 : x0;
+                double tx = fx - x0;
+                double sa = (ma[y0 * lw + x0] * (1 - tx) + ma[y0 * lw + x1] * tx) * (1 - ty) + (ma[y1 * lw + x0] * (1 - tx) + ma[y1 * lw + x1] * tx) * ty;
+                double sb = (mb[y0 * lw + x0] * (1 - tx) + mb[y0 * lw + x1] * tx) * (1 - ty) + (mb[y1 * lw + x0] * (1 - tx) + mb[y1 * lw + x1] * tx) * ty;
+                double level = log2(luminance), region = sa * level + sb, detail = level - region;
+                double xp = fmin(xCount - 1, fmax(0, (region - key - xLow) / xStep));
+                int x0c = (int)xp < xCount - 1 ? (int)xp : xCount - 2;
+                double xt = xp - x0c;
+                double term[3];
+                for (int t = 0; t < 3; ++t) {
+                    const float *c = coefficients + t * plane;
+                    double row0 = c[k0 * xCount + x0c] * (1 - xt) + c[k0 * xCount + x0c + 1] * xt;
+                    double row1 = c[k1 * xCount + x0c] * (1 - xt) + c[k1 * xCount + x0c + 1] * xt;
+                    term[t] = row0 * (1 - kt) + row1 * kt;
+                }
+                double lift = term[0] + term[1] * fmax(detail, 0) + term[2] * fmin(detail, 0);
+                double gain = exp2(lift);
+                write_premultiplied16(p, srgb_encode(r * gain), srgb_encode(g * gain), srgb_encode(bl * gain), alpha);
+            }
+        } });
+        camera_raw_bench("shadows16.pixels", bench);
+    }
+    os_unfair_lock_unlock(&shadows16_lock);
+}
+
 static int effects_radius(double base, double scale) {
     double radius = base * (scale > 0 ? scale : 1);
     if (radius < 1) radius = 1;
@@ -758,6 +1150,252 @@ static void dehaze_haze(const uint8_t *rgba, size_t width, size_t height, size_t
             weight += p[3];
         }
     for (int k = 0; k < 3; ++k) haze[k] = weight > 0 ? sum[k] / weight : 1;
+}
+
+// Encoded Rec. 709 luminance as a 16-bit code. The whole code is one tie group for the percentile.
+static int dehaze_level16(double r, double g, double b) {
+    int level = (int)lround(65535.0 * rec709(r, g, b));
+    if (level < 0) level = 0;
+    if (level > 65535) level = 65535;
+    return level;
+}
+
+// Same brightest-one-percent rule as `dehaze_haze`, on straight encoded 16-bit color. Fully transparent
+// pixels are skipped. Histogram weight is coverage; the mean uses that same coverage once.
+static void dehaze_haze16(const uint16_t *rgba, size_t width, size_t height, size_t stride, double haze[3]) {
+    enum { bins = 65536, bands = 8 };
+    double *parts = calloc((size_t)bands * bins, sizeof(double));
+    if (!parts) {
+        haze[0] = haze[1] = haze[2] = 1;
+        return;
+    }
+    size_t rows = (height + bands - 1) / bands;
+    dispatch_apply(bands, DISPATCH_APPLY_AUTO, ^(size_t band) {
+        size_t first = band * rows, last = first + rows < height ? first + rows : height;
+        double *hist = parts + band * bins;
+        for (size_t y = first; y < last; ++y) {
+            const uint16_t *row = (const uint16_t *)((const uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                const uint16_t *p = row + x * 4;
+                if (!p[3]) continue;
+                double alpha = (double)p[3];
+                double r = fmin(1.0, p[0] / alpha), g = fmin(1.0, p[1] / alpha), b = fmin(1.0, p[2] / alpha);
+                hist[dehaze_level16(r, g, b)] += alpha / 65535.0;
+            }
+        }
+    });
+    for (int band = 1; band < bands; ++band) {
+        double *src = parts + (size_t)band * bins;
+        for (int i = 0; i < bins; ++i) parts[i] += src[i];
+    }
+    double total = 0;
+    for (int i = 0; i < bins; ++i) total += parts[i];
+    int threshold = bins - 1;
+    for (double above = 0; threshold > 0 && above + parts[threshold] < total * 0.01; --threshold) above += parts[threshold];
+    free(parts);
+    double sums[bands][4];
+    memset(sums, 0, sizeof sums);
+    double (*partSums)[4] = sums;
+    dispatch_apply(bands, DISPATCH_APPLY_AUTO, ^(size_t band) {
+        size_t first = band * rows, last = first + rows < height ? first + rows : height;
+        double red = 0, green = 0, blue = 0, weight = 0;
+        for (size_t y = first; y < last; ++y) {
+            const uint16_t *row = (const uint16_t *)((const uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                const uint16_t *p = row + x * 4;
+                if (!p[3]) continue;
+                double alpha = (double)p[3];
+                double r = fmin(1.0, p[0] / alpha), g = fmin(1.0, p[1] / alpha), b = fmin(1.0, p[2] / alpha);
+                if (dehaze_level16(r, g, b) < threshold) continue;
+                red += r * alpha;
+                green += g * alpha;
+                blue += b * alpha;
+                weight += alpha;
+            }
+        }
+        partSums[band][0] = red;
+        partSums[band][1] = green;
+        partSums[band][2] = blue;
+        partSums[band][3] = weight;
+    });
+    double sum[3] = {0, 0, 0}, weight = 0;
+    for (int band = 0; band < bands; ++band) {
+        sum[0] += sums[band][0];
+        sum[1] += sums[band][1];
+        sum[2] += sums[band][2];
+        weight += sums[band][3];
+    }
+    for (int k = 0; k < 3; ++k) haze[k] = weight > 0 ? sum[k] / weight : 1;
+}
+
+void adjust_camera_raw_dehaze16(uint16_t *rgba, size_t width, size_t height, size_t stride, double amount) {
+    if (!rgba || width == 0 || height == 0 || amount == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .dehaze = 1 });
+    double haze[3] = {1, 1, 1};
+    dehaze_haze16(rgba, width, height, stride, haze);
+    const double *hazeColor = haze;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] / 65535.0;
+            if (!alpha) continue;
+            double r = fmin(1.0, p[0] / (double)p[3]);
+            double g = fmin(1.0, p[1] / (double)p[3]);
+            double b = fmin(1.0, p[2] / (double)p[3]);
+            effects_dehaze(&r, &g, &b, amount, hazeColor);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+}
+
+void adjust_camera_raw_glow16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                              double glow, int glowStyle, double glowRange, double glowSpread, double glowWarmth,
+                              double glowDirection, double glowSoftness, double scale) {
+    if (!rgba || width == 0 || height == 0 || !(glow > 0)) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .glow = 1 });
+    size_t count = width * height;
+    float *luma = malloc(count * sizeof(float));
+    float *glowPlane = NULL;
+    int failed = 0;
+    if (!luma) return;
+    const double inv = 1.0 / 65535.0;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) { luma[y * width + x] = 0; continue; }
+            double r = fmin(1.0, p[0] * inv / alpha);
+            double g = fmin(1.0, p[1] * inv / alpha);
+            double b = fmin(1.0, p[2] * inv / alpha);
+            luma[y * width + x] = (float)rec709(r, g, b);
+        }
+    } });
+    double spread = glowSpread / 100.0;
+    double base = glowStyle == 1 ? 2.0 : 5.0;
+    double widened = base * (1.0 + spread);
+    if (widened < 1) widened = 1;
+    int glowRadius = effects_radius(widened, scale);
+    float threshold = (float)(0.55 + 0.4 * (glowRange / 100.0));
+    glowPlane = malloc(count * sizeof(float));
+    float *source = malloc(count * sizeof(float));
+    if (!glowPlane || !source) failed = 1;
+    else {
+        float denom = 1.0f - threshold;
+        if (denom < 0.05f) denom = 0.05f;
+        for (size_t i = 0; i < count; ++i) {
+            float t = (luma[i] - threshold) / denom;
+            if (t < 0) t = 0;
+            if (t > 1) t = 1;
+            source[i] = t;
+        }
+        if (glowStyle == 3 || glowStyle == 4) {
+            failed = !directional_glow_plane(source, glowPlane, width, height, glowRadius,
+                                             glowDirection, glowSoftness, glowStyle == 4);
+        } else {
+            failed = !box_blur_plane(source, glowPlane, width, height, glowRadius);
+        }
+    }
+    free(source);
+    free(luma);
+    if (failed || !glowPlane) {
+        free(glowPlane);
+        return;
+    }
+    double warmth = glowWarmth / 100.0;
+    double glowRed, glowGreen, glowBlue, glowGain;
+    if (glowStyle == 2) {
+        glowRed = 1;
+        glowGreen = 0.35 - 0.3 * warmth;
+        glowBlue = 0.2 - 0.2 * warmth;
+        glowGain = 1;
+    } else {
+        glowRed = 0.75 + 0.25 * warmth;
+        glowGreen = 0.6 + 0.2 * warmth;
+        glowBlue = 0.75 - 0.6 * warmth;
+        glowGain = glowStyle == 1 ? 1.4 : 1;
+    }
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            size_t index = y * width + x;
+            double r = fmin(1.0, p[0] * inv / alpha);
+            double g = fmin(1.0, p[1] * inv / alpha);
+            double b = fmin(1.0, p[2] * inv / alpha);
+            double add = glowPlane[index] * (glow / 100.0) * glowGain;
+            r = camera_clamp(r + add * glowRed);
+            g = camera_clamp(g + add * glowGreen);
+            b = camera_clamp(b + add * glowBlue);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+    free(glowPlane);
+}
+
+static void effects_vignette(double *r, double *g, double *b, size_t x, size_t y, size_t width, size_t height,
+                             double amount, double midpoint, double roundness, double feather, double highlights,
+                             int style);
+
+void adjust_camera_raw_vignette16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                                    double vignetteAmount, double vignetteMidpoint, double vignetteRoundness,
+                                    double vignetteFeather, double vignetteHighlights, int vignetteStyle) {
+    if (!rgba || width == 0 || height == 0 || vignetteAmount == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .vignette = 1 });
+    const double inv = 1.0 / 65535.0;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double r = fmin(1.0, p[0] * inv / alpha);
+            double g = fmin(1.0, p[1] * inv / alpha);
+            double b = fmin(1.0, p[2] * inv / alpha);
+            effects_vignette(&r, &g, &b, x, y, width, height, vignetteAmount, vignetteMidpoint, vignetteRoundness,
+                             vignetteFeather, vignetteHighlights, vignetteStyle);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+}
+
+void adjust_camera_raw_grain16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                               double amount, double size, double roughness, uint32_t seed,
+                               double originX, double originY, double unitsPerPixel) {
+    if (!(amount > 0) || !(unitsPerPixel > 0) || !rgba || width == 0 || height == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .grain = 1 });
+    if (!(size > 0)) size = 1;
+    float strength = (float)(amount > 100 ? 1.0 : amount / 100.0) * 0.35f;
+    float rough = (float)(roughness < 0 ? 0.0 : roughness > 100 ? 1.0 : roughness / 100.0);
+    uint32_t fineSeed = mix32(seed ^ 0xA511E9B3U);
+    double detailSize = fmax(0.5, size * 0.35);
+    const double inv = 1.0 / 65535.0;
+    for (size_t y = 0; y < height; y++) {
+        double v = originY + ((double)y + 0.5) * unitsPerPixel;
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; x++, row += 4) {
+            uint16_t *p = row;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double u = originX + ((double)x + 0.5) * unitsPerPixel;
+            float smooth = grain_field(u, v, size, seed);
+            float fine = grain_field(u, v, detailSize, fineSeed);
+            float noise = smooth + (fine - smooth) * rough;
+            double r = fmin(1.0, p[0] * inv / alpha);
+            double g = fmin(1.0, p[1] * inv / alpha);
+            double b = fmin(1.0, p[2] * inv / alpha);
+            float level = (float)(rec709(r, g, b));
+            if (level > 1) level = 1;
+            float delta = noise * strength * (0.4f + 2.4f * level * (1.0f - level));
+            r = camera_clamp(r + delta);
+            g = camera_clamp(g + delta);
+            b = camera_clamp(b + delta);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    }
 }
 
 /// The vignette's strength at a point `px`, `py` of a `width` × `height` frame (0 at its middle, 1 past its edges).
@@ -892,6 +1530,7 @@ void adjust_camera_raw_clip_overlay(uint8_t *rgba, size_t width, size_t height, 
 void adjust_camera_raw_effects(uint8_t *rgba, size_t width, size_t height, size_t stride,
                                double texture, double clarity, double dehaze,
                                double glow, int glowStyle, double glowRange, double glowSpread, double glowWarmth,
+                               double glowDirection, double glowSoftness,
                                double vignetteAmount, double vignetteMidpoint, double vignetteRoundness,
                                double vignetteFeather, double vignetteHighlights, int vignetteStyle,
                                double scale) {
@@ -948,7 +1587,14 @@ void adjust_camera_raw_effects(uint8_t *rgba, size_t width, size_t height, size_
                     if (t > 1) t = 1;
                     source[i] = t;
                 }
-                failed = !box_blur_plane(source, glowPlane, width, height, glowRadius);
+                if (glowStyle == 3 || glowStyle == 4) {
+                    // Motion smears one way from each highlight, Streak both ways. The reach is the same radius the
+                    // other styles use, so Spread means the same thing whichever style is chosen.
+                    failed = !directional_glow_plane(source, glowPlane, width, height, glowRadius,
+                                                     glowDirection, glowSoftness, glowStyle == 4);
+                } else {
+                    failed = !box_blur_plane(source, glowPlane, width, height, glowRadius);
+                }
             }
             free(source);
         }
@@ -1193,13 +1839,28 @@ void adjust_camera_raw_curve_color(uint8_t *rgba, size_t width, size_t height, s
 }
 
 void camera_raw_table_curves(float *table, int grid, const float *toneLut, const float *redLut, const float *greenLut,
-                             const float *blueLut) {
+                             const float *blueLut, double refineSaturation) {
     size_t entries = (size_t)grid * grid * grid;
     for (size_t i = 0; i < entries; ++i) {
         float *c = table + i * 3;
-        c[0] = (float)lut_at(redLut, lut_at(toneLut, c[0]));
-        c[1] = (float)lut_at(greenLut, lut_at(toneLut, c[1]));
-        c[2] = (float)lut_at(blueLut, lut_at(toneLut, c[2]));
+        double r = c[0], g = c[1], b = c[2];
+        double curvedR = lut_at(toneLut, r), curvedG = lut_at(toneLut, g), curvedB = lut_at(toneLut, b);
+        if (refineSaturation < 0) {
+            double br = r, bg = g, bb = b;
+            scale_luminance(&br, &bg, &bb, lut_at(toneLut, rec709(r, g, b)));
+            double k = -refineSaturation;
+            curvedR += (br - curvedR) * k;
+            curvedG += (bg - curvedG) * k;
+            curvedB += (bb - curvedB) * k;
+        } else if (refineSaturation > 0) {
+            double lum = rec709(curvedR, curvedG, curvedB), factor = 1 + refineSaturation;
+            curvedR = camera_clamp(lum + (curvedR - lum) * factor);
+            curvedG = camera_clamp(lum + (curvedG - lum) * factor);
+            curvedB = camera_clamp(lum + (curvedB - lum) * factor);
+        }
+        c[0] = (float)lut_at(redLut, curvedR);
+        c[1] = (float)lut_at(greenLut, curvedG);
+        c[2] = (float)lut_at(blueLut, curvedB);
     }
 }
 
@@ -1544,6 +2205,256 @@ void adjust_camera_raw_detail(uint8_t *rgba, size_t width, size_t height, size_t
     free(work);
 }
 
+static os_unfair_lock detail16_lock = OS_UNFAIR_LOCK_INIT;
+static float *detail16_scratch = NULL;
+static size_t detail16_count = 0;
+
+void adjust_camera_raw_point_color16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                                     const float *points, int pointCount) {
+    if (!rgba || !points || pointCount <= 0 || width == 0 || height == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .pointColor = 1 });
+    const double inv = 1.0 / 65535.0;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+            double h, s, l;
+            rgb_to_hsl(r, g, b, &h, &s, &l);
+            for (int i = 0; i < pointCount; ++i) {
+                const float *point = points + i * 9;
+                double w = point_weight(h, s, l, point);
+                if (w <= 0) continue;
+                h += point[3] * w * (30.0 / 360);
+                s = camera_clamp(s * (1 + point[4] * w));
+                l = camera_clamp(l + point[5] * w * 0.25);
+            }
+            if (h < 0) h += 1;
+            if (h >= 1) h -= 1;
+            hsl_to_rgb(h, s, l, &r, &g, &b);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+}
+
+static os_unfair_lock texture16_lock = OS_UNFAIR_LOCK_INIT;
+static float *texture16_scratch = NULL;
+static size_t texture16_count = 0;
+
+void adjust_camera_raw_texture_clarity16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                                         double texture, double clarity) {
+    if (!rgba || width == 0 || height == 0) return;
+    if (texture == 0 && clarity == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .textureClarity = 1 });
+    size_t count = width * height;
+    const double inv = 1.0 / 65535.0;
+    os_unfair_lock_lock(&texture16_lock);
+    if (texture16_count < count) {
+        float *grown = realloc(texture16_scratch, count * 3 * sizeof(float));
+        if (!grown) { os_unfair_lock_unlock(&texture16_lock); return; }
+        texture16_scratch = grown;
+        texture16_count = count;
+    }
+    float *luma = texture16_scratch, *fine = luma + count, *coarse = luma + 2 * count;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) { luma[y * width + x] = 0; continue; }
+            double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+            luma[y * width + x] = (float)rec709(r, g, b);
+        }
+    } });
+    double side = (double)(width > height ? width : height);
+    int failed = 0;
+    if (texture != 0) {
+        int radius = (int)fmax(1, lround(side * 8.0 / 1456.0));
+        if (!guided_filter_plane(luma, fine, width, height, radius, 0.01f)) failed = 1;
+    }
+    if (!failed && clarity != 0) {
+        int radius = (int)fmax(2, lround(side * 32.0 / 1456.0));
+        if (!guided_filter_plane(luma, coarse, width, height, radius, 0.01f)) failed = 1;
+    }
+    if (failed) { os_unfair_lock_unlock(&texture16_lock); return; }
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            size_t index = y * width + x;
+            double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+            double tone = rec709(r, g, b);
+            double detail = 0;
+            if (texture != 0) detail += (texture / 100.0) * (texture > 0 ? 0.6 : 0.5) * (tone - fine[index]);
+            if (clarity != 0) detail += (clarity / 100.0) * (clarity > 0 ? 0.85 : 0.5) * (tone - coarse[index]);
+            if (detail != 0) scale_luminance(&r, &g, &b, camera_clamp(tone + detail));
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+    os_unfair_lock_unlock(&texture16_lock);
+}
+
+void adjust_camera_raw_detail16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                                double sharpenAmount, double sharpenRadius, double sharpenDetail, double sharpenMasking,
+                                double noiseLuminance, double noiseLuminanceDetail, double noiseLuminanceContrast,
+                                double noiseColor, double noiseColorDetail, double noiseColorSmoothness, double scale) {
+    if (width == 0 || height == 0) return;
+    if (sharpenAmount == 0 && noiseLuminance == 0 && noiseColor == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){
+        .detail = 1,
+        .sharpen = sharpenAmount > 0,
+        .noiseLuminance = noiseLuminance > 0,
+        .noiseColor = noiseColor > 0
+    });
+    size_t count = width * height;
+    const double inv = 1.0 / 65535.0;
+    os_unfair_lock_lock(&detail16_lock);
+    if (detail16_count < count) {
+        float *grown = realloc(detail16_scratch, count * 2 * sizeof(float));
+        if (!grown) { os_unfair_lock_unlock(&detail16_lock); return; }
+        detail16_scratch = grown;
+        detail16_count = count;
+    }
+    float *luma = detail16_scratch, *work = luma + count;
+    float *coverage = NULL, *local = NULL, *planes = NULL;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) { luma[y * width + x] = 0; continue; }
+            double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+            luma[y * width + x] = (float)rec709(r, g, b);
+        }
+    } });
+    if (noiseLuminance > 0) {
+        double strength = noiseLuminance / 100.0;
+        double preserve = noiseLuminanceDetail / 100.0;
+        double contrast = noiseLuminanceContrast / 100.0;
+        coverage = malloc(count * sizeof(float));
+        if (!coverage) goto done;
+        for (size_t y = 0; y < height; ++y) {
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) coverage[y * width + x] = (float)(row[x * 4 + 3] * inv);
+        }
+        double sigma = fmax(0.5 / 255.0, noise_sigma(luma, coverage, width, height));
+        double h = sigma * (0.2 + 1.1 * strength) * (1.3 - 0.6 * preserve);
+        int search = (int)lround(fmin(7, fmax(3, 7 * (scale > 0 ? scale : 1)))), patch = scale < 0.5 ? 1 : 2;
+        int finished = nonlocal_means(luma, coverage, work, width, height, search, patch, h, sigma * (0.4 + 0.6 * (1 - preserve)));
+        if (!finished) goto done;
+        local = contrast != 0 ? malloc(count * sizeof(float)) : NULL;
+        if (local && !box_blur_plane(work, local, width, height, effects_radius(2, scale))) { free(local); local = NULL; }
+        for (size_t y = 0; y < height; ++y) {
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                uint16_t *p = row + x * 4;
+                double alpha = p[3] * inv;
+                if (!alpha) continue;
+                size_t index = y * width + x;
+                float target = work[index];
+                if (local) target = (float)(target + contrast * 0.5 * (work[index] - local[index]));
+                luma[index] = target;
+                double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+                scale_luminance(&r, &g, &b, target);
+                write_premultiplied16(p, r, g, b, alpha);
+            }
+        }
+    }
+    if (noiseColor > 0) {
+        double strength = noiseColor / 100.0;
+        int radius = effects_radius(1.5 + strength * 4.0 * (0.5 + noiseColorSmoothness / 100.0), scale);
+        planes = malloc(count * sizeof(float) * 6);
+        if (!planes) goto done;
+        float *red = planes, *blue = planes + count, *weight = planes + 2 * count;
+        float *redBlur = planes + 3 * count, *blueBlur = planes + 4 * count, *weightBlur = planes + 5 * count;
+        for (size_t y = 0; y < height; ++y) {
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                uint16_t *p = row + x * 4;
+                size_t index = y * width + x;
+                double alpha = p[3] * inv;
+                if (!alpha) { red[index] = 0; blue[index] = 0; weight[index] = 0; continue; }
+                double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+                double luminance = rec709(r, g, b), cover = alpha;
+                red[index] = (float)((r - luminance) * cover);
+                blue[index] = (float)((b - luminance) * cover);
+                weight[index] = (float)cover;
+            }
+        }
+        if (!box_blur_plane(red, redBlur, width, height, radius) || !box_blur_plane(blue, blueBlur, width, height, radius)
+            || !box_blur_plane(weight, weightBlur, width, height, radius)) goto done;
+        for (size_t i = 0; i < count; ++i) {
+            if (weightBlur[i] > 1e-6f) { redBlur[i] /= weightBlur[i]; blueBlur[i] /= weightBlur[i]; }
+        }
+        double preserve = noiseColorDetail / 100.0;
+        size_t reach = (size_t)radius;
+        for (size_t y = 0; y < height; ++y) {
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            size_t up = y >= reach ? y - reach : 0, down = y + reach < height ? y + reach : height - 1;
+            for (size_t x = 0; x < width; ++x) {
+                uint16_t *p = row + x * 4;
+                double alpha = p[3] * inv;
+                if (!alpha) continue;
+                size_t index = y * width + x;
+                size_t left = x >= reach ? x - reach : 0, right = x + reach < width ? x + reach : width - 1;
+                double dx = fabs(redBlur[y * width + right] - redBlur[y * width + left]) + fabs(blueBlur[y * width + right] - blueBlur[y * width + left]);
+                double dy = fabs(redBlur[down * width + x] - redBlur[up * width + x]) + fabs(blueBlur[down * width + x] - blueBlur[up * width + x]);
+                double blend = strength * (1.0 - preserve * fmin(1.0, (dx + dy) * 3.0));
+                double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+                double luminance = rec709(r, g, b);
+                double redDiff = (r - luminance) + (redBlur[index] - (r - luminance)) * blend;
+                double blueDiff = (b - luminance) + (blueBlur[index] - (b - luminance)) * blend;
+                r = luminance + redDiff;
+                b = luminance + blueDiff;
+                g = (luminance - 0.2126 * r - 0.0722 * b) / 0.7152;
+                write_premultiplied16(p, fmin(1.0, fmax(0.0, r)), fmin(1.0, fmax(0.0, g)), fmin(1.0, fmax(0.0, b)), alpha);
+            }
+        }
+    }
+    if (sharpenAmount > 0) {
+        in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                uint16_t *p = row + x * 4;
+                double alpha = p[3] * inv;
+                if (!alpha) continue;
+                double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+                luma[y * width + x] = (float)rec709(r, g, b);
+            }
+        } });
+        int radius = effects_radius(detail_radius(sharpenRadius, scale), 1);
+        if (!box_blur_plane(luma, work, width, height, radius)) goto done;
+        double amount = sharpenAmount / 100.0;
+        double detailMix = sharpenDetail / 100.0;
+        double threshold = (sharpenMasking / 100.0) * 0.35;
+        in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+            uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+            for (size_t x = 0; x < width; ++x) {
+                uint16_t *p = row + x * 4;
+                double alpha = p[3] * inv;
+                if (!alpha) continue;
+                size_t index = y * width + x;
+                float edge = sharpen_edge_at(luma, width, height, x, y, radius);
+                double mask = threshold > 0 ? camera_clamp((edge * (0.5 + detailMix) - threshold) / fmax(0.04, 0.35 - threshold * 0.5)) : 1;
+                double high = luma[index] - work[index];
+                double sharpened = camera_clamp(luma[index] + high * amount * mask * 1.9 * (0.5 + detailMix));
+                double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+                scale_luminance(&r, &g, &b, sharpened);
+                write_premultiplied16(p, r, g, b, alpha);
+            }
+        } });
+    }
+done:
+    free(coverage);
+    free(local);
+    free(planes);
+    os_unfair_lock_unlock(&detail16_lock);
+}
+
 static void optics_defringe(double *r, double *g, double *b, double purpleAmount, double purpleLow, double purpleHigh,
                             double greenAmount, double greenLow, double greenHigh) {
     double hue = pixel_hue_deg(*r, *g, *b);
@@ -1644,6 +2555,72 @@ void adjust_camera_raw_optics(uint8_t *rgba, size_t width, size_t height, size_t
     } });
 }
 
+static void optics_chromatic16(uint16_t *rgba, size_t width, size_t height, size_t stride, double strength) {
+    if (strength <= 0) return;
+    size_t bytes = height * stride;
+    uint16_t *copy = malloc(bytes);
+    if (!copy) return;
+    memcpy(copy, rgba, bytes);
+    const double inv = 1.0 / 65535.0;
+    double cx = width * 0.5, cy = height * 0.5;
+    double maxR = hypot(cx, cy);
+    for (size_t y = 0; y < height; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        const uint16_t *srcRow = (const uint16_t *)((const uint8_t *)copy + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+            double radial = hypot(dx, dy) / maxR;
+            double shift = strength * radial * radial * 2.5;
+            int rx = (int)lround(x - shift), bx = (int)lround(x + shift);
+            const uint16_t *pr = srcRow + clamped_index(rx, width) * 4;
+            const uint16_t *pb = srcRow + clamped_index(bx, width) * 4;
+            double g = fmin(1.0, srcRow[x * 4 + 1] * inv / alpha);
+            double r = fmin(1.0, pr[0] * inv / fmax(inv, pr[3] * inv));
+            double b = fmin(1.0, pb[2] * inv / fmax(inv, pb[3] * inv));
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    }
+    free(copy);
+}
+
+void adjust_camera_raw_optics16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                                int removeChromatic, int lensProfile, double profileDistortion, double profileVignetting,
+                                double distortionK, double purpleAmount, double purpleHueLow, double purpleHueHigh,
+                                double greenAmount, double greenHueLow, double greenHueHigh,
+                                double vignetteAmount, double vignetteMidpoint, double scale,
+                                const uint8_t *exposureTables, int tableSize) {
+    (void)scale;
+    if (width == 0 || height == 0) return;
+    double profileVignette = lensProfile ? profileVignetting / 100.0 : 0;
+    double vignette = vignetteAmount + profileVignette * 35.0;
+    if (distortionK != 0) {
+        size_t bytes = height * stride;
+        uint16_t *copy = malloc(bytes);
+        if (!copy) return;
+        memcpy(copy, rgba, bytes);
+        lens_distort16(copy, rgba, width, height, stride, distortionK);
+        free(copy);
+    }
+    if (removeChromatic) optics_chromatic16(rgba, width, height, stride, 0.45);
+    if (purpleAmount == 0 && greenAmount == 0 && vignette == 0) return;
+    const double inv = 1.0 / 65535.0;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+            optics_defringe(&r, &g, &b, purpleAmount, purpleHueLow, purpleHueHigh, greenAmount, greenHueLow, greenHueHigh);
+            optics_vignette_correct(&r, &g, &b, x, y, width, height, vignette, vignetteMidpoint, exposureTables, tableSize);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+}
+
 void adjust_camera_raw_calibration(uint8_t *rgba, size_t width, size_t height, size_t stride,
                                    double shadowTint, double redHue, double redSaturation,
                                    double greenHue, double greenSaturation, double blueHue, double blueSaturation,
@@ -1684,4 +2661,53 @@ void adjust_camera_raw_calibration(uint8_t *rgba, size_t width, size_t height, s
             write_premultiplied(p, r, g, b, alpha);
         }
     } });
+}
+
+void adjust_camera_raw_calibration16(uint16_t *rgba, size_t width, size_t height, size_t stride,
+                                     double shadowTint, double redHue, double redSaturation,
+                                     double greenHue, double greenSaturation, double blueHue, double blueSaturation,
+                                     int processVersion) {
+    if (width == 0 || height == 0) return;
+    camera_raw_stage_add((CameraRawNativeStageCounts){ .calibration = 1 });
+    const double inv = 1.0 / 65535.0;
+    double versionScale = processVersion <= 1 ? 0.55 : processVersion == 2 ? 0.65 : processVersion == 3 ? 0.75
+        : processVersion == 4 ? 0.85 : processVersion == 5 ? 0.92 : 1.0;
+    double tint = shadowTint / 100.0 * versionScale;
+    double rh = redHue / 100.0 * (15.0 / 360.0) * versionScale;
+    double rs = redSaturation / 100.0 * 0.45 * versionScale;
+    double gh = greenHue / 100.0 * (15.0 / 360.0) * versionScale;
+    double gs = greenSaturation / 100.0 * 0.45 * versionScale;
+    double bh = blueHue / 100.0 * (15.0 / 360.0) * versionScale;
+    double bs = blueSaturation / 100.0 * 0.45 * versionScale;
+    in_bands(height, ^(size_t first, size_t last) { for (size_t y = first; y < last; ++y) {
+        uint16_t *row = (uint16_t *)((uint8_t *)rgba + y * stride);
+        for (size_t x = 0; x < width; ++x) {
+            uint16_t *p = row + x * 4;
+            double alpha = p[3] * inv;
+            if (!alpha) continue;
+            double r = fmin(1.0, p[0] * inv / alpha), g = fmin(1.0, p[1] * inv / alpha), b = fmin(1.0, p[2] * inv / alpha);
+            double h, s, l;
+            rgb_to_hsl(r, g, b, &h, &s, &l);
+            if (l < 0.35 && tint != 0) {
+                h += tint * 0.06;
+                if (h < 0) h += 1;
+                if (h >= 1) h -= 1;
+            }
+            double maxc = fmax(r, fmax(g, b)), minc = fmin(r, fmin(g, b));
+            if (maxc - minc > 1e-5) {
+                if (r >= g && r >= b) { h += rh; s = camera_clamp(s * (1 + rs)); }
+                else if (g >= r && g >= b) { h += gh; s = camera_clamp(s * (1 + gs)); }
+                else { h += bh; s = camera_clamp(s * (1 + bs)); }
+                if (h < 0) h += 1;
+                if (h >= 1) h -= 1;
+            }
+            hsl_to_rgb(h, s, l, &r, &g, &b);
+            write_premultiplied16(p, r, g, b, alpha);
+        }
+    } });
+}
+
+int adjust_nonlocal_means_luma(const float *luma, const float *coverage, float *out, size_t width, size_t height,
+                               int search, int patch, double h, double sigma) {
+    return nonlocal_means(luma, coverage, out, width, height, search, patch, h, sigma);
 }

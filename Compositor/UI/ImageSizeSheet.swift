@@ -13,6 +13,8 @@ struct ImageSizeSheet: View {
     @State private var resample = true
     @State private var unit = "Pixels"
     @State private var sampling: LayerSampling = .high
+    @State private var appleSuperResolution = false
+    @State private var appleSuperResolutionAvailable = false
     private let units = ["Pixels", "Percent", "Inches", "Centimeters"]
 
     init(document: CanvasDocument, finish: @escaping (ImageSizeOptions?) -> Void) {
@@ -22,6 +24,12 @@ struct ImageSizeSheet: View {
         _height = State(initialValue: Double(document.height))
         _resolution = State(initialValue: document.resolution)
         _lastResolution = State(initialValue: document.resolution)
+    }
+
+    private var exactQuadruple: Bool {
+        guard resample, document.width > 0, document.height > 0 else { return false }
+        let w = width.rounded(), h = height.rounded()
+        return abs(w / Double(document.width) - 4) < 0.001 && abs(h / Double(document.height) - 4) < 0.001
     }
 
     private var valid: Bool {
@@ -155,6 +163,10 @@ struct ImageSizeSheet: View {
                 Picker("Sampling", selection: $sampling) {
                     ForEach(LayerSampling.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                if appleSuperResolutionAvailable, exactQuadruple {
+                    Toggle("Apple Super Resolution (4×)", isOn: $appleSuperResolution)
+                        .help("Opaque 8-bit SDR layers only · up to 480 px quarter pass")
+                }
                 Text("Resizes layer pixels and applies existing transforms. Undo restores the originals.")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
@@ -169,10 +181,15 @@ struct ImageSizeSheet: View {
                 Button("Resize") {
                     guard valid else { return }
                     finish(ImageSizeOptions(width: Int(width.rounded()), height: Int(height.rounded()),
-                        resolution: resolution, sampling: sampling))
-                }.configuredNativeShortcut(.return)
-                    .disabled(!valid)
+                                            resolution: resolution, sampling: sampling,
+                                            appleSuperResolution: appleSuperResolution && exactQuadruple))
+                }.configuredNativeShortcut(.return).disabled(!valid)
             }
-        }.textFieldStyle(.roundedBorder).padding(24).frame(width: 430)
+        }
+        .task {
+            appleSuperResolutionAvailable = await AppleSuperResolutionScaler.shared.isAvailable()
+        }
+        .onChange(of: exactQuadruple) { _, ok in if !ok { appleSuperResolution = false } }
+        .textFieldStyle(.roundedBorder).padding(24).frame(width: 430)
     }
 }

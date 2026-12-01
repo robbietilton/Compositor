@@ -69,4 +69,15 @@ nonisolated enum CameraRawShadows {
                                       Int32(tables.kCount), tables.kLow, tables.kStep)
         }
     }
+
+    /// Shadows on premultiplied 16-bit sRGB. Same coefficient sets and `scale` as the 8-bit pass.
+    static func apply16(_ amount: Double, pixels: UnsafeMutablePointer<UInt16>, width: Int, height: Int, stride: Int, scale: Double) {
+        guard amount != 0, let tables else { return }
+        let longSide = Double(max(width, height)) / (scale > 0 ? scale : 1)
+        let coefficients = coefficients(for: amount, set: longSide >= tables.normalFrom ? 1 : 0, in: tables)
+        coefficients.withUnsafeBufferPointer {
+            adjust_camera_raw_shadows16(pixels, width, height, stride, $0.baseAddress, Int32(tables.xCount), tables.xLow, tables.xStep,
+                                        Int32(tables.kCount), tables.kLow, tables.kStep)
+        }
+    }
 }

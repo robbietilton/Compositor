@@ -23,7 +23,7 @@ struct HueSaturationTests {
         return session
     }
     private func pixel(_ session: EditorSession, x: Int, y: Int) async throws -> [Int] {
-        let image = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        let image = try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image
         let context = try #require(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
             bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))

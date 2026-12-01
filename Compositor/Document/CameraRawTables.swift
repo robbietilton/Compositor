@@ -136,6 +136,18 @@ nonisolated enum CameraRawTables {
         return brightness(data.assumingMemoryBound(to: UInt8.self), width: image.width, height: image.height, stride: context.bytesPerRow)
     }
 
+    /// Adaptive statistics from a canonical 16-bit deep buffer. Encoded-sRGB semantics match `brightness(of:)`.
+    static func brightness(deep image: CGImage) -> Brightness {
+        guard let context = try? DeepLayer.canonical(image), let data = context.data else { return Brightness() }
+        return brightness(data.assumingMemoryBound(to: UInt16.self), width: image.width, height: image.height, stride: context.bytesPerRow)
+    }
+
+    static func brightness(_ pixels: UnsafePointer<UInt16>, width: Int, height: Int, stride: Int) -> Brightness {
+        var out = [0.0, 0.0, 0.0]
+        camera_raw_statistics16(pixels, width, height, stride, &out)
+        return Brightness(brightest: out[0] * 255, luminance: out[1] * 255, logBrightest: out[2] * 255)
+    }
+
     static func brightness(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int) -> Brightness {
         var out = [0.0, 0.0, 0.0]
         camera_raw_statistics(pixels, width, height, stride, &out)

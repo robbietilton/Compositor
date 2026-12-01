@@ -44,19 +44,19 @@ struct CloneStampTests {
         let count = session.history.undoCount
         await stroke(session, at: CGPoint(x: 60, y: 20))
         #expect(session.brushError == nil && session.history.undoCount == count + 1)
-        var after = try pixels(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        var after = try pixels(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         #expect(after(60, 20) == [0, 255, 0, 255])  // the green source, under the brush
         #expect(after(70, 5) == [0, 0, 255, 255])   // untouched elsewhere
 
         // Aligned: the next stroke keeps the offset (−45, 0), so (66, 20) copies red from (21, 20).
         await stroke(session, at: CGPoint(x: 66, y: 20))
-        after = try pixels(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        after = try pixels(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         #expect(after(66, 20) == [255, 0, 0, 255])
 
         // Not aligned: every stroke starts at the source again.
         session.cloneSettings.aligned = false
         await stroke(session, at: CGPoint(x: 50, y: 10))
-        after = try pixels(try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image)
+        after = try pixels(try await ImageExporter.shared.render(try #require(try session.projectSnapshot())).image)
         #expect(after(50, 10) == [0, 255, 0, 255])
     }
 

@@ -47,6 +47,20 @@ nonisolated enum DepthModel {
     /// Whether the model is loaded and `depth` works.
     static var isReady: Bool { state.lock.withLock { state.model != nil } }
 
+    /// Folder name for the installed weights; part of the edit-session depth cache identity.
+    static var installedRevision: String { folder.lastPathComponent }
+
+    /// Core ML inferences that actually ran, for regression tests (`DepthModel.resetInferenceCountForTesting()`).
+    private(set) static var inferenceCount = 0
+    static func resetInferenceCountForTesting() { state.lock.withLock { inferenceCount = 0 } }
+
+    /// Whether a load (the first one is a download) is in progress. The panel reports this while an explicit
+    /// Prepare runs; opening a panel never starts one.
+    static var isLoading: Bool { state.lock.withLock { state.loading != nil } }
+
+    /// The compiled model's folder, for the panel's text: the model is not in the app, and this is where it goes.
+    static var installedFolderName: String { folder.lastPathComponent }
+
     /// Loads the model, downloading and compiling it the first time. True once it's ready; false if it couldn't be
     /// had (no connection, a file that doesn't match), to be tried again next time.
     @discardableResult static func prepare() async -> Bool {
@@ -112,7 +126,9 @@ nonisolated enum DepthModel {
     static func depth(for image: CGImage) -> DepthMap? {
         let (model, cached) = state.lock.withLock { (state.model, state.cached) }
         guard let model else { return nil }
-        if let cached, cached.image === image { return cached.depth }
+        if let cached, cached.image === image {
+            return cached.depth
+        }
         // Scaled to the nearest of the model's shapes at 8 bits first: Core ML takes a 16-bit or HDR layer's pixels no
         // other way.
         let (columns, rows) = shape(for: image)
@@ -142,7 +158,10 @@ nonisolated enum DepthModel {
         let refined = GuidedMatte.filter(mask: enlarged, guide: guide.gray, width: width, height: height,
                                          radius: max(2, refinedSide / 48), epsilon: 1e-3).map { max(0, min(1, $0)) }
         let depth = DepthMap(values: refined, width: width, height: height)
-        state.lock.withLock { state.cached = (image, depth) }
+        state.lock.withLock {
+            inferenceCount += 1
+            state.cached = (image, depth)
+        }
         return depth
     }
 
@@ -183,7 +202,7 @@ nonisolated enum DepthModel {
 }
 
 /// A photo's depth from `DepthModel`: `width` × `height` values, rows top-down, 1 nearest and 0 farthest.
-nonisolated struct DepthMap: Sendable {
+nonisolated struct DepthMap: Equatable, Sendable {
     let values: [Float]
     let width: Int
     let height: Int
@@ -198,5 +217,25 @@ nonisolated struct DepthMap: Sendable {
         let last = Float(values.count - 1)
         for (rank, index) in order.enumerated() { spread[index] += (Float(rank) / last - values[index]) * amount }
         return DepthMap(values: spread, width: width, height: height)
+    }
+
+    /// The depth at normalized 0…1 coordinates (y down), sampled bilinearly. NaN when the point is outside the map
+    /// or the map is empty.
+    /// False when the map is missing or has no finite samples (Depth Focus cannot run).
+    var isValidForLensBlur: Bool {
+        guard !values.isEmpty else { return false }
+        return values.allSatisfy(\.isFinite)
+    }
+
+    func value(atNormalizedX x: Double, y: Double) -> Float {
+        guard width > 0, height > 0, values.count == width * height,
+              x.isFinite, y.isFinite, (0...1).contains(x), (0...1).contains(y) else { return .nan }
+        let fx = Float(x) * Float(width - 1), fy = Float(y) * Float(height - 1)
+        let x0 = min(width - 1, max(0, Int(fx))), y0 = min(height - 1, max(0, Int(fy)))
+        let x1 = min(width - 1, x0 + 1), y1 = min(height - 1, y0 + 1)
+        let tx = fx - Float(x0), ty = fy - Float(y0)
+        let top = values[y0 * width + x0] * (1 - tx) + values[y0 * width + x1] * tx
+        let bottom = values[y1 * width + x0] * (1 - tx) + values[y1 * width + x1] * tx
+        return top * (1 - ty) + bottom * ty
     }
 }

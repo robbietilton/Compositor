@@ -248,8 +248,12 @@ final class ProjectWorkspace {
     /// keep where they sit relative to each other, centered on `point` or the canvas as a whole.
     func copyLayers(_ ids: [UUID], into destination: UUID?, at point: CGPoint? = nil) async {
         guard let id = ids.first, canSwitch, let sourceTab = tabs.first(where: { $0.session.document?.layers.contains(where: { $0.id == id }) == true }),
-              sourceTab.session.canEditLayers, let snapshot = sourceTab.session.projectSnapshot(),
-              let sourceDocument = sourceTab.session.document else { return }
+              sourceTab.session.canEditLayers, let sourceDocument = sourceTab.session.document else { return }
+        let snapshot: ProjectSnapshot
+        do {
+            guard let snap = try sourceTab.session.projectSnapshot() else { return }
+            snapshot = snap
+        } catch { return }
         if let destination, destination == sourceTab.id { return }
         let target: ProjectTab
         if let destination {
@@ -262,10 +266,31 @@ final class ProjectWorkspace {
             var copy = layer
             copy.asset = snapshot.images[layer.id]
             copy.gifAnimation = snapshot.animations[layer.id]
+            if let persistent = snapshot.correctionStacks[layer.id],
+               let source = snapshot.correctionSources[layer.id],
+               let stack = try? persistent.makeStack(source: source) {
+                copy.correctionStack = stack
+                copy.reshape = stack.projectedReshape
+            } else if let mesh = snapshot.reshapeMeshes[layer.id], let source = snapshot.reshapeSources[layer.id] {
+                copy.reshape = LayerReshape(persistent: mesh, source: source)
+                copy.correctionStack = LayerCorrectionStack.fromReshape(copy.reshape!)
+            } else {
+                copy.reshape = nil
+                copy.correctionStack = nil
+            }
             return copy
         }
-        let used = target.session.document?.layers.reduce(0) { $0 + ($1.asset.map { $0.image.width * $0.image.height } ?? 0) } ?? 0
-        let added = copied.reduce(0) { $0 + ($1.asset.map { $0.image.width * $0.image.height } ?? 0) }
+        func sourcePixels(_ layer: ImageLayer) -> Int {
+            let source = layer.correctionStack?.source ?? layer.reshape?.source
+            guard let source else { return 0 }
+            return source.image.width * source.image.height
+        }
+        func assetPixels(_ layer: ImageLayer) -> Int {
+            guard let asset = layer.asset else { return 0 }
+            return asset.image.width * asset.image.height
+        }
+        let used = target.session.document?.layers.reduce(0) { $0 + assetPixels($1) + sourcePixels($1) } ?? 0
+        let added = copied.reduce(0) { $0 + assetPixels($1) + sourcePixels($1) }
         guard used + added <= DocumentLimits.documentPixelBudget else { target.session.importError = "The copied layers exceed this project’s \(DocumentLimits.documentBudgetMegapixels)-megapixel limit."; return }
         guard target.session.canRetainGIFSources(in: (target.session.document?.layers ?? []) + copied) else {
             target.session.importError = "The copied GIFs exceed this project’s animation memory limit."
@@ -320,7 +345,7 @@ final class ProjectWorkspace {
                 return ImageLayer(id: mapping[layer.id]!, asset: layer.asset, name: layer.name, isVisible: layer.isVisible,
                     transform: transform, parentID: layer.parentID.flatMap { mapping[$0] }, isGroup: layer.isGroup,
                     opacity: layer.opacity, blendMode: layer.blendMode, mask: mask, maskSourceID: layer.maskSourceID.flatMap { mapping[$0] }, adjustment: layer.adjustment, shape: layer.shape, effects: layer.effects, text: layer.text,
-                    gifAnimation: layer.gifAnimation)
+                    gifAnimation: layer.gifAnimation, reshape: layer.reshape)
             }
             target.session.isProjectBusy = false
             target.session.beginEdit("Copy Layers from Project")

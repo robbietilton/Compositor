@@ -59,6 +59,8 @@ TEST_RUNNER_CAMERA_RAW_BENCHMARK=1 xcodebuild \
 
 It writes `/tmp/compositor-scope-paired.json`. Normal test runs return immediately unless the benchmark variable is set. Scope counts and displayed color distributions can differ slightly with sparser sampling; the image pixels, clipping overlays, and effect math do not change.
 
+For guided-filter / native Camera Raw performance under Release, use the opt-in runner described in [photographic-development.md](photographic-development.md) (`scripts/run-guided-filter-benchmark.sh`). Matched historical commit comparisons belong in local `work/camera-raw-parity/` evidence only.
+
 ## Raw results
 
 All original trials are retained in [camera-raw-scope-sampling.json](benchmarks/camera-raw-scope-sampling.json).

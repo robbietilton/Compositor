@@ -3,6 +3,19 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Screen and sharing RGB outputs. Default is sRGB so existing export behavior is unchanged.
+nonisolated enum ExportRGBProfile: String, CaseIterable, Sendable {
+    case sRGB
+    case displayP3
+
+    var colorSpace: CGColorSpace {
+        switch self {
+        case .sRGB: return CGColorSpace(name: CGColorSpace.sRGB)!
+        case .displayP3: return CGColorSpace(name: CGColorSpace.displayP3)!
+        }
+    }
+}
+
 nonisolated enum ExportError: LocalizedError {
     case tooLarge, render, encode
     var errorDescription: String? {
@@ -22,7 +35,21 @@ actor ImageExporter {
     /// blend modes that need their own surface pass through 8 bits on the way.
     /// `hdr` (with `sixteenBit`): flattened in half floats instead, keeping HDR layers' light brighter than white, for an
     /// EXR.
-    func render(_ snapshot: ProjectSnapshot, sixteenBit: Bool = false, hdr: Bool = false) throws -> ExportRaster {
+    /// `hdrClipHighlights`: when flattening for 8-bit SDR and the document has HDR layers, clip highlights to white as the
+    /// on-screen layer does. The default is a luminance-preserving shoulder tone map (`DeepLayer.toneMappedSDR`).
+    func render(_ snapshot: ProjectSnapshot, sixteenBit: Bool = false, hdr: Bool = false,
+                hdrClipHighlights: Bool = false) throws -> ExportRaster {
+        if !sixteenBit, !hdr, !hdrClipHighlights,
+           snapshot.images.values.contains(where: \.isHDR) {
+            let floated = try render(snapshot, sixteenBit: true, hdr: true)
+            let mapped = try DeepLayer.toneMappedSDR(floated.image)
+            return ExportRaster(image: try DeepLayer.dithered(mapped), resolution: floated.resolution)
+        }
+        if sixteenBit, !hdr, snapshot.images.values.contains(where: \.isHDR) {
+            let floated = try render(snapshot, sixteenBit: true, hdr: true)
+            let mapped = try DeepLayer.toneMappedSDR(floated.image)
+            return ExportRaster(image: mapped, resolution: floated.resolution)
+        }
         let width = snapshot.manifest.width, height = snapshot.manifest.height
         guard (1...DocumentLimits.maxSide).contains(width), (1...DocumentLimits.maxSide).contains(height),
               width * height <= DocumentLimits.maxSurfacePixels else { throw ExportError.tooLarge }
@@ -200,6 +227,49 @@ actor ImageExporter {
 
     /// The flattened canvas at another size, for Export As: resampled at high quality, keeping its resolution, so a
     /// smaller copy is a smaller print too.
+    /// Converts a premultiplied RGB flattening into `profile`, over `matte` where alpha is clear. Keeps 16-bit precision
+    /// when the source is 16-bit; does not route through an 8-bit intermediate.
+    func convertRGB(_ image: CGImage, to profile: ExportRGBProfile, over matte: CGColor) throws -> CGImage {
+        let width = image.width, height = image.height
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        if image.bitsPerComponent > 8 {
+            let sourceSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            guard let flat = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16, bytesPerRow: width * 8,
+                                       space: sourceSpace,
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                           | CGBitmapInfo.byteOrder16Little.rawValue),
+                  let target = CGContext(data: nil, width: width, height: height, bitsPerComponent: 16, bytesPerRow: width * 8,
+                                         space: profile.colorSpace,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                             | CGBitmapInfo.byteOrder16Little.rawValue) else {
+                throw ExportError.render
+            }
+            flat.setFillColor(matte)
+            flat.fill(bounds)
+            flat.draw(image, in: bounds)
+            guard let flattened = flat.makeImage() else { throw ExportError.render }
+            target.setRenderingIntent(.relativeColorimetric)
+            target.interpolationQuality = .high
+            target.draw(flattened, in: bounds)
+            guard let result = target.makeImage() else { throw ExportError.render }
+            return result
+        }
+        guard let flat = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let target = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                     space: profile.colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            throw ExportError.render
+        }
+        flat.setFillColor(matte)
+        flat.fill(bounds)
+        flat.draw(image, in: bounds)
+        guard let flattened = flat.makeImage() else { throw ExportError.render }
+        target.setRenderingIntent(.relativeColorimetric)
+        target.draw(flattened, in: bounds)
+        guard let result = target.makeImage() else { throw ExportError.render }
+        return result
+    }
+
     func resized(_ raster: ExportRaster, width: Int, height: Int) throws -> ExportRaster {
         guard width != raster.image.width || height != raster.image.height else { return raster }
         guard (1...DocumentLimits.maxSide).contains(width), (1...DocumentLimits.maxSide).contains(height),

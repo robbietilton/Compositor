@@ -19,6 +19,10 @@ struct CameraRawControls: View {
                     ForEach(Section.allCases) { section in
                         disclosure(section)
                     }
+                    Divider()
+                    CameraRawMasksControls(session: session)
+                    Divider()
+                    CameraRawPresetsControls(session: session)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 20)
@@ -137,6 +141,8 @@ struct CameraRawControls: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(section.rawValue)
+                .accessibilityIdentifier(section.accessibilityIdentifier)
+                .accessibilityAddTraits(expanded.contains(section) ? .isSelected : [])
                 Spacer(minLength: 0)
                 if section == .light, raw.adjustsLight {
                     eye(shown: session.filterEdit?.showsCameraRawLight ?? true, name: "Light", group: .light)
@@ -198,6 +204,19 @@ struct CameraRawControls: View {
 
     private var lightControls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Auto sits above the six sliders, which keep their order, ranges and defaults.
+            HStack(spacing: 10) {
+                Button("Auto") {
+                    Task { await session.applyCameraRawAutoTone() }
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .disabled(session.filterEdit?.committing == true)
+                .help("Sets Exposure through Blacks from the picture's own tones.")
+                .accessibilityLabel("Auto Tone")
+                Spacer(minLength: 0)
+            }
             slider("Exposure", \.exposure, range: CameraRawSettings.exposureRange, decimals: 2, clipping: .highlights,
                    help: "Brightens or darkens the whole picture, in stops of light. Hold Option to see clipped highlights.")
             slider("Contrast", \.contrast, range: CameraRawSettings.toneRange, decimals: 0, clipping: nil,
@@ -263,7 +282,7 @@ struct CameraRawControls: View {
             Picker("Style", selection: Binding(get: { raw.glowStyle }, set: { style in update { $0.cameraRaw.glowStyle = style } })) {
                 ForEach(CameraRawGlowStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            .help("Diffusion is soft and wide, Bloom is tighter, and Halation is a red fringe.")
+            .help("Diffusion is soft and wide, Bloom is tighter, Halation is a red fringe, and Motion and Streak pull the highlights along a direction.")
             VStack(alignment: .leading, spacing: 8) {
                 slider("Range", \.glowRange, range: CameraRawSettings.toneRange, decimals: 0, clipping: nil,
                        help: "Chooses how bright an area must be to glow. Has no effect until Glow is raised.")
@@ -271,6 +290,14 @@ struct CameraRawControls: View {
                        help: "Sets how far the glow reaches. Has no effect until Glow is raised.")
                 slider("Warmth", \.glowWarmth, range: CameraRawSettings.toneRange, decimals: 0, clipping: nil,
                        help: "Shifts the glow from cool to warm. Halation stays red. Has no effect until Glow is raised.")
+                if raw.glowStyle.isDirectional {
+                    slider("Direction", \.glowDirection, range: CameraRawSettings.glowDirectionRange, decimals: 0,
+                           clipping: nil,
+                           help: "Aims the trail. 0 reaches right, 90 up, 180 left. Motion uses it only with Glow raised.")
+                    slider("Softness", \.glowSoftness, range: CameraRawSettings.unitRange, decimals: 0, clipping: nil,
+                           reset: 0,
+                           help: "Fades the far end of the trail. Zero keeps it an even bar. Motion and Streak only.")
+                }
             }
             .padding(.leading, 16)
             Text("Vignette").font(.subheadline)
@@ -350,10 +377,10 @@ struct CameraRawControls: View {
             CameraRawSlider(value: raw[keyPath: key], range: range, track: track, help: help,
                             onChange: { rawValue in assign(key, (rawValue * step).rounded() / step, clipping: clipping) },
                             onReset: { reset(key, to: resetValue) })
-            TextField(title, value: Binding(get: { raw[keyPath: key] }, set: { assign(key, $0, clipping: nil) }),
-                      format: .number.precision(.fractionLength(0...decimals)))
-                .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
-                .help(help)
+            CameraRawNumberField(title: title, value: raw[keyPath: key], range: range, decimals: decimals,
+                                 help: help, inputs: session.filterEdit?.numericInputs) {
+                assign(key, $0, clipping: nil)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
@@ -425,6 +452,8 @@ struct CameraRawControls: View {
         case geometry = "Geometry"
         case calibration = "Calibration"
         var id: String { rawValue }
+        /// Stable identifier for the disclosure button, independent of the visible title.
+        var accessibilityIdentifier: String { "cameraRawSection_\(id)" }
         var group: CameraRawGroup {
             switch self {
             case .light: return .light
