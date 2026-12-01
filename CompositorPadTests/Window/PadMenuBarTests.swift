@@ -173,7 +173,7 @@ import UIKit
             elements(menu).compactMap { ($0 as? UIAction).flatMap { $0.attributes.contains(.disabled) ? $0.title : nil } }
         }
         #expect(dimmed(try #require(bar.menu(titled: "File"))).isEmpty)
-        #expect(dimmed(select) == ["Color Range…"])
+        #expect(dimmed(select).isEmpty)
         #expect(dimmed(image).isEmpty)
         #expect(dimmed(filter).isEmpty)
     }

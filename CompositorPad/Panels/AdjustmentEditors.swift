@@ -11,6 +11,7 @@ enum AdjustmentEditors {
 
     /// An editor for the edit `session` has open, if the iPad has one.
     static func editor(for session: EditorSession) -> AdjustmentEditorController? {
+        if session.colorRange != nil { return ColorRangeEditorController(session: session) }
         if session.levels != nil { return LevelsEditorController(session: session) }
         if session.hueSaturation != nil { return HueSaturationEditorController(session: session) }
         if session.filterEdit?.kind == .curves { return CurvesEditorController(session: session) }
@@ -973,7 +974,7 @@ final class HueSaturationEditorController: AdjustmentEditorController {
     }
 
     /// An eyedropper or the targeted adjustment, as the Mac draws them: a symbol, with Add's and Remove's small badge.
-    private static func samplingButton(_ symbol: String, badge: String?, label: String, help: String, hint: String,
+    static func samplingButton(_ symbol: String, badge: String?, label: String, help: String, hint: String,
                                        action: @escaping () -> Void) -> UIButton {
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
@@ -997,7 +998,7 @@ final class HueSaturationEditorController: AdjustmentEditorController {
     }
 
     /// Shows the button armed, tinted as the Mac's, or not.
-    private static func arm(_ button: UIButton, _ armed: Bool) {
+    static func arm(_ button: UIButton, _ armed: Bool) {
         button.configuration?.background.backgroundColor = armed ? UIColor.tintColor.withAlphaComponent(0.25) : .clear
         button.accessibilityTraits = armed ? [.button, .selected] : .button
     }

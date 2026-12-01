@@ -297,7 +297,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         // Whether the editor shown is still open, whichever tab's project it edits, so it goes once its edit ends.
         _ = (presentedViewController as? AdjustmentEditorController)?.isOpen
         if session.adjustmentEditingID != nil || session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil
-            || session.effectsEditing != nil || presentedViewController is AdjustmentEditorController {
+            || session.effectsEditing != nil || session.colorRange != nil || presentedViewController is AdjustmentEditorController {
             DispatchQueue.main.async { [weak self] in self?.followAdjustmentEditing(for: tab) }
         }
     }
@@ -349,7 +349,9 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
             // An edit begun while something else was over the window, as a question that came up while an adjustment
             // layer got the pixels beneath it, gets its editor once that has gone; it holds the window on its tab
             // meanwhile.
-            if session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil { recheckRequests() }
+            if session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil || session.colorRange != nil {
+                recheckRequests()
+            }
             return
         }
         guard let editor = AdjustmentEditors.editor(for: session) else { return }
@@ -464,7 +466,7 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         let editing = activeTab.flatMap { tab -> EditorTab? in
             let session = tab.session
             return session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil
-                || session.adjustmentEditingID != nil || session.effectsEditing != nil ? tab : nil
+                || session.adjustmentEditingID != nil || session.effectsEditing != nil || session.colorRange != nil ? tab : nil
         }
         return shown ?? exporting?.tab ?? editing.flatMap { closing.contains($0.id) ? nil : $0 }
     }
@@ -1469,6 +1471,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         guard let session = activeTab?.session, let id = session.activeLayerID else { return }
         session.loadMaskSelection(layerID: id)
     }
+    /// Select › Color Range…, whose editor opens beside the Layers panel as an adjustment's does.
+    @objc func selectColorRange(_ sender: Any?) { activeTab?.session.beginColorRange() }
     @objc func selectSubject(_ sender: Any?) {
         guard let session = activeTab?.session else { return }
         Task { await session.selectSubject() }
@@ -1601,6 +1605,8 @@ final class EditorWindowController: UIViewController, UIDocumentPickerDelegate, 
         case #selector(selectLayerPixels(_:)): return session.map { $0.activeLayer?.asset != nil && $0.canEditSelection } ?? false
         case #selector(selectMaskBlackAreas(_:)): return session.map { $0.activeLayer?.mask != nil && $0.canEditSelection } ?? false
         case #selector(selectSubject(_:)): return session?.canSelectSubject ?? false
+        // Its editor can't come over anything else, as an adjustment's can't.
+        case #selector(selectColorRange(_:)): return session?.canSelectColorRange == true && isClear
         case #selector(expandSelection(_:)), #selector(contractSelection(_:)), #selector(featherSelection(_:)):
             return session?.canModifySelection ?? false
         case #selector(fillWithForeground(_:)), #selector(fillWithBackground(_:)): return session?.canEditPixels ?? false

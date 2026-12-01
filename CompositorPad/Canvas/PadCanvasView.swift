@@ -59,6 +59,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
         case pan(CGPoint)
         /// Hue/Saturation's eyedropper or targeted adjustment.
         case hue
+        /// Color Range's eyedroppers.
+        case colorRange
     }
     /// Where a targeted adjustment's drag began, in the view.
     private var hueTargetStart: CGPoint?
@@ -312,6 +314,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     /// as on the Mac.
     func keysChanged(_ keys: UIKeyModifierFlags) {
         if touchPointer != nil { touchKeys = keys } else { hoverKeys = keys }
+        // Color Range's eyedropper a touch will use lights up while Shift or Option is held, as on the Mac.
+        session.colorRange?.held = keys.contains(.alternate) ? .remove : keys.contains(.shift) ? .add : nil
         synchronizeBrushCursor()
         input.keysChanged(keys)
         setNeedsRender()
@@ -388,6 +392,7 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
     /// layers, as an adjustment's does on the Mac.
     var editHoldsTheLayers: Bool {
         session.levels != nil || session.hueSaturation != nil || session.filterEdit != nil || session.effectsEditing != nil
+            || session.colorRange != nil
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -409,6 +414,9 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             activeTouch = touch
             drag = .tool
             (touchPointer, touchKeys) = (point, keys)
+        } else if colorRangeSamplingBegan(at: point, keys: keys) {
+            activeTouch = touch
+            drag = .colorRange
         } else if hueSamplingBegan(at: point) {
             activeTouch = touch
             drag = .hue
@@ -461,6 +469,8 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             self.drag = .pan(point)
         case .hue:
             hueTargetMoved(to: touch.location(in: self), keys: event?.modifierFlags ?? [])
+        case .colorRange:
+            break
         }
         setNeedsRender()
     }
@@ -540,12 +550,37 @@ final class PadCanvasView: UIView, UIGestureRecognizerDelegate, UIPencilInteract
             else { input.ended(at: touch.location(in: self), keys: keys, tapCount: touch.tapCount) }
         case .hue:
             hueTargetEnded()
+        case .colorRange:
+            colorRangeSamplingEnded(cancelled: cancelled)
         case .pan, nil:
             break
         }
     }
 
-    // MARK: Hue/Saturation's eyedroppers
+    // MARK: Color Range's and Hue/Saturation's eyedroppers
+
+    /// Color Range's eyedroppers take a touch on the canvas, as a click on the Mac's does, unless Space is held to move
+    /// the canvas: whether this one, at `point`, was taken. Shift adds the color and Option takes it away, whichever
+    /// eyedropper is chosen.
+    func colorRangeSamplingBegan(at point: CGPoint, keys: UIKeyModifierFlags) -> Bool {
+        guard let edit = session.colorRange, !spaceHeld, let document = session.document else { return false }
+        colorRangeBefore = (edit.include, edit.exclude)
+        let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
+        session.sampleColorRange(at: pixel, shift: keys.contains(.shift), option: keys.contains(.alternate))
+        return true
+    }
+
+    /// The colors Color Range had picked before the touch going on, to put back if a pinch takes it.
+    private var colorRangeBefore: (include: [UInt8], exclude: [UInt8])?
+
+    /// The touch is over: let go, the color stays picked; taken by a second finger, to zoom or move the canvas, the colors
+    /// picked before are put back, and the selection they make, or the one there was if none were.
+    func colorRangeSamplingEnded(cancelled: Bool) {
+        defer { colorRangeBefore = nil }
+        guard cancelled, let before = colorRangeBefore, let edit = session.colorRange else { return }
+        (edit.include, edit.exclude) = before
+        session.updateColorRange()
+    }
 
     /// Hue/Saturation's eyedroppers and targeted adjustment take a touch on the canvas, as a click on the Mac's does,
     /// unless Space is held to move the canvas: whether this one, at `point`, was taken.

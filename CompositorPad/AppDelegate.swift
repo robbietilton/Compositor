@@ -85,7 +85,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 UIKeyCommand(title: "Inverse", action: #selector(Window.invertSelection(_:)), input: "i", modifierFlags: [.command, .shift]),
                 UICommand(title: "Layer’s Pixels", action: #selector(Window.selectLayerPixels(_:))),
                 UIKeyCommand(title: "Subject", action: #selector(Window.selectSubject(_:)), input: "a", modifierFlags: [.command, .alternate]),
-                UIAction(title: "Color Range…", attributes: .disabled) { _ in },
+                UICommand(title: "Color Range…", action: #selector(Window.selectColorRange(_:))),
                 UICommand(title: "Mask’s Black Areas", action: #selector(Window.selectMaskBlackAreas(_:))),
             ]),
             UIMenu(options: .displayInline, children: [
