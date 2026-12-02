@@ -28,4 +28,44 @@ struct EditorAutomationTests {
         #expect(automation.claim(image) { opened += $0 }, "a request in flight: kept for it")
         #expect(opened.isEmpty)
     }
+
+    @Test func populatedAdjustmentExposesKindSpecificSettings() throws {
+        let exposure = try #require(EditorAutomation.encoded(EditorAutomation.populated(LayerAdjustment(kind: .exposure))) as? [String: Any])
+        #expect(exposure["exposureSettings"] is [String: Any])
+
+        for (kind, nestedKey) in [(AdjustmentKind.sharpen, "sharpen"), (.vignette, "vignette"), (.reduceNoise, "reduceNoise")] {
+            let encoded = try #require(EditorAutomation.encoded(EditorAutomation.populated(LayerAdjustment(kind: kind))) as? [String: Any])
+            let filterLayer = try #require(encoded["filterLayerSettings"] as? [String: Any])
+            #expect(filterLayer[nestedKey] is [String: Any], "\(kind.rawValue) exposes \(nestedKey)")
+        }
+    }
+
+    @Test func mergedAdjustmentSupportsPartialNestedUpdates() throws {
+        let exposure = try EditorAutomation.mergedAdjustment(LayerAdjustment(kind: .exposure),
+                                                             with: ["exposureSettings": ["exposure": 1.25]])
+        #expect(exposure.exposure.exposure == 1.25)
+
+        let sharpen = try EditorAutomation.mergedAdjustment(LayerAdjustment(kind: .sharpen),
+                                                            with: ["filterLayerSettings": ["sharpen": ["amount": 200, "radius": 2.5]]])
+        #expect(sharpen.filterLayer.resolvedSharpen.amount == 200)
+        #expect(sharpen.filterLayer.resolvedSharpen.radius == 2.5)
+    }
+
+    @Test func mergedAdjustmentNamesInvalidField() {
+        do {
+            _ = try EditorAutomation.mergedAdjustment(LayerAdjustment(kind: .exposure),
+                                                      with: ["exposureSettings": ["exposure": 999]])
+            Issue.record("Expected out-of-range exposure to throw")
+        } catch {
+            #expect(error.localizedDescription.contains("exposureSettings"))
+        }
+
+        do {
+            _ = try EditorAutomation.mergedAdjustment(LayerAdjustment(kind: .sharpen),
+                                                      with: ["filterLayerSettings": ["sharpen": ["amount": "loud"]]])
+            Issue.record("Expected wrong type to throw")
+        } catch {
+            #expect(error.localizedDescription.contains("filterLayerSettings.sharpen.amount"))
+        }
+    }
 }
