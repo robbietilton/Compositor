@@ -164,21 +164,30 @@ nonisolated struct LayerAdjustment: Codable, Equatable, Sendable {
         default: return 0
         }
     }
-    var isValid: Bool {
-        hue.isFinite && saturation.isFinite && lightness.isFinite && abs(hue) <= 360 && abs(saturation) <= 100 && abs(lightness) <= 100
-        && resolvedHSV.adjustments.values.allSatisfy {
+    /// First out-of-range or malformed field name, or nil when all settings are valid.
+    var invalidField: String? {
+        if !(hue.isFinite && abs(hue) <= 360) { return "hue" }
+        if !(saturation.isFinite && abs(saturation) <= 100) { return "saturation" }
+        if !(lightness.isFinite && abs(lightness) <= 100) { return "lightness" }
+        if !resolvedHSV.adjustments.values.allSatisfy({
             $0.hue.isFinite && abs($0.hue) <= 360 && $0.saturation.isFinite && abs($0.saturation) <= 100
                 && $0.lightness.isFinite && abs($0.lightness) <= 100
-        }
-        && resolvedHSV.bands.values.allSatisfy { $0.handles.allSatisfy { $0.isFinite } }
-        && levels.ranges.count == 4 && levels.ranges.allSatisfy { $0 == $0.normalized } && curves.isValid
-        && exposure.isValid && gradientMap.isValid && grain.isValid && blackWhite.isValid && colorBalance.isValid
-        && gaussianRadius.isFinite && (0.1...250).contains(gaussianRadius)
-        && resolvedMotionAngle.isFinite && (-90...90).contains(resolvedMotionAngle)
-        && resolvedMotionDistance.isFinite && (1...2000).contains(resolvedMotionDistance)
-        && resolvedNoiseAmount.isFinite && (0.1...400).contains(resolvedNoiseAmount)
-        && filterLayer.isValid
+        }) || !resolvedHSV.bands.values.allSatisfy({ $0.handles.allSatisfy(\.isFinite) }) { return "hsvSettings" }
+        if !(levels.ranges.count == 4 && levels.ranges.allSatisfy { $0 == $0.normalized }) { return "levels" }
+        if !curves.isValid { return "curves" }
+        if !exposure.isValid { return "exposureSettings" }
+        if !gradientMap.isValid { return "gradientMapSettings" }
+        if !grain.isValid { return "grainSettings" }
+        if !blackWhite.isValid { return "blackWhiteSettings" }
+        if !colorBalance.isValid { return "colorBalanceSettings" }
+        if !(gaussianRadius.isFinite && (0.1...250).contains(gaussianRadius)) { return "blurRadius" }
+        if !(resolvedMotionAngle.isFinite && (-90...90).contains(resolvedMotionAngle)) { return "motionAngle" }
+        if !(resolvedMotionDistance.isFinite && (1...2000).contains(resolvedMotionDistance)) { return "motionDistance" }
+        if !(resolvedNoiseAmount.isFinite && (0.1...400).contains(resolvedNoiseAmount)) { return "noiseAmount" }
+        if let field = filterLayer.invalidField { return "filterLayerSettings.\(field)" }
+        return nil
     }
+    var isValid: Bool { invalidField == nil }
     /// `region` is the part of the document `image` covers (the whole image at one unit per pixel when
     /// omitted), so Grain's pattern stays fixed in the document however the canvas splits its drawing.
     /// Its color lookup, for those whose channels mix, to apply at 16 bits (`DeepLayer.lookup`); nil for the rest.
@@ -356,17 +365,19 @@ nonisolated struct FilterLayerSettings: Codable, Equatable, Sendable {
     }
 
     /// Within the ranges the filters take, every number finite.
-    var isValid: Bool {
+    var invalidField: String? {
         let points = [progressiveStart, progressiveEnd, rgbSplitCenter].compactMap { $0 }
         var shared = self
         shared.vignette = nil; shared.tonal = nil; shared.lens = nil; shared.sharpen = nil; shared.reduceNoise = nil
-        return shared == Self(shared.applied(to: FilterSettings())) && points.allSatisfy { $0.x.isFinite && $0.y.isFinite }
-            && vignette.map { $0 == VignetteLayerSettings($0.applied(to: FilterSettings())) } ?? true
-            && tonal.map { $0 == TonalLayerSettings($0.applied(to: FilterSettings())) } ?? true
-            && lens.map { $0 == $0.normalized } ?? true
-            && sharpen.map { $0 == SharpenLayerSettings($0.applied(to: FilterSettings())) } ?? true
-            && reduceNoise.map { $0 == ReduceNoiseLayerSettings($0.applied(to: FilterSettings())) } ?? true
+        if shared != Self(shared.applied(to: FilterSettings())) || !points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) { return "filter" }
+        if let vignette, vignette != VignetteLayerSettings(vignette.applied(to: FilterSettings())) { return "vignette" }
+        if let tonal, tonal != TonalLayerSettings(tonal.applied(to: FilterSettings())) { return "tonal" }
+        if let lens, lens != lens.normalized { return "lens" }
+        if let sharpen, sharpen != SharpenLayerSettings(sharpen.applied(to: FilterSettings())) { return "sharpen" }
+        if let reduceNoise, reduceNoise != ReduceNoiseLayerSettings(reduceNoise.applied(to: FilterSettings())) { return "reduceNoise" }
+        return nil
     }
+    var isValid: Bool { invalidField == nil }
 }
 
 /// A Vignette layer's settings, as the filter's (see `FilterSettings`).

@@ -89,8 +89,8 @@ tool("delete_layer", "Delete a layer as an undoable edit. Groups and live mask s
      ["layer_id": uuid])
 tool("add_adjustment", "Add a non-destructive adjustment or filter layer, using a kind from get_project.",
      ["kind": string])
-tool("set_adjustment", "Update fields on a native adjustment layer. Read the existing settings with get_project. "
-     + "Nested settings values replace their corresponding objects.", ["layer_id": uuid, "settings": ["type": "object"]])
+tool("set_adjustment", "Update fields on a native adjustment layer. Read the existing settings with get_project.",
+     ["layer_id": uuid, "settings": ["type": "object"]])
 tool("add_mask", "Add a layer mask using the current selection, or fill it to reveal or hide the whole layer.", [:],
      ["reveal": boolean])
 tool("set_selection", "Select all, deselect, or select a rectangle using canvas pixel coordinates.",

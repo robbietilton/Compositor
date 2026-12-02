@@ -311,12 +311,8 @@ final class EditorAutomation {
         case "set_adjustment":
             let id = try identifier(args, "layer_id")
             guard let old = document.layers.first(where: { $0.id == id })?.adjustment,
-                  let fields = args["settings"] as? [String: Any],
-                  let serialized = encoded(old) as? [String: Any] else { throw Failure("Select an adjustment layer and provide a settings object.") }
-            let merged = serialized.merging(fields) { _, update in update }
-            let data = try JSONSerialization.data(withJSONObject: merged)
-            let value = try JSONDecoder().decode(LayerAdjustment.self, from: data)
-            guard value.kind == old.kind, value.isValid else { throw Failure("Invalid settings for this adjustment.") }
+                  let fields = args["settings"] as? [String: Any] else { throw Failure("Select an adjustment layer and provide a settings object.") }
+            let value = try Self.mergedAdjustment(old, with: fields)
             session.beginEdit("Edit \(old.kind.rawValue)")
             session.updateAdjustment(id, value: value)
             session.endEdit()
@@ -467,12 +463,80 @@ final class EditorAutomation {
                 "opacity": layer.opacity, "blend_mode": layer.blendMode.rawValue, "has_mask": layer.mask != nil,
                 "transform": ["x": t.origin.x, "y": t.origin.y, "width": t.size.width, "height": t.size.height,
                               "rotation": t.rotation, "flip_x": t.flipX, "flip_y": t.flipY] as [String: Any],
-                "adjustment": layer.adjustment.flatMap { encoded($0) } ?? NSNull(),
-                "text_style": layer.liveText.flatMap { encoded($0.style) } ?? NSNull(),
-                "shape_style": layer.liveShape.flatMap { encoded($0.style) } ?? NSNull()]
+                "adjustment": layer.adjustment.flatMap { Self.encoded(Self.populated($0)) } ?? NSNull(),
+                "text_style": layer.liveText.flatMap { Self.encoded($0.style) } ?? NSNull(),
+                "shape_style": layer.liveShape.flatMap { Self.encoded($0.style) } ?? NSNull()]
     }
 
-    private func encoded(_ value: some Encodable) -> Any? {
+    /// Fills in the optional settings slot for `adjustment.kind` so `get_project` exposes its parameters instead of
+    /// omitting nil optionals, without altering what `.comp` files store.
+    static func populated(_ adjustment: LayerAdjustment) -> LayerAdjustment {
+        var copy = adjustment
+        switch copy.kind {
+        case .hsv: copy.hsvSettings = copy.resolvedHSV
+        case .exposure: copy.exposureSettings = copy.exposure
+        case .gradientMap: copy.gradientMapSettings = copy.gradientMap
+        case .grain: copy.grainSettings = copy.grain
+        case .blackWhite: copy.blackWhiteSettings = copy.blackWhite
+        case .colorBalance: copy.colorBalanceSettings = copy.colorBalance
+        case .gaussianBlur: copy.blurRadius = copy.gaussianRadius
+        case .motionBlur:
+            copy.motionAngle = copy.resolvedMotionAngle
+            copy.motionDistance = copy.resolvedMotionDistance
+        case .addNoise:
+            copy.noiseAmount = copy.resolvedNoiseAmount
+            copy.noiseGaussian = copy.resolvedNoiseGaussian
+            copy.noiseMonochromatic = copy.resolvedNoiseMonochromatic
+            copy.noiseSeed = copy.resolvedNoiseSeed
+        case .progressiveBlur, .bloomGlow, .rgbSplit: copy.filterLayerSettings = copy.filterLayer
+        case .vignette: var fl = copy.filterLayer; fl.vignette = fl.resolvedVignette; copy.filterLayerSettings = fl
+        case .tonalContrast: var fl = copy.filterLayer; fl.tonal = fl.resolvedTonal; copy.filterLayerSettings = fl
+        case .lensEffects: var fl = copy.filterLayer; fl.lens = fl.lens ?? LensEffectSettings(); copy.filterLayerSettings = fl
+        case .sharpen: var fl = copy.filterLayer; fl.sharpen = fl.resolvedSharpen; copy.filterLayerSettings = fl
+        case .reduceNoise: var fl = copy.filterLayer; fl.reduceNoise = fl.resolvedReduceNoise; copy.filterLayerSettings = fl
+        case .levels, .curves, .invert: break
+        }
+        return copy
+    }
+
+    static func mergedAdjustment(_ old: LayerAdjustment, with fields: [String: Any]) throws -> LayerAdjustment {
+        guard let serialized = encoded(populated(old)) as? [String: Any] else {
+            throw Failure("Select an adjustment layer and provide a settings object.")
+        }
+        let merged = mergeObjects(serialized, fields)
+        let data = try JSONSerialization.data(withJSONObject: merged)
+        let value: LayerAdjustment
+        do {
+            value = try JSONDecoder().decode(LayerAdjustment.self, from: data)
+        } catch let error as DecodingError {
+            let path = decodingPath(of: error)
+            throw Failure(path.isEmpty ? "Invalid settings for this adjustment." : "Invalid setting for \"\(path)\".")
+        }
+        guard value.kind == old.kind else { throw Failure("Invalid setting for \"kind\".") }
+        if let field = value.invalidField { throw Failure("Invalid setting for \"\(field)\".") }
+        return value
+    }
+
+    private static func mergeObjects(_ base: [String: Any], _ updates: [String: Any]) -> [String: Any] {
+        base.merging(updates) { old, new in
+            if let oldDict = old as? [String: Any], let newDict = new as? [String: Any] {
+                return mergeObjects(oldDict, newDict)
+            }
+            return new
+        }
+    }
+
+    private static func decodingPath(of error: DecodingError) -> String {
+        let keys: [CodingKey]
+        switch error {
+        case .typeMismatch(_, let context), .valueNotFound(_, let context), .dataCorrupted(let context): keys = context.codingPath
+        case .keyNotFound(let key, let context): keys = context.codingPath + [key]
+        @unknown default: keys = []
+        }
+        return keys.map(\.stringValue).joined(separator: ".")
+    }
+
+    static func encoded(_ value: some Encodable) -> Any? {
         guard let data = try? JSONEncoder().encode(value) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
