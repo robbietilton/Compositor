@@ -132,8 +132,10 @@ actor ImageExporter {
     func psdData(_ snapshot: ProjectSnapshot) throws -> (data: Data, preview: CGImage) {
         let sixteenBit = snapshot.images.values.contains { $0.deep != nil }
         let composite = try render(snapshot, sixteenBit: sixteenBit)
+        // The preview first, while the file isn't there yet: making it takes a few copies of the picture for a moment.
+        let preview = sixteenBit ? try DeepLayer.dithered(composite.image) : composite.image
         let data = try PSDWriter.write(snapshot, composite: composite.image, sixteenBit: sixteenBit)
-        return (data, sixteenBit ? try DeepLayer.dithered(composite.image) : composite.image)
+        return (data, preview)
     }
 
     /// Export Layers as PNGs: the layer `id` on its own, as it looks in the document, trimmed to its pixels. Nil when it
