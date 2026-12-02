@@ -11,6 +11,8 @@ final class ProjectController {
     private lazy var gridPanel = FloatingPanelController(name: "gridSettings")
     /// Keeps the document in step with its package when something else writes it. See ProjectController+ExternalChanges.
     let externalChanges = ExternalChangeState()
+    /// The project's images as its package holds them, so a save encodes only what changed.
+    let encoded = EncodedImages()
     var canStart: Bool {
         session.canStartProjectOperation && workspace?.isManaging != true
     }
@@ -57,7 +59,7 @@ final class ProjectController {
             try await ImageExporter.shared.exportPNG(snapshot, to: url)
             // Export As then starts on PNG too.
             exportedFormat = .png
-            Self.lastExportFormat = .png
+            ExportFormat.last = .png
         } catch { await showError("Couldn’t export PNG", error: error) }
     }
 
@@ -163,7 +165,7 @@ final class ProjectController {
                 sheet.titleVisibility = .hidden
                 sheet.contentViewController = NSHostingController(rootView: ExportAsSheet(
                     raster: raster, deepRaster: deepRaster, hdrRaster: hdrRaster, snapshot: snapshot, session: session,
-                    format: exportedFormat ?? Self.startingFormat(source: session.sourceImageURL, projectURL: session.projectURL)) { chosen in
+                    format: exportedFormat ?? ExportFormat.starting(source: session.sourceImageURL, projectURL: session.projectURL)) { chosen in
                     window.endSheet(sheet)
                     sheet.orderOut(nil)
                     // Release the hosted view and its closure after dismissal.
@@ -174,7 +176,7 @@ final class ProjectController {
             }
             guard let chosen else { return }
             exportedFormat = chosen.format
-            Self.lastExportFormat = chosen.format
+            ExportFormat.last = chosen.format
             guard let url = await savePanel(for: chosen.format) else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -184,25 +186,6 @@ final class ProjectController {
 
     /// The format this document was last exported in, offered first next time.
     private var exportedFormat: ExportFormat?
-    /// The format Export As last used in any document, remembered between launches.
-    private static var lastExportFormat: ExportFormat {
-        get { UserDefaults.standard.string(forKey: "lastExportFormat").flatMap(ExportFormat.init(rawValue:)) ?? .png }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "lastExportFormat") }
-    }
-
-    /// What Export As starts on for a document not yet exported: the format of the image it began as, so a PNG goes
-    /// back out as a PNG, otherwise the format last used.
-    static func startingFormat(source: URL?, projectURL: URL?) -> ExportFormat {
-        guard projectURL == nil, let source, let type = UTType(filenameExtension: source.pathExtension) else { return lastExportFormat }
-        return [ExportFormat.png, .jpeg, .tiff, .gif, .exr, .psd].first { type.conforms(to: $0.type) } ?? lastExportFormat
-    }
-
-    /// The name an export starts with: the project's, or the image the document began as, or Untitled.
-    static func exportName(projectURL: URL?, source: URL?, format: ExportFormat) -> String {
-        ((projectURL ?? source)?.deletingPathExtension().lastPathComponent ?? "Untitled")
-            + "." + (format.type.preferredFilenameExtension ?? format.rawValue.lowercased())
-    }
-
     /// Where an export goes: named after the project or the image it began as, and for an image, in its folder.
     private func savePanel(for format: ExportFormat) async -> URL? {
         let panel = NSSavePanel()
@@ -210,7 +193,7 @@ final class ProjectController {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.title = "Export " + format.rawValue
-        panel.nameFieldStringValue = Self.exportName(projectURL: session.projectURL, source: session.sourceImageURL, format: format)
+        panel.nameFieldStringValue = format.fileName(projectURL: session.projectURL, source: session.sourceImageURL)
         if session.projectURL == nil, let source = session.sourceImageURL {
             panel.directoryURL = source.deletingLastPathComponent()
         }
@@ -367,7 +350,7 @@ final class ProjectController {
             defer { externalChanges.saving = false }
             do {
                 let quickLook = await ImageExporter.shared.quickLookImages(snapshot)
-                try await ProjectStore.shared.save(snapshot, to: destination, quickLook: quickLook)
+                try await ProjectStore.shared.save(snapshot, to: destination, quickLook: quickLook, encoded: encoded)
                 session.projectURL = destination
                 session.history.markSaved(revision)
                 saveGeneration += 1
@@ -416,13 +399,13 @@ final class ProjectController {
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         do {
             // Validate first. A corrupt project never discards the live document.
-            var snapshot = try await ProjectStore.shared.load(from: source)
+            var snapshot = try await ProjectStore.shared.load(from: source, encoded: encoded)
             let previousSave = saveGeneration
             guard await confirmReplacement() else { return false }
             // Saving in the confirmation can replace the very file being opened.
             if saveGeneration != previousSave,
                session.projectURL?.resolvingSymlinksInPath() == source.resolvingSymlinksInPath() {
-                snapshot = try await ProjectStore.shared.load(from: source)
+                snapshot = try await ProjectStore.shared.load(from: source, encoded: encoded)
             }
             session.installProject(snapshot, from: source)
             RecentProjects.shared.note(source)
@@ -535,26 +518,5 @@ final class ProjectController {
             request.completion.resume()
         }
         processing = false
-    }
-}
-
-/// What File › Export As… writes.
-enum ExportFormat: String, CaseIterable {
-    // In the order Export As lists them: GIF after PDF, as fewer need it.
-    case png = "PNG", jpeg = "JPEG", tiff = "TIFF", pdf = "PDF", gif = "GIF", exr = "EXR"
-    /// Layers packed into a PNG's red, green, blue and alpha, for game textures (see `ChannelPack`).
-    case channelPack = "Channel Pack"
-    /// The layers, for Photoshop and After Effects (see `PSDWriter`). Last, as an interchange format.
-    case psd = "PSD"
-    var type: UTType {
-        switch self {
-        case .png, .channelPack: .png
-        case .jpeg: .jpeg
-        case .gif: .gif
-        case .tiff: .tiff
-        case .pdf: .pdf
-        case .exr: .openEXR
-        case .psd: .photoshopImage
-        }
     }
 }

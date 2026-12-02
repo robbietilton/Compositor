@@ -148,25 +148,12 @@ struct ShapeControls: View {
 
     /// A stretch of line in `style`, as it looks drawn.
     static func style(_ style: ShapeLineStyle) -> NSImage {
-        image("style." + style.rawValue, size: NSSize(width: 84, height: 10)) { context in
-            context.strokeShapeLine(from: CGPoint(x: 2, y: 5), to: CGPoint(x: 82, y: 5), width: 2, style: style, cap: .round)
-        }
+        image("style." + style.rawValue, size: LineSampleDrawing.styleSize) { LineSampleDrawing.drawStyle(style, in: $0) }
     }
 
     /// The end of a thick line in outline, with its center line running into the cap.
     static func cap(_ cap: ShapeLineCap) -> NSImage {
-        image("cap." + cap.rawValue, size: NSSize(width: 18, height: 14)) { context in
-            let center = CGMutablePath()
-            center.move(to: CGPoint(x: 0, y: 7))
-            center.addLine(to: CGPoint(x: 10, y: 7))
-            context.addPath(center.copy(strokingWithWidth: 11, lineCap: cap.cgLineCap, lineJoin: .miter, miterLimit: 10))
-            context.setLineWidth(1.5)
-            context.strokePath()
-            context.addPath(center)
-            context.setLineWidth(1.5)
-            context.strokePath()
-            context.fillEllipse(in: CGRect(x: 8, y: 5, width: 4, height: 4))
-        }
+        image("cap." + cap.rawValue, size: LineSampleDrawing.capSize) { LineSampleDrawing.drawCap(cap, in: $0) }
     }
 
     private static func image(_ key: String, size: NSSize, draw: @escaping (CGContext) -> Void) -> NSImage {

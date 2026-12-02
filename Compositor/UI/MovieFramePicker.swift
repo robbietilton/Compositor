@@ -3,12 +3,6 @@ import SwiftUI
 import CoreImage
 import AVFoundation
 
-nonisolated struct MovieLink: Codable, Equatable, Sendable {
-    let bookmark: Data
-    let duration: Double
-    var seconds: Double
-}
-
 @MainActor
 enum MovieFramePicker {
     static func open(_ url: URL, remainingPixels: Int) async throws -> (MovieLink, ImportedImage) {

@@ -152,46 +152,12 @@ struct SelectionModifyIcon: View {
 
     var body: some View {
         Canvas { context, size in
-            let unit = size.width / 18
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * unit, y: y * unit) }
-            func square(_ inset: CGFloat) -> CGRect {
-                CGRect(x: inset * unit, y: inset * unit, width: (18 - inset * 2) * unit, height: (18 - inset * 2) * unit)
+            let icon: ToolIcons.SelectionModify = switch operation {
+            case .expand: .expand
+            case .contract: .contract
+            case .feather: .feather
             }
-            func stroke(_ points: [CGPoint]) {
-                var path = Path()
-                path.addLines(points)
-                context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.4 * unit, lineCap: .round, lineJoin: .round))
-            }
-            /// Mirrors a top-left corner's points to all four corners.
-            func corners(_ draw: ((CGFloat, CGFloat) -> CGPoint) -> Void) {
-                for (flipX, flipY) in [(false, false), (true, false), (false, true), (true, true)] {
-                    draw { x, y in point(flipX ? 18 - x : x, flipY ? 18 - y : y) }
-                }
-            }
-            switch operation {
-            case .expand:
-                context.stroke(Path(square(6.2)), with: .foreground,
-                               style: StrokeStyle(lineWidth: 1.3 * unit, dash: [1.6 * unit, 1.2 * unit]))
-                corners { at in
-                    stroke([at(4.3, 4.3), at(1.6, 1.6)])
-                    stroke([at(1.6, 4.3), at(1.6, 1.6), at(4.3, 1.6)])
-                }
-            case .contract:
-                context.stroke(Path(square(1.4)), with: .foreground,
-                               style: StrokeStyle(lineWidth: 1.3 * unit, dash: [1.8 * unit, 1.4 * unit]))
-                corners { at in
-                    stroke([at(4.3, 4.3), at(7.2, 7.2)])
-                    stroke([at(7.2, 4.8), at(7.2, 7.2), at(4.8, 7.2)])
-                }
-            case .feather:
-                context.fill(Path(roundedRect: square(6), cornerRadius: 1 * unit), with: .foreground)
-                var middle = context
-                middle.opacity = 0.6
-                middle.stroke(Path(roundedRect: square(3.8), cornerRadius: 2 * unit), with: .foreground, lineWidth: 1.3 * unit)
-                var outer = context
-                outer.opacity = 0.28
-                outer.stroke(Path(roundedRect: square(1.4), cornerRadius: 3.4 * unit), with: .foreground, lineWidth: 1.2 * unit)
-            }
+            ToolIcons.draw(ToolIcons.selectionModify(icon, in: size), in: context)
         }
         .accessibilityHidden(true)
     }
@@ -202,19 +168,8 @@ struct SelectionModifyIcon: View {
 struct PolygonalLassoToolIcon: View {
     var body: some View {
         Canvas { context, size in
-            let unit = size.width / 18
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * unit, y: y * unit) }
-            // Laid out like the SF Symbol lasso: a wide loop, a knot below its right side, a short rope.
-            var loop = Path()
-            loop.addLines([point(1.2, 7.0), point(4.0, 2.4), point(11.8, 1.8), point(16.8, 5.2), point(15.6, 10.4), point(7.0, 11.6)])
-            loop.closeSubpath()
-            var knot = Path()
-            knot.addLines([point(8.9, 10.9), point(13.3, 10.5), point(11.6, 14.5)])
-            knot.closeSubpath()
-            var rope = Path()
-            rope.addLines([point(11.6, 14.5), point(12.9, 17.3)])
-            let style = StrokeStyle(lineWidth: 1.4 * unit, lineCap: .round, lineJoin: .round)
-            for part in [loop, knot, rope] { context.stroke(part, with: .foreground, style: style) }
+            let style = ToolIcons.polygonalLassoStyle(in: size)
+            for part in ToolIcons.polygonalLasso(in: size) { context.stroke(part, with: .foreground, style: style) }
         }
         .accessibilityHidden(true)
     }
@@ -279,24 +234,9 @@ struct SelectionAmountSheet: View {
 struct ObjectSelectionToolIcon: View {
     var body: some View {
         Canvas { context, size in
-            let unit = size.width / 18
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * unit, y: y * unit) }
-            let style = StrokeStyle(lineWidth: 1.6 * unit, lineCap: .round, lineJoin: .round)
-            for corners in [
-                [point(2, 6), point(2, 2), point(6, 2)],
-                [point(12, 2), point(16, 2), point(16, 6)],
-                [point(16, 12), point(16, 16), point(12, 16)],
-                [point(6, 16), point(2, 16), point(2, 12)]
-            ] {
-                var corner = Path()
-                corner.addLines(corners)
-                context.stroke(corner, with: .foreground, style: style)
-            }
-            var cursor = Path()
-            cursor.addLines([point(7, 5), point(7, 14), point(9.6, 11.7), point(11.3, 15.3),
-                             point(13.2, 14.4), point(11.5, 10.9), point(14.5, 10.9)])
-            cursor.closeSubpath()
-            context.fill(cursor, with: .foreground)
+            let style = ToolIcons.objectSelectionStyle(in: size)
+            for corner in ToolIcons.objectSelectionCorners(in: size) { context.stroke(corner, with: .foreground, style: style) }
+            context.fill(ToolIcons.objectSelectionPointer(in: size), with: .foreground)
         }
         .accessibilityHidden(true)
     }

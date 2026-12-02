@@ -7,14 +7,14 @@ import Testing
 @MainActor struct ImageSourceTests {
     @Test func exportStartsWithTheImagesNameAndFormat() {
         let png = URL(fileURLWithPath: "/Users/someone/Pictures/Sky Edit.png")
-        #expect(ProjectController.startingFormat(source: png, projectURL: nil) == .png)
-        #expect(ProjectController.startingFormat(source: URL(fileURLWithPath: "/a/photo.JPG"), projectURL: nil) == .jpeg)
-        #expect(ProjectController.exportName(projectURL: nil, source: png, format: .png) == "Sky Edit.png")
-        #expect(ProjectController.exportName(projectURL: nil, source: png, format: .jpeg) == "Sky Edit.jpeg")
+        #expect(ExportFormat.starting(source: png, projectURL: nil) == .png)
+        #expect(ExportFormat.starting(source: URL(fileURLWithPath: "/a/photo.JPG"), projectURL: nil) == .jpeg)
+        #expect(ExportFormat.png.fileName(projectURL: nil, source: png) == "Sky Edit.png")
+        #expect(ExportFormat.jpeg.fileName(projectURL: nil, source: png) == "Sky Edit.jpeg")
         // Once saved as a project, its name leads.
         let project = URL(fileURLWithPath: "/Users/someone/Projects/Poster.comp")
-        #expect(ProjectController.exportName(projectURL: project, source: png, format: .png) == "Poster.png")
-        #expect(ProjectController.exportName(projectURL: nil, source: nil, format: .png) == "Untitled.png")
+        #expect(ExportFormat.png.fileName(projectURL: project, source: png) == "Poster.png")
+        #expect(ExportFormat.png.fileName(projectURL: nil, source: nil) == "Untitled.png")
     }
 
     @Test func openingAnImageIntoAnEmptyWindowRemembersIt() async throws {
