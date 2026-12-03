@@ -3,16 +3,15 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.8.1</title>
-      <pubDate>Sat, 28 Nov 2026 16:17:34 +0000</pubDate>
-      <sparkle:version>83</sparkle:version>
-      <sparkle:shortVersionString>1.8.1</sparkle:shortVersionString>
+      <title>Version 1.8.2</title>
+      <pubDate>Wed, 02 Dec 2026 21:27:03 +0000</pubDate>
+      <sparkle:version>84</sparkle:version>
+      <sparkle:shortVersionString>1.8.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.8.1</link>
-      <changes><![CDATA[Light mode polish: lighter graphs in Levels, Curves and Camera Raw, clearer slider ends, and panel headers you can see
-Cleaner MCP settings with consistent text sizes
-More reliable Claude connection when Compositor has moved or been updated]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.8.1/Compositor.dmg" sparkle:edSignature="L9OHZFSX8vy8il/TqJKOkbcz6Cfs4nAyxmn3LOPwppqfB4bt8cMr7Jdx75YmZVWHpIcjsipFuB2gzpgpQ+zRCw==" length="9232922" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.8.2</link>
+      <changes><![CDATA[Lower memory usage when exporting large and 16-bit PSD files (#344, thanks @naco-siren)
+MCP: adjustment and filter layers now expose their own parameters in get_project, support partial updates in set_adjustment, and name invalid fields on error (#347)]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.8.2/Compositor.dmg" sparkle:edSignature="bnzyoNvE56T07/7AioF8ecQZG1cn3tiTFX+w4JVxFPQyNleVBuiKi++zDKx1NPCHcp3c5Mxe2AS2SxtVihPeDg==" length="9235823" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

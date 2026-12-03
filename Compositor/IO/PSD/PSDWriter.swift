@@ -51,24 +51,36 @@ nonisolated enum PSDWriter {
             throw ExportError.tooLarge
         }
         let depth = sixteenBit ? 2 : 1
+        guard composite.width == width, composite.height == height else { throw ExportError.render }
+        // The layers' channels are made first, as their sizes go before them. Everything after goes straight into the
+        // file, each piece let go once it's in, so a large document holds about one copy of its pixels on the way:
+        // an iPad has little memory to spare.
+        var records = try layerRecords(snapshot, sixteenBit: sixteenBit)
         var file = PSDBytes()
+        // At most what's coming, so the file doesn't grow by copying itself; pages it never fills cost nothing.
+        let layerBytes = records.reduce(0) { $0 + $1.channels.reduce(0) { $0 + $1.data.count } + 1024 }
+        file.bytes.reserveCapacity(layerBytes + width * height * 4 * depth + 2 * 4 * height + 65_536)
         // Header: RGB with an alpha channel, which a negative layer count below makes the composite's transparency.
         file.ascii("8BPS"); file.u16(1); file.zeros(6)
         file.u16(4); file.u32(height); file.u32(width); file.u16(depth * 8); file.u16(3)
         file.u32(0) // no color mode data
         file.data(resources(resolution: snapshot.manifest.resolution ?? 72), lengthPrefixed: true)
-        file.data(try layerSection(snapshot, sixteenBit: sixteenBit), lengthPrefixed: true)
-        // The flattened image: every plane's rows counted first, then the planes, R, G, B and A.
-        guard composite.width == width, composite.height == height else { throw ExportError.render }
-        let planes = try Self.planes(of: composite, sixteenBit: sixteenBit)
-        if sixteenBit {
-            file.u16(0)
-            for plane in planes { file.data(plane) }
-        } else {
-            file.u16(1)
-            let packed = planes.map { PackBits.rows($0, width: width, height: height) }
-            for plane in packed { for row in plane { file.u16(row.count) } }
-            for plane in packed { for row in plane { file.data(row) } }
+        writeLayerSection(&records, into: &file)
+        // The flattened image: every plane's rows counted first, then the planes, R, G, B and A, a plane at a time.
+        try autoreleasepool {
+            try withPixels(of: composite, sixteenBit: sixteenBit) { pixels in
+                if sixteenBit {
+                    file.u16(0)
+                    for channel in 0..<4 { file.data(straightPlane(pixels, channel: channel, sixteenBit: true)) }
+                } else {
+                    file.u16(1)
+                    let packed = (0..<4).map { channel in
+                        PackBits.rows(straightPlane(pixels, channel: channel, sixteenBit: false), width: width, height: height)
+                    }
+                    for plane in packed { for row in plane { file.u16(row.count) } }
+                    for plane in packed { for row in plane { file.data(row) } }
+                }
+            }
         }
         return file.bytes
     }
@@ -105,7 +117,8 @@ nonisolated enum PSDWriter {
         var section: Int?
     }
 
-    private static func layerSection(_ snapshot: ProjectSnapshot, sixteenBit: Bool) throws -> Data {
+    /// The layers' records, bottom first, as Photoshop orders them, each with its channels made.
+    private static func layerRecords(_ snapshot: ProjectSnapshot, sixteenBit: Bool) throws -> [Record] {
         let layers = snapshot.manifest.layers
         let children = Dictionary(grouping: layers, by: \.parentID)
         var records: [Record] = []
@@ -129,12 +142,21 @@ nonisolated enum PSDWriter {
                     try addFolderMask(layer, snapshot: snapshot, to: &group, sixteenBit: sixteenBit)
                     records.append(group)
                 } else if layer.adjustment == nil {
-                    records.append(try record(for: layer, snapshot: snapshot, sixteenBit: sixteenBit))
+                    // What drawing the layer leaves for later goes with it.
+                    records.append(try autoreleasepool { try record(for: layer, snapshot: snapshot, sixteenBit: sixteenBit) })
                 }
             }
         }
         try visit(nil, depth: 0)
+        return records
+    }
 
+    /// The layer and mask section, from `records`: their lengths filled in once what they count is written, and each
+    /// record's channels let go once they're in the file.
+    private static func writeLayerSection(_ records: inout [Record], into file: inout PSDBytes) {
+        let sectionLength = file.placeholder()
+        let infoLength = file.placeholder()
+        let infoStart = file.bytes.count
         var info = PSDBytes()
         info.i16(-records.count)
         for record in records {
@@ -174,13 +196,15 @@ nonisolated enum PSDWriter {
             }
             info.data(extra.bytes, lengthPrefixed: true)
         }
-        for record in records { for channel in record.channels { info.data(channel.data) } }
-        if info.bytes.count % 2 == 1 { info.zeros(1) }
-
-        var section = PSDBytes()
-        section.data(info.bytes, lengthPrefixed: true)
-        section.u32(0) // no global layer mask
-        return section.bytes
+        file.data(info.bytes)
+        for index in records.indices {
+            for channel in records[index].channels { file.data(channel.data) }
+            records[index].channels = []
+        }
+        if (file.bytes.count - infoStart) % 2 == 1 { file.zeros(1) }
+        file.fill(infoLength, with: file.bytes.count - infoStart)
+        file.u32(0) // no global layer mask
+        file.fill(sectionLength, with: file.bytes.count - sectionLength - 4)
     }
 
     // MARK: Layers
@@ -209,17 +233,24 @@ nonisolated enum PSDWriter {
             record.channels = emptyChannels(sixteenBit: sixteenBit)
             return record
         }
-        let context = try surface(area, sixteenBit: sixteenBit, gray: false)
-        LayerRenderer.draw(effects?.image ?? image, transform: placement, center: placement.center, in: context)
-        var planes = try straightPlanes(context, sixteenBit: sixteenBit)
+        // The surface goes once its planes are out.
+        var planes = try autoreleasepool {
+            let context = try surface(area, sixteenBit: sixteenBit, gray: false)
+            LayerRenderer.draw(effects?.image ?? image, transform: placement, center: placement.center, in: context)
+            return try (0..<4).map { try straightPlane(context, channel: $0, sixteenBit: sixteenBit) }
+        }
         guard let trimmed = trim(alpha: planes[3], width: Int(area.width), height: Int(area.height), sixteenBit: sixteenBit) else {
             record.channels = emptyChannels(sixteenBit: sixteenBit)
             return record
         }
-        planes = planes.map { crop($0, width: Int(area.width), to: trimmed, sixteenBit: sixteenBit) }
         let rect = PSDRect(trimmed.offsetBy(dx: area.minX, dy: area.minY))
         record.rect = rect
-        record.channels = zip([0, 1, 2, -1], planes).map { ($0, channel($1, width: rect.width, height: rect.height, sixteenBit: sixteenBit)) }
+        // A plane at a time, each let go once its channel is made.
+        for (index, id) in [0, 1, 2, -1].enumerated() {
+            let cropped = crop(planes[index], width: Int(area.width), to: trimmed, sixteenBit: sixteenBit)
+            planes[index] = Data()
+            record.channels.append((id, channel(cropped, width: rect.width, height: rect.height, sixteenBit: sixteenBit)))
+        }
         if effects == nil, let maskGrid, let mask = fullMask {
             // On the layer's pixels, as the layer draws; everywhere else Photoshop's default, showing.
             let context = try surface(area, sixteenBit: sixteenBit, gray: true)
@@ -296,57 +327,82 @@ nonisolated enum PSDWriter {
 
     /// An image's red, green, blue and alpha planes, straight (not premultiplied), big-endian at 16 bits.
     static func planes(of image: CGImage, sixteenBit: Bool) throws -> [Data] {
-        let width = image.width, height = image.height
+        try withPixels(of: image, sixteenBit: sixteenBit) { pixels in (0..<4).map { straightPlane(pixels, channel: $0, sixteenBit: sixteenBit) } }
+    }
+
+    /// Premultiplied RGBA rows, top first, as a `surface` holds them.
+    private struct Pixels {
+        let base: UnsafeRawPointer
+        let width: Int, height: Int, bytesPerRow: Int
+    }
+
+    /// `image`'s pixels as a `surface` would hold them: read as they are when the image already is laid out so, as
+    /// the flattened document `ImageExporter.render` draws is, and otherwise drawn on one. Drawing a large image would
+    /// keep a copy of its pixels alongside it, for as long as the image is kept.
+    private static func withPixels<T>(of image: CGImage, sixteenBit: Bool, _ body: (Pixels) throws -> T) throws -> T {
+        let width = image.width, height = image.height, bits = sixteenBit ? 16 : 8
+        let order = sixteenBit ? CGBitmapInfo.byteOrder16Little : []
+        if image.bitsPerComponent == bits, image.bitsPerPixel == bits * 4, image.alphaInfo == .premultipliedLast,
+           image.bitmapInfo.intersection(.byteOrderMask) == order, !image.bitmapInfo.contains(.floatComponents),
+           image.colorSpace?.name == CGColorSpace.sRGB, image.bytesPerRow >= width * bits / 2,
+           let data = image.dataProvider?.data, CFDataGetLength(data) >= image.bytesPerRow * height,
+           let base = CFDataGetBytePtr(data) {
+            return try withExtendedLifetime(data) {
+                try body(Pixels(base: UnsafeRawPointer(base), width: width, height: height, bytesPerRow: image.bytesPerRow))
+            }
+        }
         let context = try surface(CGRect(x: 0, y: 0, width: width, height: height), sixteenBit: sixteenBit, gray: false)
         context.setBlendMode(.copy)
         // Undo the surface's flip: an image already draws top row up.
         context.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(height)))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return try straightPlanes(context, sixteenBit: sixteenBit)
+        guard let base = context.data else { throw ExportError.render }
+        return try body(Pixels(base: UnsafeRawPointer(base), width: width, height: height, bytesPerRow: context.bytesPerRow))
     }
 
-    /// A `surface`'s red, green, blue and alpha planes, straight, big-endian at 16 bits.
-    private static func straightPlanes(_ context: CGContext, sixteenBit: Bool) throws -> [Data] {
-        let width = context.width, height = context.height
+    /// A `surface`'s red, green, blue or alpha plane (`channel` 0 to 3), straight, big-endian at 16 bits.
+    private static func straightPlane(_ context: CGContext, channel c: Int, sixteenBit: Bool) throws -> Data {
         guard let base = context.data else { throw ExportError.render }
-        let count = width * height
-        var planes = (0..<4).map { _ in Data(count: count * (sixteenBit ? 2 : 1)) }
+        return straightPlane(Pixels(base: UnsafeRawPointer(base), width: context.width, height: context.height,
+                                    bytesPerRow: context.bytesPerRow), channel: c, sixteenBit: sixteenBit)
+    }
+
+    /// The red, green, blue or alpha plane (`channel` 0 to 3) of `pixels`, straight, big-endian at 16 bits.
+    private static func straightPlane(_ source: Pixels, channel c: Int, sixteenBit: Bool) -> Data {
+        let width = source.width, height = source.height, base = source.base
+        var plane = Data(count: width * height * (sixteenBit ? 2 : 1))
         if sixteenBit {
             let pixels = base.assumingMemoryBound(to: UInt16.self)
-            let stride = context.bytesPerRow / 2
-            for c in 0..<4 {
-                planes[c].withUnsafeMutableBytes { raw in
-                    let out = raw.bindMemory(to: UInt16.self)
-                    for y in 0..<height {
-                        for x in 0..<width {
-                            let p = y * stride + x * 4
-                            let alpha = UInt32(UInt16(littleEndian: pixels[p + 3]))
-                            var value = UInt32(UInt16(littleEndian: pixels[p + c]))
-                            if c < 3 { value = alpha == 0 ? 0 : min(65535, (value * 65535 + alpha / 2) / alpha) }
-                            out[y * width + x] = UInt16(value).bigEndian
-                        }
+            let stride = source.bytesPerRow / 2
+            plane.withUnsafeMutableBytes { raw in
+                let out = raw.bindMemory(to: UInt16.self)
+                for y in 0..<height {
+                    for x in 0..<width {
+                        let p = y * stride + x * 4
+                        let alpha = UInt32(UInt16(littleEndian: pixels[p + 3]))
+                        var value = UInt32(UInt16(littleEndian: pixels[p + c]))
+                        if c < 3 { value = alpha == 0 ? 0 : min(65535, (value * 65535 + alpha / 2) / alpha) }
+                        out[y * width + x] = UInt16(value).bigEndian
                     }
                 }
             }
         } else {
             let pixels = base.assumingMemoryBound(to: UInt8.self)
-            let stride = context.bytesPerRow
-            for c in 0..<4 {
-                planes[c].withUnsafeMutableBytes { raw in
-                    let out = raw.bindMemory(to: UInt8.self)
-                    for y in 0..<height {
-                        for x in 0..<width {
-                            let p = y * stride + x * 4
-                            let alpha = UInt32(pixels[p + 3])
-                            var value = UInt32(pixels[p + c])
-                            if c < 3 { value = alpha == 0 ? 0 : min(255, (value * 255 + alpha / 2) / alpha) }
-                            out[y * width + x] = UInt8(value)
-                        }
+            let stride = source.bytesPerRow
+            plane.withUnsafeMutableBytes { raw in
+                let out = raw.bindMemory(to: UInt8.self)
+                for y in 0..<height {
+                    for x in 0..<width {
+                        let p = y * stride + x * 4
+                        let alpha = UInt32(pixels[p + 3])
+                        var value = UInt32(pixels[p + c])
+                        if c < 3 { value = alpha == 0 ? 0 : min(255, (value * 255 + alpha / 2) / alpha) }
+                        out[y * width + x] = UInt8(value)
                     }
                 }
             }
         }
-        return planes
+        return plane
     }
 
     /// A gray `surface`'s one plane, big-endian at 16 bits.
@@ -458,6 +514,17 @@ nonisolated struct PSDBytes {
     mutating func data(_ data: Data, lengthPrefixed: Bool = false) {
         if lengthPrefixed { u32(data.count) }
         bytes.append(data)
+    }
+    /// Room for a length that's known once what it counts is written: where to `fill` it in.
+    mutating func placeholder() -> Int {
+        let offset = bytes.count
+        u32(0)
+        return offset
+    }
+    /// The length at `offset`, left by `placeholder`.
+    mutating func fill(_ offset: Int, with value: Int) {
+        let start = bytes.startIndex + offset
+        for index in 0..<4 { bytes[start + index] = UInt8(truncatingIfNeeded: value >> (24 - 8 * index)) }
     }
     /// An additional layer information block, padded to an even length.
     mutating func block(_ key: String, _ body: Data) {
