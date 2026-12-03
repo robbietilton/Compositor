@@ -28,7 +28,7 @@ struct TransformInspector: View {
                 Toggle(isOn: Binding(get: { session.locksTransformRatio != held.contains(.shift) },
                                      set: { session.locksTransformRatio = $0 != held.contains(.shift) })) { Image(systemName: "link") }
                     .toggleStyle(.button).help("Lock aspect ratio. Hold Shift while dragging a handle to turn it the other way.")
-                TransformValueField(label: "Scale", suffix: "%", fieldWidth: Self.shortField, value: value.scalePercent(pixelSize: pixelSize), range: 0.1...30_000, finish: finish, returned: releaseFocus) { number in
+                TransformValueField(label: "Scale", suffix: "%", fieldWidth: Self.scaleField, value: value.scalePercent(pixelSize: pixelSize), range: 0.1...30_000, finish: finish, returned: releaseFocus) { number in
                     change { value in
                         guard number > 0 else { return }
                         value = value.scaled(toPercent: number, pixelSize: pixelSize)
@@ -79,9 +79,11 @@ struct TransformInspector: View {
     /// 100% scale: the layer's pixels (a blank layer's size before this edit, so typing doesn't compound).
     private var held: NSEvent.ModifierFlags { HeldModifiers.shared.flags }
     private var pixelSize: CGSize { session.transformPixelSize ?? session.activeLayer?.size ?? value.size }
-    /// Room for four digits, for Scale and rotation, and six and a half for position and size, which run to five and a
-    /// sign or a decimal: 7.6 points a digit at the bar's 12-point text, and 8 for a field border's padding.
+    /// Room for four digits for rotation, up to five digits and a decimal for Scale (e.g. 87.67 or 125.50), and six and
+    /// a half for position and size, which run to five and a sign or a decimal: 7.6 points a digit at the bar's
+    /// 12-point text, and 8 for a field border's padding.
     static let shortField: CGFloat = 38
+    static let scaleField: CGFloat = 50
     static let longField: CGFloat = 57
 
     private func field(_ label: String, value: CGFloat, range: ClosedRange<CGFloat> = -30_000...30_000,
