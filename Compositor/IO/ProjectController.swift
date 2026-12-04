@@ -541,7 +541,7 @@ final class ProjectController {
 /// What File › Export As… writes.
 enum ExportFormat: String, CaseIterable {
     // In the order Export As lists them: GIF after PDF, as fewer need it.
-    case png = "PNG", jpeg = "JPEG", tiff = "TIFF", pdf = "PDF", gif = "GIF", exr = "EXR"
+    case png = "PNG", jpeg = "JPEG", webp = "WebP", tiff = "TIFF", pdf = "PDF", gif = "GIF", exr = "EXR"
     /// Layers packed into a PNG's red, green, blue and alpha, for game textures (see `ChannelPack`).
     case channelPack = "Channel Pack"
     /// The layers, for Photoshop and After Effects (see `PSDWriter`). Last, as an interchange format.
@@ -550,6 +550,7 @@ enum ExportFormat: String, CaseIterable {
         switch self {
         case .png, .channelPack: .png
         case .jpeg: .jpeg
+        case .webp: .webP
         case .gif: .gif
         case .tiff: .tiff
         case .pdf: .pdf

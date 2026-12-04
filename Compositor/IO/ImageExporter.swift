@@ -1,12 +1,14 @@
+import Accelerate
 import Foundation
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
 nonisolated enum ExportError: LocalizedError {
-    case tooLarge, render, encode
+    case tooLarge, render, encode, webPTooLarge
     var errorDescription: String? {
         switch self {
+        case .webPTooLarge: "WebP images can be up to 16,383 pixels on a side. Export a smaller size."
         case .tooLarge: "Image export supports canvases up to \(DocumentLimits.maxSurfaceMegapixels) megapixels and \(DocumentLimits.maxSide.formatted()) pixels per side."
         case .render: "The canvas could not be rendered. Try a smaller canvas."
         case .encode: "The image could not be encoded."
@@ -265,6 +267,46 @@ actor ImageExporter {
                   ] as CFDictionary) else { throw ExportError.encode }
             return JPEGResult(data: data, preview: preview)
         }
+    }
+
+    /// As WebP (libwebp's encoder), transparency kept: lossy at `quality` below 1, lossless at 1. WebP holds no
+    /// resolution, so none is written. The preview is the file read back, so the dialog shows its artifacts.
+    func webp(_ raster: ExportRaster, quality: Double) throws -> (data: Data, preview: CGImage) {
+        try Task.checkCancellation()
+        let image = raster.image, width = image.width, height = image.height
+        guard width <= Int(WEBP_MAX_DIMENSION), height <= Int(WEBP_MAX_DIMENSION) else { throw ExportError.webPTooLarge }
+        let data: Data = try autoreleasepool {
+            let rowBytes = width * 4
+            var pixels = [UInt8](repeating: 0, count: rowBytes * height)
+            try pixels.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw ExportError.render }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                // WebP takes straight color, Core Graphics draws premultiplied.
+                var buffer = vImage_Buffer(data: bytes.baseAddress, height: vImagePixelCount(height),
+                                           width: vImagePixelCount(width), rowBytes: rowBytes)
+                guard vImageUnpremultiplyData_RGBA8888(&buffer, &buffer, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+                    throw ExportError.render
+                }
+            }
+            try Task.checkCancellation()
+            var output: UnsafeMutablePointer<UInt8>?
+            let size = pixels.withUnsafeBufferPointer { pixels in
+                quality >= 1
+                    ? WebPEncodeLosslessRGBA(pixels.baseAddress, Int32(width), Int32(height), Int32(rowBytes), &output)
+                    : WebPEncodeRGBA(pixels.baseAddress, Int32(width), Int32(height), Int32(rowBytes),
+                                     Float(min(1, max(0, quality)) * 100), &output)
+            }
+            defer { WebPFree(output) }
+            guard size > 0, let output else { throw ExportError.encode }
+            return Data(bytes: output, count: size)
+        }
+        try Task.checkCancellation()
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let preview = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { throw ExportError.encode }
+        return (data, preview)
     }
 
     /// The picture over a solid color, as a page with that background shows it.

@@ -56,9 +56,82 @@
 		C0DE5A1E0000000000000001 /* compositor-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "compositor-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		C0DE5EB000000000000000A1 /* Exceptions for "Compositor" folder in "Compositor" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			additionalCompilerFlagsByRelativePath = {
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_cpu.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_csp.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_dsp.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_gamma.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_alpha_processing.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_alpha_processing_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_cost.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_cost_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_cpu.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_dec.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_dec_clip_tables.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_dec_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_enc_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_filters.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_filters_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless_enc_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_rescaler.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_rescaler_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_ssim.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_upsampling.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_upsampling_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_yuv.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_yuv_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_alpha_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_analysis_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_backward_references_cost_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_backward_references_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_config_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_cost_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_filter_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_frame_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_histogram_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_iterator_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_near_lossless_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_csp_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_rescale_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_tools_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_predictor_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_quant_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_syntax_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_token_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_tree_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_vp8l_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_webp_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_bit_writer_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_color_cache_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_filters_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_huffman_encode_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_palette.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_quant_levels_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_random_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_rescaler_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_thread_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_utils.c" = "-Os -w";
+			};
+			target = 8F311F98304F03BB0017D14F /* Compositor */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		8F311F9B304F03BB0017D14F /* Compositor */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				C0DE5EB000000000000000A1 /* Exceptions for "Compositor" folder in "Compositor" target */,
+			);
 			path = Compositor;
 			sourceTree = "<group>";
 		};
@@ -514,6 +587,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Compositor/ThirdParty/libwebp";
 				SWIFT_OBJC_BRIDGING_HEADER = "Compositor/Compositor-Bridging-Header.h";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
@@ -553,6 +627,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Compositor/ThirdParty/libwebp";
 				SWIFT_OBJC_BRIDGING_HEADER = "Compositor/Compositor-Bridging-Header.h";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
