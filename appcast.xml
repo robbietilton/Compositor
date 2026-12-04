@@ -3,15 +3,17 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.8.2</title>
-      <pubDate>Wed, 02 Dec 2026 21:27:03 +0000</pubDate>
-      <sparkle:version>84</sparkle:version>
-      <sparkle:shortVersionString>1.8.2</sparkle:shortVersionString>
+      <title>Version 1.8.3</title>
+      <pubDate>Fri, 04 Dec 2026 17:11:12 +0000</pubDate>
+      <sparkle:version>85</sparkle:version>
+      <sparkle:shortVersionString>1.8.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.8.2</link>
-      <changes><![CDATA[Lower memory usage when exporting large and 16-bit PSD files (#344, thanks @naco-siren)
-MCP: adjustment and filter layers now expose their own parameters in get_project, support partial updates in set_adjustment, and name invalid fields on error (#347)]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.8.2/Compositor.dmg" sparkle:edSignature="bnzyoNvE56T07/7AioF8ecQZG1cn3tiTFX+w4JVxFPQyNleVBuiKi++zDKx1NPCHcp3c5Mxe2AS2SxtVihPeDg==" length="9235823" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.8.3</link>
+      <changes><![CDATA[WebP export in Export As, lossy or lossless at 100% quality
+Import 16-bit Photoshop files, keeping their layers at 16 bits
+Wider Scale field in the Transform bar
+Fixed error alerts showing two OK buttons]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.8.3/Compositor.dmg" sparkle:edSignature="2RyK1WFngNf46jTNoa3RBcla50PMsZfEw4YDW/y7WwXYd5Q8uJ6wRxmDdb6CYg19dj+CnpOtdAZgRUHIf48ADw==" length="9353090" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
