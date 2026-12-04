@@ -139,8 +139,10 @@ nonisolated enum PSDDocumentBuilder {
                          layers: layers, conversions: conversions)
     }
 
+    /// A 16-bit file's layers stay 16-bit (`DeepLayer`).
     private static func imported(_ image: CGImage, name: String) throws -> ImportedImage {
-        ImportedImage(image: image, thumbnail: try PixelAdjust.thumbnail(of: image), name: name)
+        if image.bitsPerComponent > 8 { return try DeepLayer.asset(image, name: name) }
+        return ImportedImage(image: image, thumbnail: try PixelAdjust.thumbnail(of: image), name: name)
     }
 }
 

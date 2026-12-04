@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import CoreGraphics
 import ImageIO
@@ -130,6 +131,56 @@ struct PSDExportTests {
         // Red at x = 3 is 3000 of 65535, which 8 bits would round to 2827 or 3084.
         let red = planes[0].withUnsafeBytes { Int(UInt16(bigEndian: $0.load(fromByteOffset: 3 * 2, as: UInt16.self))) }
         #expect(abs(red - 3000) < 40, "\(red)")
+    }
+
+    /// A 16-bit PSD comes back in as 16-bit layers, finer than 8 bits, as Compositor wrote it.
+    @Test func aSixteenBitFileImportsAtSixteenBits() async throws {
+        let session = EditorSession()
+        session.createDocument(width: 64, height: 32)
+        let context = try DeepLayer.context(width: 64, height: 32)
+        let pixels = try #require(context.data?.assumingMemoryBound(to: UInt16.self))
+        for y in 0..<32 { for x in 0..<64 {
+            let p = y * context.bytesPerRow / 2 + x * 4
+            pixels[p] = UInt16(x * 1000).littleEndian; pixels[p + 1] = UInt16(20000).littleEndian
+            pixels[p + 2] = UInt16(40000).littleEndian; pixels[p + 3] = UInt16(65535).littleEndian
+        } }
+        let deep = try #require(context.makeImage())
+        var asset = ImportedImage(image: try DeepLayer.dithered(deep), thumbnail: try solid(1, 1, red: 0, green: 0, blue: 0), name: "Ramp")
+        asset.deep = deep
+        session.insert(asset)
+        let index = try #require(session.document?.layers.firstIndex { $0.name == "Ramp" })
+        session.document?.layers[index].transform = LayerTransform(origin: .zero, size: CGSize(width: 64, height: 32))
+        let written = try await ImageExporter.shared.psdData(try #require(session.projectSnapshot()))
+        let parsed = try PSDReader.read(written.data)
+        let ramp = try #require(parsed.layers.first { $0.name == "Ramp" })
+        let assets = try PSDDocumentBuilder.assets(from: parsed)
+        let imported = try #require(assets[ramp.id]?.deep)
+        #expect(imported.bitsPerComponent == 16 && imported.width == 64)
+        let planes = try PSDWriter.planes(of: imported, sixteenBit: true)
+        let red = planes[0].withUnsafeBytes { Int(UInt16(bigEndian: $0.load(fromByteOffset: 3 * 2, as: UInt16.self))) }
+        #expect(abs(red - 3000) < 40, "\(red)")
+    }
+
+    /// Photoshop's ZIP with prediction, as it stores 16-bit layers: each sample its difference from the one before.
+    @Test func zipWithPredictionUnpacks() throws {
+        let width = 5, height = 2
+        let values: [UInt16] = [100, 300, 65_000, 7, 7, 0, 65_535, 1, 2, 40_000]
+        var predicted = [UInt8]()
+        for row in 0..<height {
+            var previous: UInt16 = 0
+            for x in 0..<width {
+                let value = values[row * width + x]
+                let delta = value &- previous
+                previous = value
+                predicted += [UInt8(delta >> 8), UInt8(delta & 0xFF)]
+            }
+        }
+        var packed = [UInt8](repeating: 0, count: 256)
+        let size = compression_encode_buffer(&packed, packed.count, predicted, predicted.count, nil, COMPRESSION_ZLIB)
+        let stream = Data([0x78, 0x9C] + packed.prefix(size))
+        let plane = try PSDChannelCoder.decode(compression: 3, width: width, height: height, data: stream, bytesPerSample: 2)
+        let decoded = (0..<(width * height)).map { UInt16(plane[$0 * 2]) << 8 | UInt16(plane[$0 * 2 + 1]) }
+        #expect(decoded == values)
     }
 
     @Test func packBitsRoundTrips() {

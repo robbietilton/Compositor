@@ -1,3 +1,4 @@
+import Compression
 import CoreGraphics
 import Foundation
 
@@ -9,11 +10,24 @@ nonisolated struct PSDCrop: Sendable {
 }
 
 /// Unpacks Photoshop layer channels from Adobe’s 2019 Photoshop File Formats
-/// Specification (Image Data, compression 0 raw and 1 PackBits).
+/// Specification (Image Data, compression 0 raw, 1 PackBits, 2 ZIP and 3 ZIP with prediction).
 nonisolated enum PSDChannelCoder {
+    /// A channel's bytes, `bytesPerSample` to a pixel: 2 in a 16-bit file, each sample big-endian as stored. Raw and
+    /// PackBits work on bytes, so a 16-bit row is just twice as many of them.
     static func decode(compression: Int, width: Int, height: Int, data: Data, largeDocument: Bool = false,
-                       crop: PSDCrop? = nil) throws -> [UInt8] {
+                       crop: PSDCrop? = nil, bytesPerSample: Int = 1) throws -> [UInt8] {
         guard width > 0, height > 0 else { return [] }
+        if compression == 2 || compression == 3 {
+            let plane = try inflate(data, width: width, height: height, bytesPerSample: bytesPerSample, predicted: compression == 3)
+            guard let crop else { return plane }
+            return try decode(compression: 0, width: width, height: height, data: Data(plane),
+                              crop: crop, bytesPerSample: bytesPerSample)
+        }
+        if bytesPerSample > 1 {
+            let scaled = crop.map { PSDCrop(x: $0.x * bytesPerSample, y: $0.y, width: $0.width * bytesPerSample, height: $0.height) }
+            return try decode(compression: compression, width: width * bytesPerSample, height: height, data: data,
+                              largeDocument: largeDocument, crop: scaled)
+        }
         guard let crop else {
             return try decodeFull(compression: compression, width: width, height: height, data: data, largeDocument: largeDocument)
         }
@@ -41,6 +55,62 @@ nonisolated enum PSDChannelCoder {
         default:
             throw PSDError.unsupportedCompression
         }
+    }
+
+    /// ZIP: a zlib stream, and with prediction each sample stored as its difference from the one before it in the row.
+    private static func inflate(_ data: Data, width: Int, height: Int, bytesPerSample: Int, predicted: Bool) throws -> [UInt8] {
+        let rowBytes = width * bytesPerSample, expected = rowBytes * height
+        // The Compression framework takes bare deflate: past zlib's two-byte header.
+        guard data.count > 2 else { throw PSDError.truncated }
+        var plane = [UInt8](repeating: 0, count: expected)
+        let written = data.withUnsafeBytes { source in
+            plane.withUnsafeMutableBufferPointer { target in
+                compression_decode_buffer(target.baseAddress!, expected,
+                                          source.baseAddress!.assumingMemoryBound(to: UInt8.self) + 2, data.count - 2,
+                                          nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard written == expected else { throw PSDError.truncated }
+        guard predicted else { return plane }
+        for row in 0..<height {
+            let start = row * rowBytes
+            if bytesPerSample == 2 {
+                var previous: UInt16 = 0
+                for x in 0..<width {
+                    let i = start + x * 2
+                    previous &+= UInt16(plane[i]) << 8 | UInt16(plane[i + 1])
+                    plane[i] = UInt8(previous >> 8); plane[i + 1] = UInt8(previous & 0xFF)
+                }
+            } else {
+                for x in 1..<max(1, width) { plane[start + x] &+= plane[start + x - 1] }
+            }
+        }
+        return plane
+    }
+
+    /// The high byte of each big-endian 16-bit sample: for a mask, and for CMYK, which come in at 8 bits.
+    static func eightBit(_ plane: [UInt8]) -> [UInt8] {
+        (0..<(plane.count / 2)).map { plane[$0 * 2] }
+    }
+
+    /// A 16-bit layer from big-endian 16-bit planes, colors as they are (not premultiplied), as Photoshop stores them.
+    static func rgbaImage16(width: Int, height: Int, red: [UInt8], green: [UInt8], blue: [UInt8], alpha: [UInt8]) throws -> CGImage {
+        let count = width * height
+        var pixels = [UInt8](repeating: 0, count: count * 8)
+        for i in 0..<count {
+            let o = i * 8, s = i * 2
+            pixels[o] = red[s]; pixels[o + 1] = red[s + 1]
+            pixels[o + 2] = green[s]; pixels[o + 3] = green[s + 1]
+            pixels[o + 4] = blue[s]; pixels[o + 5] = blue[s + 1]
+            pixels[o + 6] = alpha[s]; pixels[o + 7] = alpha[s + 1]
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: width * 8,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue | CGBitmapInfo.byteOrder16Big.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { throw PSDError.truncated }
+        return image
     }
 
     private static func cropRaw(width: Int, height: Int, data: Data, crop: PSDCrop) throws -> [UInt8] {
