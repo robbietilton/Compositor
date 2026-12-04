@@ -92,7 +92,7 @@ struct ShortcutDefinition: Identifiable {
             entry("Close Project", "w", 1, menu: true), entry("Fit Canvas", "0", 1, menu: true), entry("Search Commands", "f", 1, menu: true),
             entry("Actual Pixels", "1", 1, menu: true), entry("Zoom In", "=", 1, menu: true),
             entry("Zoom Out", "-", 1, menu: true), entry("Show Transform Controls", "h", 1, menu: true),
-            entry("Hide Compositor", "h", 3, menu: true), entry("Cut", "x", 1, menu: true),
+            entry("Hide Others", "h", 3, menu: true), entry("Cut", "x", 1, menu: true),
             entry("Copy", "c", 1, menu: true), entry("Copy Merged", "c", 9, menu: true),
             entry("Paste", "v", 1, menu: true), entry("Fill with Foreground", "\u{7f}", 2, menu: true),
             entry("Fill with Background", "\u{7f}", 1, menu: true), entry("Content-Aware Fill", "\u{7f}", 8, menu: true),
@@ -112,6 +112,8 @@ struct ShortcutDefinition: Identifiable {
             // No key by default, so they aren't hit by mistake; Photoshop's are ⌘Y and ⇧⌘Y.
             .init(title: "CMYK Proof Colors", group: "Menus", original: .unassigned),
             .init(title: "CMYK Gamut Warning", group: "Menus", original: .unassigned),
+            // ⌘H belongs to Show Transform Controls, so Hide ships without a key.
+            .init(title: "Hide Compositor", group: "Menus", original: .unassigned),
         ]
         for (title, key) in [("Toggle Fullscreen: the canvas alone on black (Esc also leaves)", "f"), ("Select tool", "a"), ("Move / Transform tool", "v"), ("Hand tool", "h"),
             ("Zoom tool", "z"), ("Brush tool", "b"), ("Eraser", "e"), ("Spot Healing", "j"),
@@ -148,12 +150,22 @@ final class ShortcutSettings {
     static let shared = ShortcutSettings()
     private(set) var overrides: [String: ShortcutChord] = [:]
     private static let storageKey = "keyboardShortcuts.v1"
+    private static let hideOthersMovedKey = "keyboardShortcuts.hideOthersMoved"
     private let defaults: UserDefaults
     /// `defaults` is the app's own everywhere but tests, which use a throwaway suite.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         guard let data = defaults.data(forKey: Self.storageKey),
-              let saved = try? JSONDecoder().decode([String: ShortcutChord].self, from: data) else { return }
+              var saved = try? JSONDecoder().decode([String: ShortcutChord].self, from: data) else { return }
+        // Before 1.8.4 the list called ⌥⌘H's command Hide Compositor, though it was Hide Others: a key saved under that
+        // name was given to Hide Others, so it moves there once.
+        if !defaults.bool(forKey: Self.hideOthersMovedKey) {
+            defaults.set(true, forKey: Self.hideOthersMovedKey)
+            if let chord = saved.removeValue(forKey: "Menus:Hide Compositor") {
+                saved["Menus:Hide Others"] = chord
+                if let moved = try? JSONEncoder().encode(saved) { defaults.set(moved, forKey: Self.storageKey) }
+            }
+        }
         // Saved shortcuts are taken one at a time, keeping each that still fits: one for a command that has since gone,
         // or one a new default now takes, drops alone rather than taking every other saved shortcut with it.
         let known = Set(ShortcutDefinition.all.map(\.id))
@@ -262,6 +274,9 @@ struct KeyboardShortcutsSettings: View {
     @State private var search = ""
     @State private var recording: String?
     init(settings: ShortcutSettings) { self.settings = settings; _draft = State(initialValue: settings.overrides) }
+    private func matches(in group: String) -> [ShortcutDefinition] {
+        ShortcutDefinition.all.filter { $0.group == group && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Click a shortcut, then press its new key combination, or ⊗ to remove it. Changes apply when you save.")
@@ -269,9 +284,10 @@ struct KeyboardShortcutsSettings: View {
             TextField("Search shortcuts", text: $search).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(["Menus", "Canvas & Layers", "Text Editing"], id: \.self) { group in
+                    // A search shows only the groups it finds something in.
+                    ForEach(["Menus", "Canvas & Layers", "Text Editing"].filter { !matches(in: $0).isEmpty }, id: \.self) { group in
                         Text(group).font(.headline).padding(.top, 8)
-                        ForEach(ShortcutDefinition.all.filter { $0.group == group && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }) { definition in
+                        ForEach(matches(in: group)) { definition in
                             HStack {
                                 Text(definition.title)
                                 Spacer()
@@ -297,10 +313,13 @@ struct KeyboardShortcutsSettings: View {
                             }
                         }
                     }
-                    Divider().padding(.vertical, 8)
-                    Text("Contextual keys & mouse gestures").font(.headline)
-                    Text("Text fields keep standard macOS editing keys. Dialogs share the Apply/Cancel assignments above. Numeric fields use Up/Down, with Shift for larger steps. Standard macOS commands include ⌘Q to quit and ⌃⌘F for full screen.")
-                    Text("Option temporarily selects the eyedropper in painting tools. Shift constrains shapes/movement or adds to a selection; Option subtracts from selections or draws from center. Command-drag moves selected pixels; Command-Option-drag copies them. Option-drag duplicates layers/folders/effects; Option-click at a layer boundary toggles clipping. Command-click a thumbnail loads its selection. Control bypasses snapping. Right-drag adjusts brush size. Modifier-and-mouse gestures are fixed.")
+                    // The fixed keys and gestures are the end of the full list, not a search result.
+                    if search.isEmpty {
+                        Divider().padding(.vertical, 8)
+                        Text("Contextual keys & mouse gestures").font(.headline)
+                        Text("Text fields keep standard macOS editing keys. Dialogs share the Apply/Cancel assignments above. Numeric fields use Up/Down, with Shift for larger steps. Standard macOS commands include ⌘Q to quit and ⌃⌘F for full screen.")
+                        Text("Option temporarily selects the eyedropper in painting tools. Shift constrains shapes/movement or adds to a selection; Option subtracts from selections or draws from center. Command-drag moves selected pixels; Command-Option-drag copies them. Option-drag duplicates layers/folders/effects; Option-click at a layer boundary toggles clipping. Command-click a thumbnail loads its selection. Control bypasses snapping. Right-drag adjusts brush size. Modifier-and-mouse gestures are fixed.")
+                    }
                 }.padding(.trailing, 8)
             }
             // Only a conflict takes room here; an empty line left a wide gap above the buttons.
