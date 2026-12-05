@@ -32,6 +32,21 @@ import Testing
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { descendants($0) } }
         let table = try #require(descendants(host).compactMap { $0 as? LayerTableView }.first)
+        // On a slow machine the panel can still be settling here: the points a test works out from the rows would be
+        // stale by the drag, whose first drawing finishes the layout, and every step would land past the last row.
+        // So the rows' place in the window must hold still, drawn, a few times running.
+        func place() -> NSRect {
+            window.displayIfNeeded()
+            return table.numberOfRows > 0 ? table.convert(table.rect(ofRow: table.numberOfRows - 1), to: nil) : .zero
+        }
+        var last = place(), still = 0
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while still < 3, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+            let now = place()
+            still = now == last ? still + 1 : 0
+            last = now
+        }
         return Rig(session: session, window: window, host: host, table: table)
     }
 
@@ -194,7 +209,10 @@ import Testing
         let above = rig.table.convert(NSPoint(x: frame.midX, y: frame.minY + 3), to: nil)
         // What the drag did at each step, reported if it lands wrong: it has, now and then, on CI alone.
         var steps: [String] = []
-        LayerTableView.rowDragStepForTesting = { _, _, target in steps.append("aim \(target.map { String($0.row) } ?? "none")") }
+        LayerTableView.rowDragStepForTesting = { table, _, target in
+            let pointer = table.convert(NSApp.currentEvent?.locationInWindow ?? .zero, from: nil)
+            steps.append("aim \(target.map { String($0.row) } ?? "none") at y \(pointer.y) in \(table.enclosingScrollView?.contentView.bounds ?? .zero)")
+        }
         LayerTableView.rowDragEndForTesting = { steps.append($0) }
         defer { LayerTableView.rowDragStepForTesting = nil; LayerTableView.rowDragEndForTesting = nil }
         let before = names(rig.session)
@@ -205,7 +223,7 @@ import Testing
         let rows = rig.session.filteredLayerRows.map(\.layer)
         #expect(rows.count == 4, "a copy was made")
         #expect(rows[2].id == original.id && rows[1].id != original.id,
-                "right above the original: \(before) became \(rows.map(\.name)); \(steps); visible \(rig.table.visibleRect)")
+                "right above the original: \(before) became \(rows.map(\.name)); pressed at y \(rig.table.convert(low, from: nil).y), \(steps); visible \(rig.table.visibleRect)")
         #expect(rows.allSatisfy { $0.maskSourceID == nil }, "and nothing was clipped")
 
         // A click there, without moving, clips the layer to the one below.
