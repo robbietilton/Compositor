@@ -3,17 +3,15 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.8.3</title>
-      <pubDate>Fri, 04 Dec 2026 17:11:12 +0000</pubDate>
-      <sparkle:version>85</sparkle:version>
-      <sparkle:shortVersionString>1.8.3</sparkle:shortVersionString>
+      <title>Version 1.9</title>
+      <pubDate>Sun, 06 Dec 2026 02:25:57 +0000</pubDate>
+      <sparkle:version>86</sparkle:version>
+      <sparkle:shortVersionString>1.9</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.8.3</link>
-      <changes><![CDATA[WebP export in Export As, lossy or lossless at 100% quality
-Import 16-bit Photoshop files, keeping their layers at 16 bits
-Wider Scale field in the Transform bar
-Fixed error alerts showing two OK buttons]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.8.3/Compositor.dmg" sparkle:edSignature="2RyK1WFngNf46jTNoa3RBcla50PMsZfEw4YDW/y7WwXYd5Q8uJ6wRxmDdb6CYg19dj+CnpOtdAZgRUHIf48ADw==" length="9353090" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9</link>
+      <changes><![CDATA[New Pen and Pencil brushes, chosen from the Brush bar
+Keyboard shortcut fixes]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9/Compositor.dmg" sparkle:edSignature="8ltm1P/Fd6Wrsao/Rx0VfJVyu3017gVZWkU4qyxf1LVQIMjivrpzl9Fn6R/haILCOvZfs+sXDbVdd+SKQfi+DQ==" length="9366410" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
