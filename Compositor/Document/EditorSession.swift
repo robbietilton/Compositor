@@ -351,6 +351,16 @@ final class EditorSession {
     var blurMode: BlurToolMode = .liquify
     /// The Brush's two modes: Paint lays down the foreground color, Erase clears pixels away (B and E).
     var brushMode: BrushToolMode = .paint
+    /// The Brush's tip, for painting and erasing alike. Each keeps its own size: a broad airbrush and a fine pen
+    /// aren't the same brush resized.
+    var brushKind = BrushKind.airbrush {
+        didSet {
+            guard brushKind != oldValue else { return }
+            brushKindSizes[oldValue] = brushSettings.diameter
+            if let size = brushKindSizes[brushKind] { brushSettings.diameter = size }
+        }
+    }
+    @ObservationIgnored var brushKindSizes: [BrushKind: CGFloat] = [.pen: 6, .pencil: 4]
     /// The tool rail's icon, which follows the mode a tool is in.
     func symbol(for tool: NavigationTool) -> String {
         tool == .brush && brushMode == .erase ? "eraser" : tool.symbol

@@ -66,7 +66,7 @@ final class MetalBrushCoverage {
                 geometry: SIMD4(Float(origin.x), Float(origin.y), Float(settings.tipDiameter / 2), Float(settings.hardness)),
                 canvas: SIMD4(Float(canvas.width), Float(canvas.height), Float(max(0.001, min(hypot(mapping.a, mapping.b), hypot(mapping.c, mapping.d)))), Float(settings.dabSpacing)),
                 counts: SIMD4(UInt32(rect.width), UInt32(rect.height), UInt32(settled.count), UInt32(segments.count)),
-                options: SIMD4(tile.cap == nil ? 0 : 1, settings.antialiased ? 0 : 1, 0, 0))
+                options: SIMD4(tile.cap == nil ? 0 : 1, settings.antialiased ? 0 : 1, settings.kind == .pencil ? 1 : 0, 0))
             encoder.setBuffer(tile.permanent, offset: 0, index: 0)
             // Without a cap the shader never reads it; any buffer fills the slot.
             encoder.setBuffer(tile.cap ?? tile.permanent, offset: 0, index: 4)
@@ -96,7 +96,7 @@ struct BrushUniforms {
     float4 geometry; // document origin of tile, radius, hardness
     float4 canvas; // width, height, antialias width, deposition spacing
     uint4 counts; // tile width, height, committed segment count, total segment count
-    uint4 options; // whether `cap` holds the firmest press per pixel; whether edges are aliased (a pencil)
+    uint4 options; // whether `cap` holds the firmest press per pixel; whether edges are aliased; whether it's the Pencil
 };
 
 // dynamics: the tip's radius at the start and end, and its strength at the start and end (a pen's pressure).
@@ -182,6 +182,47 @@ float segmentDensity(float2 p, BrushSegment s, constant BrushUniforms &u) {
     return integral * halfLength / u.canvas.w;
 }
 
+// The Pencil's tip: solid, with a narrow soft rim, as a sharpened lead's is.
+float pencilProfile(float distanceSquared, float radius, constant BrushUniforms &u) {
+    float edge = max(0.8f * u.canvas.z, 0.35f * radius);
+    return clamp((radius - sqrt(distanceSquared)) / edge, 0.0f, 1.0f);
+}
+
+// The graphite one segment lays at `p`, by distance travelled as `segmentDensity` integrates paint. Divided by the
+// tip's width, one pass lays the same amount at the middle of a line however wide it is, less towards its sides,
+// as a round lead does; the paper's grain is laid over it later (`pencil_through_tooth`).
+float pencilDensity(float2 p, BrushSegment s, constant BrushUniforms &u) {
+    float4 segment = s.line;
+    float2 v = segment.zw - segment.xy;
+    float length = metal::length(v);
+    // Where the lead touches down, half a pass: the line drawn on from it lays the other half there, so a stroke
+    // doesn't start on a dark dot, and a click alone still leaves a mark.
+    if (length < 1e-6f) return 0.625f * s.dynamics.z * pencilProfile(dot(p - segment.xy, p - segment.xy), s.dynamics.x, u);
+    float2 direction = v / length;
+    float projection = dot(p - segment.xy, direction);
+    float2 perpendicular = p - segment.xy - projection * direction;
+    float perpendicularSquared = dot(perpendicular, perpendicular);
+    float widest = max(s.dynamics.x, s.dynamics.y);
+    if (perpendicularSquared >= widest * widest) return 0.0f;
+    float reach = sqrt(widest * widest - perpendicularSquared);
+    float lo = max(0.0f, projection - reach), hi = min(length, projection + reach);
+    if (hi <= lo) return 0.0f;
+    float midpoint = (lo + hi) * 0.5f, halfLength = (hi - lo) * 0.5f;
+    constexpr float nodes[4] = {0.1834346425f, 0.5255324099f, 0.7966664774f, 0.9602898565f};
+    constexpr float weights[4] = {0.3626837834f, 0.3137066459f, 0.2223810345f, 0.1012285363f};
+    float integral = 0.0f;
+    for (uint i = 0; i < 4; ++i) {
+        for (int side = -1; side <= 1; side += 2) {
+            float a = midpoint + side * halfLength * nodes[i] - projection;
+            float along = clamp((projection + a) / length, 0.0f, 1.0f);
+            float radius = mix(s.dynamics.x, s.dynamics.y, along);
+            integral += weights[i] * mix(s.dynamics.z, s.dynamics.w, along)
+                * pencilProfile(perpendicularSquared + a * a, radius, u) / (2.0f * max(radius, 0.5f));
+        }
+    }
+    return 1.25f * integral * halfLength;
+}
+
 // Permanent paint and the replaceable tail are separate. Tail previews are never
 // accumulated into permanent paint, including at self-intersections.
 kernel void continuousBrush(device float *permanent [[buffer(0)]],
@@ -195,7 +236,14 @@ kernel void continuousBrush(device float *permanent [[buffer(0)]],
     float2 local = float2(pixel) + 0.5f;
     float2 p = u.geometry.xy + local.x * u.mapping.xy + local.y * u.mapping.zw;
     if (any(p < 0.0f) || any(p >= u.canvas.xy)) { preview[index] = 0; return; }
-    if (u.geometry.w >= 1.0f) {
+    if (u.options.z != 0) {
+        // Graphite builds up as the Pencil goes over itself, as soft paint does.
+        float value = permanent[index], tail = 0.0f;
+        for (uint i = 0; i < u.counts.z; ++i) value += pencilDensity(p, segments[i], u);
+        for (uint i = u.counts.z; i < u.counts.w; ++i) tail += pencilDensity(p, segments[i], u);
+        permanent[index] = min(value, 20.0f);
+        preview[index] = uchar(round(255.0f * (1.0f - exp(-min(value + tail, 20.0f)))));
+    } else if (u.geometry.w >= 1.0f) {
         // Hard tips already have a solid interior. Preserve pixel-edge antialiasing. The strongest press to reach a
         // pixel sets it, so a stroke builds to its firmest press and never past it.
         float settled = 0.0f, tail = 0.0f;

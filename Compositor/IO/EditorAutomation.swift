@@ -348,16 +348,21 @@ final class EditorAutomation {
                 throw Failure("Brush settings are out of range or a point is too far outside the canvas.")
             }
             let fill = try color(args)
-            let tool = session.tool, settings = session.brushSettings, mode = session.brushMode
+            guard let kind = BrushKind.allCases.first(where: { $0.rawValue.lowercased() == (args["brush"] as? String ?? "airbrush") })
+            else { throw Failure("Use airbrush, pen, or pencil for brush.") }
+            let tool = session.tool, settings = session.brushSettings, mode = session.brushMode, brush = session.brushKind
             let previousError = session.brushError
             defer {
                 session.tool = tool
                 session.brushSettings = settings
                 session.brushMode = mode
+                session.brushKind = brush
+                session.brushSettings = settings
                 session.brushError = previousError
             }
             session.tool = .brush
             session.brushMode = .paint
+            session.brushKind = kind
             session.brushSettings = BrushSettings(diameter: diameter, hardness: hardness, red: fill.red,
                                                    green: fill.green, blue: fill.blue, opacity: opacity)
             session.brushError = nil
