@@ -212,6 +212,18 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .fill: break
         }
     }
+    /// `other`'s effect of `kind` in place of this one's, or none when it has none.
+    mutating func take(_ kind: LayerEffectKind, from other: LayerEffects) {
+        switch kind {
+        case .stroke: stroke = other.stroke
+        case .shadow: shadow = other.shadow
+        case .colorOverlay: colorOverlay = other.colorOverlay
+        case .innerShadow: innerShadow = other.innerShadow
+        case .outerGlow: outerGlow = other.outerGlow
+        case .innerGlow: innerGlow = other.innerGlow
+        case .fill: fill = other.fill
+        }
+    }
     mutating func remove(_ kind: LayerEffectKind) {
         switch kind {
         case .stroke: stroke = nil
@@ -295,7 +307,8 @@ extension EditorSession {
             effects.fill = FillEffect()
         default: break
         }
-        setEffects(effects, on: id, name: "Add " + kind.rawValue)
+        // Shown at once, but kept out of the history until OK, which makes the whole panel one step.
+        showEffects(effects, on: id)
         selectEffect(kind, on: id, editing: true)
         effectsEditingOriginal = original
     }
@@ -315,27 +328,35 @@ extension EditorSession {
         }
     }
 
-    /// Cancel restores only this panel's effect, preserving edits to other effects or layers.
-    /// For a newly added effect the original value is absent, so Cancel removes it again.
+    /// The panel's changes are shown as they're made but kept out of the history: OK records them as one step, from
+    /// the effect as the panel found it (Add for one it added), and Cancel puts it back with nothing recorded. A step
+    /// per change took a dragged slider back one pixel per undo. Only this panel's effect is touched, preserving
+    /// edits to other effects or layers made meanwhile.
     func finishEffectsEditing(commit: Bool) {
         guard let editing = effectsEditing else { return }
         if let picker = colorPicker, case .effect = picker.target { closeColorPicker(commit: commit) }
-        if !commit, let original = effectsEditingOriginal,
-           var effects = document?.layers.first(where: { $0.id == editing.layerID })?.effects {
-            switch editing.kind {
-            case .stroke: effects.stroke = original.stroke
-            case .shadow: effects.shadow = original.shadow
-            case .colorOverlay: effects.colorOverlay = original.colorOverlay
-            case .innerShadow: effects.innerShadow = original.innerShadow
-            case .outerGlow: effects.outerGlow = original.outerGlow
-            case .innerGlow: effects.innerGlow = original.innerGlow
-            case .fill: effects.fill = original.fill
+        if let original = effectsEditingOriginal,
+           let edited = document?.layers.first(where: { $0.id == editing.layerID })?.effects {
+            var before = edited
+            before.take(editing.kind, from: original)
+            showEffects(before, on: editing.layerID)
+            if commit {
+                setEffects(edited, on: editing.layerID,
+                           name: (original.contains(editing.kind) ? "Edit " : "Add ") + editing.kind.rawValue)
             }
-            setEffects(effects, on: editing.layerID, name: "Cancel " + editing.kind.rawValue)
         }
         effectsEditing = nil
         effectsEditingOriginal = nil
         if selectedEffect == nil { effectSelection = nil }
+    }
+
+    /// Puts effects on a layer without recording a step: the panel's changes while it is open (see
+    /// `finishEffectsEditing`).
+    private func showEffects(_ effects: LayerEffects, on id: UUID) {
+        guard effects.isValid, let index = document?.layers.firstIndex(where: { $0.id == id }),
+              document?.layers[index].isGroup == false, document?.layers[index].asset != nil,
+              document?.layers[index].effects != (effects.isEmpty ? nil : effects) else { return }
+        document?.layers[index].effects = effects.isEmpty ? nil : effects
     }
 
     func setEffects(_ effects: LayerEffects, on id: UUID? = nil, name: String = "Layer Effects") {
@@ -356,7 +377,7 @@ extension EditorSession {
               layer.effects?.contains(editing.kind) == true else { return }
         var effects = layer.effects ?? LayerEffects()
         change(&effects)
-        setEffects(effects, on: layer.id, name: "Edit " + editing.kind.rawValue)
+        showEffects(effects, on: layer.id)
     }
 
     func canCopyEffect(_ kind: LayerEffectKind, from source: UUID, to target: UUID) -> Bool {
@@ -375,15 +396,7 @@ extension EditorSession {
             finishEffectsEditing(commit: true)
         }
         var effects = document?.layers.first(where: { $0.id == target })?.effects ?? LayerEffects()
-        switch kind {
-        case .stroke: effects.stroke = original.stroke
-        case .shadow: effects.shadow = original.shadow
-        case .colorOverlay: effects.colorOverlay = original.colorOverlay
-        case .innerShadow: effects.innerShadow = original.innerShadow
-        case .outerGlow: effects.outerGlow = original.outerGlow
-        case .innerGlow: effects.innerGlow = original.innerGlow
-        case .fill: effects.fill = original.fill
-        }
+        effects.take(kind, from: original)
         setEffects(effects, on: target, name: "Copy " + kind.rawValue)
         selectEffect(kind, on: target)
     }
@@ -396,13 +409,11 @@ extension EditorSession {
     }
 
     func removeSelectedEffect() {
-        guard let selectedEffect, canEditLayers,
-              var effects = document?.layers.first(where: { $0.id == selectedEffect.layerID })?.effects else { return }
-        if effectsEditing == selectedEffect {
-            if let picker = colorPicker, case .effect = picker.target { closeColorPicker(commit: false) }
-            effectsEditing = nil
-            effectsEditingOriginal = nil
-        }
+        guard let selectedEffect, canEditLayers else { return }
+        // Its panel's unrecorded changes go first, so undoing the removal brings back the effect as it last was.
+        if effectsEditing == selectedEffect { finishEffectsEditing(commit: false) }
+        guard var effects = document?.layers.first(where: { $0.id == selectedEffect.layerID })?.effects,
+              effects.contains(selectedEffect.kind) else { effectSelection = nil; return }
         effects.remove(selectedEffect.kind)
         setEffects(effects, on: selectedEffect.layerID, name: "Remove " + selectedEffect.kind.rawValue)
         effectSelection = nil

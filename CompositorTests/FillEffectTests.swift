@@ -219,3 +219,49 @@ import Testing
         #expect(placement == LayerEffectsRenderer.placed(grown, image: shown.image, inset: shown.inset))
     }
 }
+
+/// An effect's panel is one undo step however many changes it took, and Cancel leaves none.
+@MainActor struct EffectsPanelUndoTests {
+    private func session() throws -> EditorSession {
+        let session = EditorSession()
+        session.createDocument(width: 48, height: 48)
+        let context = try BrushRaster.context(width: 24, height: 24, mask: false)
+        context.setFillColor(CGColor(srgbRed: 0.7, green: 0.4, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 3, y: 3, width: 18, height: 18))
+        let image = try #require(context.makeImage())
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Sample"))
+        return session
+    }
+
+    @Test func draggingAStrokesSizeThenOKIsOneStep() throws {
+        let session = try session()
+        let count = session.history.undoCount
+        session.addEffect(.stroke)
+        for size in 1...20 { session.changeEffects { $0.stroke?.size = CGFloat(size) } }
+        #expect(session.activeEffects.stroke?.size == 20, "the canvas shows each change as it is made")
+        session.finishEffectsEditing(commit: true)
+        #expect(session.history.undoCount == count + 1 && session.history.undoName == "Add Stroke")
+        session.undo()
+        #expect(session.activeEffects.stroke == nil)
+        session.redo()
+        #expect(session.activeEffects.stroke?.size == 20)
+
+        // Editing it again: one step back to the size it had.
+        let id = try #require(session.activeLayerID)
+        session.selectEffect(.stroke, on: id, editing: true)
+        for size in 21...30 { session.changeEffects { $0.stroke?.size = CGFloat(size) } }
+        session.finishEffectsEditing(commit: true)
+        #expect(session.history.undoCount == count + 2 && session.history.undoName == "Edit Stroke")
+        session.undo()
+        #expect(session.activeEffects.stroke?.size == 20)
+    }
+
+    @Test func cancelRecordsNothing() throws {
+        let session = try session()
+        let count = session.history.undoCount
+        session.addEffect(.shadow)
+        session.changeEffects { $0.shadow?.distance = 40 }
+        session.finishEffectsEditing(commit: false)
+        #expect(session.activeEffects.shadow == nil && session.history.undoCount == count)
+    }
+}
