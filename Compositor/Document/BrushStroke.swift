@@ -358,7 +358,7 @@ final class BrushStroke {
     /// then erased and replaced by the curve when the next sample arrives or on `flush()`.
     func append(_ point: CGPoint, pressure: CGFloat = 1) throws {
         guard point.x.isFinite, point.y.isFinite, abs(point.x) <= 10_000_000, abs(point.y) <= 10_000_000 else { return }
-        guard samples.last != point else { return }
+        guard samples.last != point, !isPencilWiggle(point) else { return }
         var pressure = pressure.isFinite ? min(1, max(0, pressure)) : 1
         if gpu != nil { try appendContinuous(point, pressure: pressure); return }
         // Without the GPU, dabs can't be taken back once they're down, so the Pen keeps its width to its ends: only the
@@ -408,11 +408,17 @@ final class BrushStroke {
         if samples.count > 4 { samples.removeFirst(); pressures.removeFirst() }
         let n = samples.count
         var settled: [BrushSegment] = []
-        if n == 1 { settled = [segment(point, point, pressure, pressure)] }
-        else if n >= 3 {
+        if n == 1 {
+            let dot = segment(point, point, pressure, pressure)
+            // The Pencil's touch-down stays provisional: laid under a line that goes on from it, it would add to the
+            // line's own graphite into a dark blot at the start, so it's laid only if the stroke is a click.
+            if settings.kind == .pencil { pencilTouchDown = dot; return ([], [dot]) }
+            settled = [dot]
+        } else if n >= 3 {
             settled = continuousCurve(from: samples[n - 3], to: samples[n - 2],
                 before: samples[max(0, n - 4)], after: point, pressures: (pressures[n - 3], pressures[n - 2]))
         }
+        if n >= 2 { pencilTouchDown = nil }
         let tail = n >= 2 ? [segment(samples[n - 2], point, pressures[n - 2], pressure)] : []
         return (settled, tail)
     }
@@ -429,7 +435,7 @@ final class BrushStroke {
         for input in inputs {
             let point = input.point
             guard point.x.isFinite, point.y.isFinite, abs(point.x) <= 10_000_000, abs(point.y) <= 10_000_000,
-                  samples.last != point else { continue }
+                  samples.last != point, !isPencilWiggle(point) else { continue }
             let pressure = input.pressure.isFinite ? min(1, max(0, input.pressure)) : 1
             let advanced = advanceContinuous(point, pressure: pressure)
             pending += advanced.settled
@@ -451,6 +457,11 @@ final class BrushStroke {
 
     private func flushContinuous() throws {
         if tapersPen { try flushPen(); return }
+        if let dot = pencilTouchDown {
+            pencilTouchDown = nil
+            try renderContinuous(settled: [dot], tail: [])
+            return
+        }
         let n = samples.count
         guard n >= 2 else { return }
         let settled = continuousCurve(from: samples[n - 2], to: samples[n - 1],
@@ -833,6 +844,17 @@ final class BrushStroke {
     }
 
     // MARK: The Pencil
+
+    /// Where the Pencil touched down, until the stroke moves on from it (see `advanceContinuous`).
+    private var pencilTouchDown: BrushSegment?
+
+    /// A move too small for the Pencil to follow: graphite goes down for every bit of travel, so the little wiggles of
+    /// a hand pressing down or about to let go, back and forth in one place, would lay pass after pass there, a dark
+    /// blot at the stroke's ends. A fraction of the tip, and never less than a pixel.
+    private func isPencilWiggle(_ point: CGPoint) -> Bool {
+        guard settings.kind == .pencil, let last = samples.last else { return false }
+        return hypot(point.x - last.x, point.y - last.y) < max(1, settings.diameter * 0.06)
+    }
 
     /// How much graphite one pass of the Pencil lays at a mouse's press, as optical density: about half its darkest.
     /// The GPU's (`MetalBrushCoverage`) is the same.

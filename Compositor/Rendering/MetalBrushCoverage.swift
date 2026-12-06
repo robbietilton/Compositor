@@ -182,9 +182,10 @@ float segmentDensity(float2 p, BrushSegment s, constant BrushUniforms &u) {
     return integral * halfLength / u.canvas.w;
 }
 
-// The Pencil's tip: solid, with a narrow soft rim, as a sharpened lead's is.
+// The Pencil's tip: solid, with a narrow soft rim, as a sharpened lead's is. A broad one keeps a firm edge, as the
+// side of a graphite stick does, rather than a rim that grows with it into a blur.
 float pencilProfile(float distanceSquared, float radius, constant BrushUniforms &u) {
-    float edge = max(0.8f * u.canvas.z, 0.35f * radius);
+    float edge = max(0.8f * u.canvas.z, min(0.35f * radius, 2.5f + 0.08f * radius));
     return clamp((radius - sqrt(distanceSquared)) / edge, 0.0f, 1.0f);
 }
 
@@ -195,9 +196,8 @@ float pencilDensity(float2 p, BrushSegment s, constant BrushUniforms &u) {
     float4 segment = s.line;
     float2 v = segment.zw - segment.xy;
     float length = metal::length(v);
-    // Where the lead touches down, half a pass: the line drawn on from it lays the other half there, so a stroke
-    // doesn't start on a dark dot, and a click alone still leaves a mark.
-    if (length < 1e-6f) return 0.625f * s.dynamics.z * pencilProfile(dot(p - segment.xy, p - segment.xy), s.dynamics.x, u);
+    // A click: a pass's worth where the lead touched. A stroke never lays this under its start (see `advanceContinuous`).
+    if (length < 1e-6f) return 1.25f * s.dynamics.z * pencilProfile(dot(p - segment.xy, p - segment.xy), s.dynamics.x, u);
     float2 direction = v / length;
     float projection = dot(p - segment.xy, direction);
     float2 perpendicular = p - segment.xy - projection * direction;

@@ -114,6 +114,30 @@ import Testing
         #expect(mean(twice) > mean(once) + 2000, "going over it again darkens it")
     }
 
+    /// A hand wiggling in place as it presses down doesn't pile graphite into a dark blot where the stroke starts.
+    @Test func wigglingInPlaceDoesntDarkenThePencil() async throws {
+        let steady = session(.pencil, size: 32)
+        await paint(steady, line(from: 60, to: 300))
+        let wiggly = session(.pencil, size: 32)
+        let wiggles = (0..<80).map { CGPoint(x: 60 + CGFloat($0 % 2), y: 60 + CGFloat($0 % 3) * 0.5) }
+        await paint(wiggly, wiggles + line(from: 60, to: 300))
+        let start = { (alpha: [UInt8]) in (50...70).reduce(0) { $0 + Int(alpha[60 * self.width + $1]) } }
+        let calm = start(try alphas(steady)), shaky = start(try alphas(wiggly))
+        #expect(shaky < calm + calm / 10, "the start stays as dark as a steady stroke's: \(shaky) against \(calm)")
+    }
+
+    /// A Pencil stroke starts as dark as it goes on, with no blot where it touched down; a click still leaves a mark.
+    @Test func thePencilDoesntStartOnABlot() async throws {
+        let stroke = session(.pencil, size: 32)
+        await paint(stroke, line(from: 60, to: 300, step: 2))
+        let alpha = try alphas(stroke)
+        let around = { (from: Int, to: Int) in (from...to).reduce(0) { $0 + Int(alpha[60 * self.width + $1]) } / (to - from + 1) }
+        #expect(around(62, 80) < around(150, 168) + 10, "the start, \(around(62, 80)), no darker than the middle, \(around(150, 168))")
+        let click = session(.pencil, size: 32)
+        await paint(click, [CGPoint(x: 160, y: 60)])
+        #expect(try alphas(click)[60 * width + 160] > 60)
+    }
+
     @Test func eachBrushKeepsItsOwnSize() {
         let session = session(.airbrush, size: 40)
         session.brushKind = .pen
