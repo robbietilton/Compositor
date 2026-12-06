@@ -14,6 +14,8 @@ final class EffectsPreviewCache {
         let transform: LayerTransform
         let effects: LayerEffects
         let sideLimit: Int
+        /// Made from a color or filter preview's pixels (see `preview`).
+        var followsPreview = false
         private let lock = NSLock()
         private var cancelled = false
         private var started = false
@@ -97,7 +99,7 @@ final class EffectsPreviewCache {
     }
 
     /// `followsPreview`: the pixels are a color or filter preview changing as a slider moves, and the last effects
-    /// made from them stand in for the next ones (where they are drawn the same) rather than blinking off.
+    /// made from them stand in for the next ones rather than blinking off.
     func preview(for layer: ImageLayer, mask: CGImage?, transform: LayerTransform, maskPlacement: LayerTransform?,
                  followsPreview: Bool = false,
                  completion: @escaping @MainActor @Sendable () -> Void) -> (image: CGImage, inset: CGFloat, placement: LayerTransform?)? {
@@ -107,6 +109,7 @@ final class EffectsPreviewCache {
         }
         let request = Request(image: image, mask: mask, maskSource: layer.mask?.enabledImage,
                               placement: maskPlacement, transform: transform, effects: effects, sideLimit: sideLimit)
+        request.followsPreview = followsPreview
         if let entry = entries[layer.id], entry.request.matches(request) {
             return entry.result.map { ($0.image, $0.inset, $0.placement) }
         }
@@ -126,8 +129,18 @@ final class EffectsPreviewCache {
         // shouldn't blink off while the rest of them are rebuilt — so the last preview stands
         // in for those few frames, one effect too many rather than none at all. The same goes for a mask added,
         // removed or replaced on the same pixels: the effects as they were stand in until the new ones are ready.
-        let previous = old.flatMap { entry in
-            entry.request.image === image || followsPreview && entry.request.transform == transform ? entry.result : nil
+        // Effects made from a preview stand in for the next ones, and for those of the pixels OK leaves, which flashed
+        // the layer without them for a frame. Pinned where they were drawn: a filter that reaches past the layer's
+        // edge grows it as it previews and trims it again on OK.
+        let previous = old.flatMap { entry -> Result? in
+            guard let result = entry.result else { return nil }
+            if entry.request.image === image { return result }
+            guard followsPreview || entry.request.followsPreview else { return nil }
+            var held = result
+            if held.placement == nil {
+                held.placement = LayerEffectsRenderer.placed(entry.request.transform, image: result.image, inset: result.inset)
+            }
+            return held
         } ?? seeds[layer.id]
         entries[layer.id] = Entry(request: request, result: previous)
         let layerID = layer.id

@@ -187,3 +187,35 @@ import Testing
         session.cancelFilter()
     }
 }
+
+/// Pressing OK on a filter keeps the effects made from its preview on screen until those of the applied pixels are
+/// ready, where the preview drew them, rather than flashing the layer without them.
+@MainActor struct EffectsThroughOKTests {
+    private func image(_ width: Int, _ height: Int, gray: CGFloat) throws -> CGImage {
+        let context = try BrushRaster.context(width: width, height: height, mask: false)
+        context.setFillColor(CGColor(srgbRed: gray, green: gray, blue: gray, alpha: 1))
+        context.fill(CGRect(x: 4, y: 4, width: width - 8, height: height - 8))
+        return try #require(context.makeImage())
+    }
+
+    @Test func thePreviewsEffectsStandInForTheAppliedOnes() async throws {
+        let cache = EffectsPreviewCache()
+        var layer = ImageLayer(name: "Box", blankSize: CGSize(width: 40, height: 40))
+        layer.effects = LayerEffects(stroke: StrokeEffect(size: 4))
+        let grown = LayerTransform(origin: CGPoint(x: -10, y: -10), size: CGSize(width: 60, height: 60))
+        layer.asset = ImportedImage(image: try image(60, 60, gray: 0.5), thumbnail: try image(60, 60, gray: 0.5), name: "Box")
+        cache.prepare(layers: [layer])
+        // The preview's effects, drawn on the grown layer.
+        var landed = false
+        _ = cache.preview(for: layer, mask: nil, transform: grown, maskPlacement: nil, followsPreview: true) { landed = true }
+        for _ in 0..<300 where !landed { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(landed)
+        // OK: new pixels on a trimmed layer. Their effects aren't made yet, and the preview's are shown where they were.
+        let applied = try image(50, 50, gray: 0.4)
+        layer.asset = ImportedImage(image: applied, thumbnail: applied, name: "Box")
+        let trimmed = LayerTransform(origin: CGPoint(x: -5, y: -5), size: CGSize(width: 50, height: 50))
+        let shown = try #require(cache.preview(for: layer, mask: nil, transform: trimmed, maskPlacement: nil) {})
+        let placement = try #require(shown.placement)
+        #expect(placement == LayerEffectsRenderer.placed(grown, image: shown.image, inset: shown.inset))
+    }
+}
