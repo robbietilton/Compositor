@@ -105,3 +105,41 @@ import Testing
         #expect(row.first! > row.last! + 20, "and there is a trail: \(row.first!) to \(row.last!)")
     }
 }
+
+/// Letting go of a big Liquify or Smudge stroke puts exactly what it did into the layer, without the wait of reading
+/// back the whole layer and replaying the stroke a dab at a time.
+@MainActor struct WarpReleaseTests {
+    @Test(arguments: [BlurToolMode.liquify, .smudge])
+    func releasingKeepsEveryPixelTheStrokeMoved(mode: BlurToolMode) throws {
+        guard MetalWarp.pipelines != nil else { return }
+        let session = EditorSession()
+        session.createDocument(width: 2400, height: 1600)
+        let context = try BrushRaster.context(width: 2400, height: 1600, mask: false)
+        for band in 0..<12 {
+            context.setFillColor(CGColor(srgbRed: CGFloat(band) / 11, green: 0.5, blue: 1 - CGFloat(band) / 11, alpha: 1))
+            context.fill(CGRect(x: band * 200, y: 0, width: 200, height: 1600))
+        }
+        let image = try #require(context.makeImage())
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Bands"))
+        session.selectTool(.blur)
+        session.blurMode = mode
+        session.brushSettings.diameter = 900
+        session.beginBrush(at: CGPoint(x: 700, y: 800))
+        for step in 1...60 { session.continueBrush(at: CGPoint(x: 700 + Double(step) * 15, y: 800 + sin(Double(step) / 8) * 150)) }
+        // The whole working copy, read back in full, is what the layer must hold afterwards.
+        let warp = try #require(session.warpStroke)
+        let full = try BrushRaster.context(width: 2400, height: 1600, mask: false)
+        LayerRenderer.draw(image, transform: try #require(session.activeLayer?.transform),
+                           center: try #require(session.activeLayer?.transform.center), in: full)
+        try #require(warp.gpu).read(into: full)
+        let expected = try #require(full.makeImage())
+        session.finishBrushImmediately()
+        let result = try #require(session.activeLayer?.asset?.image)
+        try #require(result.width == 2400 && result.height == 1600)
+        let a = try BrushRaster.copy(result), b = try BrushRaster.copy(expected)
+        let pa = try #require(a.data).assumingMemoryBound(to: UInt8.self), pb = try #require(b.data).assumingMemoryBound(to: UInt8.self)
+        var worst = 0
+        for i in 0..<(2400 * 1600 * 4) { worst = max(worst, abs(Int(pa[i]) - Int(pb[i]))) }
+        #expect(worst <= 1, "\(mode.rawValue): the layer differs from the stroke by \(worst)")
+    }
+}

@@ -234,7 +234,7 @@ final class BrushStroke {
     var editName: String?
     /// The last drawing laid over the whole canvas (a gradient, a fill, a clear), in document coordinates, to draw again
     /// into a 16-bit layer's 16-bit pixels when the edit is committed (`BrushCommit`), rather than taking its 8-bit tiles.
-    private var canvasPaint: (draw: (CGContext) throws -> Void, withinSource: Bool)?
+    private var canvasPaint: (draw: (CGContext) throws -> Void, withinSource: Bool, region: CGRect)?
     private var allocatedBounds: CGRect?
     private var previous: CGPoint?
     private var samples: [CGPoint] = []
@@ -1044,12 +1044,27 @@ final class BrushStroke {
         }
     }
 
+    /// Puts `image`'s pixels (the canvas's size, top row first, in document coordinates) in place of the layer's over
+    /// `region`, transparent ones included, within the selection: what a Smudge or Liquify stroke did, all at once.
+    func replace(with image: CGImage, in region: CGRect) throws {
+        let size = CGSize(width: image.width, height: image.height)
+        try paintCanvas(region: region) { context in
+            context.setBlendMode(.copy)
+            context.interpolationQuality = .none
+            context.translateBy(x: 0, y: size.height)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: .zero, size: size))
+        }
+    }
+
     /// Runs `draw` in document coordinates over every tile the canvas and selection
-    /// cover (only the layer's existing pixels with `withinSource`), clipped to both,
+    /// cover (only the layer's existing pixels with `withinSource`, and only `region` when given), clipped to them,
     /// starting from each tile's original content.
-    private func paintCanvas(withinSource: Bool = false, _ draw: @escaping (CGContext) throws -> Void) throws {
-        canvasPaint = (draw, withinSource)
-        var area = canvas
+    private func paintCanvas(withinSource: Bool = false, region: CGRect? = nil, _ draw: @escaping (CGContext) throws -> Void) throws {
+        let limit = region.map { $0.intersection(canvas) } ?? canvas
+        guard !limit.isNull else { return }
+        canvasPaint = (draw, withinSource, limit)
+        var area = limit
         if let selectionClip { area = area.intersection(selectionClip.rect) }
         guard !area.isNull, !area.isEmpty else { return }
         let inverse = pixelToDocument.inverted()
@@ -1069,7 +1084,7 @@ final class BrushStroke {
                 context.saveGState()
                 context.translateBy(x: -tile.rect.minX, y: -tile.rect.minY)
                 context.concatenate(inverse)
-                context.clip(to: canvas)
+                context.clip(to: limit)
                 selectionClip?.apply(to: context)
                 try draw(context)
                 context.restoreGState()
@@ -1077,7 +1092,7 @@ final class BrushStroke {
                 tiles[key]?.image = image
             }
         }
-        dirtyDocumentRect = canvas
+        dirtyDocumentRect = limit
     }
 
     // MARK: Moving selected pixels
@@ -1268,12 +1283,38 @@ final class BrushStroke {
         if !isMask, let asset = layer.asset, deepClone != nil, let deep = try deepPainted(asset, crop: crop) {
             return (try DeepLayer.asset(deep, name: layer.name), transform(for: crop), crop)
         }
+        // Painted over a region at once (a Smudge or Liquify result): drawn again over the 16-bit pixels.
+        if !isMask, let asset = layer.asset, asset.deep != nil, let paint = canvasPaintAgain(over: crop),
+           let deep = try DeepLayer.flattened(asset) {
+            let wide = try DeepLayer.context(width: Int(crop.width), height: Int(crop.height), hdr: DeepLayer.isHDR(deep))
+            BrushRaster.draw(deep, in: sourceRect.offsetBy(dx: -crop.minX, dy: -crop.minY), mask: false, context: wide)
+            wide.saveGState()
+            try paint(wide)
+            wide.restoreGState()
+            if let painted = wide.makeImage() { return (try DeepLayer.asset(painted, name: layer.name), transform(for: crop), crop) }
+        }
         let image = try raster.makeImage()
         // A 16-bit layer stays one: its 16-bit pixels are still this raster's base, with the strokes over them.
         let source = isMask ? nil : layer.asset
         let deep = source?.deep.flatMap { raster.base === (source?.raster?.base ?? source?.image) ? $0 : nil }
         return (ImportedImage(image: image, thumbnail: try raster.thumbnail(), name: layer.name, raster: raster, deep: deep),
                 transform(for: crop), crop)
+    }
+
+    /// What `paintCanvas` drew into each tile, drawn again into a context holding `bounds` of the stroke's grid at once:
+    /// for a 16-bit layer, at 16 bits. Nil when nothing was painted that way.
+    private func canvasPaintAgain(over bounds: CGRect) -> ((CGContext) throws -> Void)? {
+        guard let canvasPaint else { return nil }
+        let inverse = pixelToDocument.inverted(), region = canvasPaint.region, selectionClip = selectionClip
+        let within = canvasPaint.withinSource ? sourceRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY) : nil
+        return { context in
+            if let within { context.clip(to: within) }
+            context.translateBy(x: -bounds.minX, y: -bounds.minY)
+            context.concatenate(inverse)
+            context.clip(to: region)
+            selectionClip?.apply(to: context)
+            try canvasPaint.draw(context)
+        }
     }
 
     /// A clone stroke (Blur, Smudge, Liquify) on a 16-bit layer, at 16 bits: the layer's 16-bit pixels with `deepClone`
@@ -1304,20 +1345,7 @@ final class BrushStroke {
 
     func commitInput() -> BrushCommit.Input {
         let bounds = committedBounds
-        var deepPaint: ((CGContext) throws -> Void)?
-        if let canvasPaint, !isMask {
-            // As `paintCanvas` draws it into each tile, into the whole committed area at once.
-            let inverse = pixelToDocument.inverted(), canvas = canvas, selectionClip = selectionClip
-            let within = canvasPaint.withinSource ? sourceRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY) : nil
-            deepPaint = { context in
-                if let within { context.clip(to: within) }
-                context.translateBy(x: -bounds.minX, y: -bounds.minY)
-                context.concatenate(inverse)
-                context.clip(to: canvas)
-                selectionClip?.apply(to: context)
-                try canvasPaint.draw(context)
-            }
-        }
+        let deepPaint = isMask ? nil : canvasPaintAgain(over: bounds)
         return BrushCommit.Input(width: Int(bounds.width), height: Int(bounds.height), source: source,
             patches: patches.map { BrushPatch(rect: $0.rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY), image: $0.image) },
             mask: isMask, name: layer.name, sourceRect: sourceRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY), fill: maskBackground,

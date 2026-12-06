@@ -51,12 +51,19 @@ import Metal
     /// The working copy for the canvas to draw, as it stands once the dabs sent so far have run.
     var image: CIImage? { CIImage(mtlTexture: texture, options: [.colorSpace: renderer.space]) }
 
-    /// The working copy's pixels, back in `pixels` (the same size), once every dab has run.
-    func read(into pixels: CGContext) {
+    /// The working copy's pixels, back in `pixels` (the same size), once every dab has run: only within `region`
+    /// (top-left rows) when given, for pixels that already hold everything outside it.
+    func read(into pixels: CGContext, region: CGRect? = nil) {
         commit()
         last?.waitUntilCompleted()
         guard let data = pixels.data else { return }
-        texture.getBytes(data, bytesPerRow: pixels.bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let area = (region ?? bounds).integral.intersection(bounds)
+        guard !area.isNull, area.width >= 1, area.height >= 1 else { return }
+        let x = Int(area.minX), y = Int(area.minY)
+        let start = data.advanced(by: y * pixels.bytesPerRow + x * pixels.bitsPerPixel / 8)
+        texture.getBytes(start, bytesPerRow: pixels.bytesPerRow,
+                         from: MTLRegionMake2D(x, y, Int(area.width), Int(area.height)), mipmapLevel: 0)
     }
 
     private struct Dab {
