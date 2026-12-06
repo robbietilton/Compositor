@@ -56,6 +56,36 @@ import Testing
         #expect(soft <= 2)
     }
 
+    /// While the mouse is still down the end is already drawn tapering to the pointer, so letting go doesn't change
+    /// the line: the taper never snaps on.
+    @Test func lettingGoOfAPenStrokeChangesNothing() throws {
+        let session = session(.pen, size: 12)
+        var settings = session.brushSettings
+        settings.kind = .pen
+        let stroke = try session.makeRasterEdit(for: try #require(session.activeLayer), settings: settings)
+        #expect(stroke.usesGPU)
+        for point in line(from: 20, to: 300) { try stroke.append(point) }
+        func painted() throws -> [CGRect: [UInt8]] {
+            try Dictionary(uniqueKeysWithValues: stroke.patches.map { patch in
+                let image = patch.image
+                let context = try #require(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                    bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+                return (patch.rect, (0..<(image.width * image.height)).map { bytes[$0 * 4 + 3] })
+            })
+        }
+        let before = try painted()
+        try stroke.flush()
+        let after = try painted()
+        #expect(before.keys.sorted { $0.minX < $1.minX } == after.keys.sorted { $0.minX < $1.minX })
+        let changed = after.reduce(0) { total, tile in
+            total + zip(tile.value, before[tile.key] ?? []).filter { abs(Int($0) - Int($1)) > 32 }.count
+        }
+        #expect(changed < 10, "\(changed) pixels changed on letting go")
+    }
+
     @Test func aPenClickIsAFullDot() async throws {
         let session = session(.pen, size: 12)
         await paint(session, [CGPoint(x: 160, y: 60)])

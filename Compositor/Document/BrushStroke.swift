@@ -573,7 +573,7 @@ final class BrushStroke {
 
     /// The Pen's `advanceContinuous`. With a pen, its pressure shapes the line and every piece settles as it's laid. With a
     /// mouse, the last stretch, and the start of a short stroke, stay provisional, drawn each time as the tail is,
-    /// until they're far enough behind to keep their width.
+    /// tapering to the pointer, until they're far enough behind to keep their width.
     private func advancePen(_ point: CGPoint, width: CGFloat) -> (settled: [BrushSegment], tail: [BrushSegment]) {
         samples.append(point)
         pressures.append(width)
@@ -593,7 +593,9 @@ final class BrushStroke {
                 penPending.removeFirst()
             }
         }
-        return (settled, (penPending + newest).map { penSegment($0, total: nil) })
+        // The provisional end is drawn tapering to the pointer, as the stroke would end if let go here, so letting go
+        // changes nothing: the taper never snaps on at the end.
+        return (settled, (penPending + newest).map { penSegment($0, total: penTravel) })
     }
 
     /// The end of a Pen stroke with a mouse: the last piece of its curve, and everything still provisional, settled with
