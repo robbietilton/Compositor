@@ -99,8 +99,10 @@ final class WarpStroke {
         let distance = hypot(point.x - from.x, point.y - from.y)
         // Smudge drags the pixels one dab's spacing at a time and mixes them with what's there: spaced widely, each step
         // left a faint copy of what it dragged, echoes along the stroke. A pixel apart (a little more for a huge brush)
-        // the steps run together into one smear, as Photoshop's does.
-        let spacing = max(1, diameter * (mode == .smudge ? 0.005 : 0.025))
+        // the steps run together into one smear, as Photoshop's does. Liquify moves the layer's untouched pixels by a
+        // running offset, so its steps cost no sharpness; at a fortieth of the brush apart a big brush moved in visible
+        // jumps, so it steps every hundred and twenty-fifth.
+        let spacing = max(1, diameter * (mode == .smudge ? 0.005 : 0.008))
         guard distance >= spacing else { return }
         let steps = Int((distance / spacing).rounded(.up))
         var previous = from
