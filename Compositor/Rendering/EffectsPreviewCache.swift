@@ -96,7 +96,10 @@ final class EffectsPreviewCache {
         sideLimit = min(1536, max(32, Int(sqrt(Double(16_777_216) / Double(max(1, ids.count))))))
     }
 
+    /// `followsPreview`: the pixels are a color or filter preview changing as a slider moves, and the last effects
+    /// made from them stand in for the next ones (where they are drawn the same) rather than blinking off.
     func preview(for layer: ImageLayer, mask: CGImage?, transform: LayerTransform, maskPlacement: LayerTransform?,
+                 followsPreview: Bool = false,
                  completion: @escaping @MainActor @Sendable () -> Void) -> (image: CGImage, inset: CGFloat, placement: LayerTransform?)? {
         guard let image = layer.asset?.image, let effects = layer.effects?.visible, !effects.isEmpty, effects.isValid else {
             entries.removeValue(forKey: layer.id)?.request.cancel()
@@ -124,7 +127,7 @@ final class EffectsPreviewCache {
         // in for those few frames, one effect too many rather than none at all. The same goes for a mask added,
         // removed or replaced on the same pixels: the effects as they were stand in until the new ones are ready.
         let previous = old.flatMap { entry in
-            entry.request.image === image ? entry.result : nil
+            entry.request.image === image || followsPreview && entry.request.transform == transform ? entry.result : nil
         } ?? seeds[layer.id]
         entries[layer.id] = Entry(request: request, result: previous)
         let layerID = layer.id

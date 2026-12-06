@@ -154,3 +154,36 @@ import Testing
         #expect(landedDuringDrag > 0, "no preview reached the canvas until the drag stopped")
     }
 }
+
+/// A layer's effects follow a color adjustment or filter as it previews, not only once it is applied.
+@MainActor struct EffectsFollowPreviewTests {
+    @Test func aFilterPreviewShowsWithTheLayersStroke() async throws {
+        let session = EditorSession()
+        session.createDocument(width: 5000, height: 2000)
+        // Wider than the filter preview's 2048 limit, so the preview is made on a copy about half the size.
+        let context = try BrushRaster.context(width: 4096, height: 1024, mask: false)
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 512, y: 256, width: 3072, height: 512))
+        let image = try #require(context.makeImage())
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Bar"))
+        session.setEffects(LayerEffects(stroke: StrokeEffect(size: 20)))
+        let layer = try #require(session.activeLayer)
+        #expect(session.colorPreviewLayer(for: layer, transform: layer.transform) == nil)
+
+        session.beginFilter(.gaussianBlur)
+        session.updateFilter(FilterSettings(radius: 8), preview: true)
+        for _ in 0..<400 where session.filterEdit?.previewImage(for: layer.id) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let shown = try #require(session.filterEdit?.previewImage(for: layer.id))
+        let transform = session.displayedTransform(for: layer)
+        let previewing = try #require(session.colorPreviewLayer(for: layer, transform: transform))
+        // The effects are made from the blurred preview, not the pixels under it...
+        #expect(previewing.asset?.image === shown)
+        // ...with the stroke as wide on the canvas as it will be: the preview has fewer pixels per point.
+        let ratio = (CGFloat(shown.width) / transform.size.width) / (CGFloat(image.width) / layer.transform.size.width)
+        #expect(ratio < 0.75)
+        #expect(abs((previewing.effects?.stroke?.size ?? 0) - 20 * ratio) < 0.01)
+        session.cancelFilter()
+    }
+}

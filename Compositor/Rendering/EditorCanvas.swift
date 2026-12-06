@@ -1181,9 +1181,11 @@ final class CanvasView: NSView {
                     limit: session.transformEdit != nil ? min(2048, steady) : steady)
             }()
             // A stroke or drop shadow is drawn around the layer's pixels, on a canvas grown to hold it.
+            // While a color adjustment or filter previews, the effects are made from what it shows.
+            let colorPreview = stroke == nil ? session.colorPreviewLayer(for: displayedLayer, transform: transform) : nil
             if stroke == nil, displayedAsset != nil,
-               let effects = session.effectsPreviews.preview(for: displayedLayer, mask: mask, transform: transform,
-                    maskPlacement: session.displayedMaskPlacement(for: layer), completion: { [weak self] in
+               let effects = session.effectsPreviews.preview(for: colorPreview ?? displayedLayer, mask: mask, transform: transform,
+                    maskPlacement: session.displayedMaskPlacement(for: layer), followsPreview: colorPreview != nil, completion: { [weak self] in
                         self?.needsDisplay = true
                     }) {
                 // A seeded preview carries the place it belongs; everything else is the layer's box plus its margin.
@@ -3431,9 +3433,11 @@ extension CanvasView {
                     height: displayedAsset?.image.height ?? Int(transform.size.height.rounded()),
                     limit: session.transformEdit != nil ? min(2048, steady) : steady)
             }()
+            // While a color adjustment or filter previews, the effects are made from what it shows.
+            let colorPreview = session.colorPreviewLayer(for: displayedLayer, transform: transform)
             if displayedAsset != nil,
-               let effects = session.effectsPreviews.preview(for: displayedLayer, mask: mask, transform: transform,
-                    maskPlacement: session.displayedMaskPlacement(for: layer), completion: { [weak self] in
+               let effects = session.effectsPreviews.preview(for: colorPreview ?? displayedLayer, mask: mask, transform: transform,
+                    maskPlacement: session.displayedMaskPlacement(for: layer), followsPreview: colorPreview != nil, completion: { [weak self] in
                         self?.needsDisplay = true
                     }) {
                 let grown = effects.placement ?? LayerEffectsRenderer.placed(transform, image: effects.image, inset: effects.inset)
