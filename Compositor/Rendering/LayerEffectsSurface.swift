@@ -127,7 +127,15 @@ import CoreImage
                                          in: CGRect(origin: .zero, size: outer.size))
             shown = layer.makeImage() ?? pixels
         }
-        BrushRaster.draw(shown, in: placed(outer), mask: false, context: context)
+        if effects.fillOpacity < 1 {
+            // Only the inner glow is laid on the pixels here, so it alone is kept as they fade.
+            var interior = LayerEffects()
+            interior.innerGlow = effects.innerGlow
+            shown = (try? LayerEffectsRenderer.faded(shown, shown: pixels, in: CGRect(origin: .zero, size: outer.size),
+                                                     size: outer.size, by: effects.fillOpacity, interior: interior)) ?? shown
+        }
+        // Over the stroke and shadow, which would be wiped out beneath transparent pixels if the pixels replaced them.
+        LayerEffectsRenderer.draw(shown, in: placed(outer), context: context)
         if let stroke, stroke.inside, let ring = try? LayerEffectsRenderer.ringCoverage(pixels, in: outer.size, stroke: stroke) {
             fill(stroke.color, alpha: stroke.opacity, coverage: ring, in: placed(outer))
         }

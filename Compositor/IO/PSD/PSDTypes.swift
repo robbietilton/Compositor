@@ -63,6 +63,9 @@ nonisolated struct PSDRecord: @unchecked Sendable {
     var text: PSDText.Source?
     /// An artboard folder's rectangle on the canvas.
     var artboard: CGRect?
+    /// The layer's effects as Compositor's, and what of them couldn't come across.
+    var effects: LayerEffects?
+    var effectNotes: [String] = []
 }
 
 extension PSDDocument {

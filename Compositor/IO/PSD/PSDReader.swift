@@ -51,6 +51,8 @@ nonisolated enum PSDReader {
         let resourcesLength = Int(try cursor.u32())
         let resourcesEnd = cursor.offset + resourcesLength
         var resolution = 72.0
+        // Photoshop's global light, which effects set to use it take their angle from.
+        var globalAngle = 120.0
         var iccData: Data?
         while cursor.offset + 12 <= resourcesEnd {
             let signature = try cursor.string(4)
@@ -66,6 +68,7 @@ nonisolated enum PSDReader {
                 if !resolution.isFinite || resolution < 1 { resolution = 72 }
                 resolution = min(9600, max(1, resolution))
             }
+            if id == 1037, length >= 4 { globalAngle = Double(Int32(bitPattern: try cursor.u32())) }
             if id == 1039, length > 0 { iccData = try cursor.bytes(length) }
             cursor.offset = dataStart + length
             if length % 2 == 1 { try cursor.skip(1) }
@@ -104,7 +107,7 @@ nonisolated enum PSDReader {
         cursor.offset = layerSectionEnd
         return PSDDocument(width: canvasWidth, height: canvasHeight, resolution: resolution, cmykProfile: cmykProfile,
                            layers: try assemble(raw, canvas: CGSize(width: canvasWidth, height: canvasHeight),
-                                                remainingPixels: remainingPixels - usedPixels))
+                                                remainingPixels: remainingPixels - usedPixels, globalAngle: globalAngle))
     }
 
     private struct RawLayer {
@@ -358,7 +361,7 @@ nonisolated enum PSDReader {
         layer.image = try PSDChannelCoder.rgbaImage(width: width, height: height, red: red, green: green, blue: blue, alpha: alpha)
     }
 
-    private static func assemble(_ raw: [RawLayer], canvas: CGSize, remainingPixels: Int) throws -> [PSDRecord] {
+    private static func assemble(_ raw: [RawLayer], canvas: CGSize, remainingPixels: Int, globalAngle: Double) throws -> [PSDRecord] {
         var result: [PSDRecord] = []
         var groups: [UUID] = []
         var remaining = max(0, remainingPixels)
@@ -378,12 +381,12 @@ nonisolated enum PSDReader {
             record.clipping = layer.clipping
             record.kind = kind(layer, isGroup: isGroup)
             record.croppedToCanvas = layer.cropped
-            let hasEffects = record.kind == .effects || layer.extra.keys.contains(where: { ["lfx2", "lrFX", "lmfx"].contains($0) })
-            if hasEffects, layer.fill != 255 {
-                record.opacity = Double(layer.opacity) / 255
-            } else {
-                record.opacity = (Double(layer.opacity) / 255) * (Double(layer.fill) / 255)
+            if !isGroup, let effects = PSDEffects.parse(extra: layer.extra, fill: layer.fill, globalAngle: globalAngle) {
+                record.effects = effects.effects.isEmpty ? nil : effects.effects
+                record.effectNotes = effects.notes
             }
+            // Fill comes in as the Fill effect alongside the others; without them it is the same as fading the layer.
+            record.opacity = (Double(layer.opacity) / 255) * (record.effects != nil ? 1 : Double(layer.fill) / 255)
             record.bounds = isGroup
                 ? CGRect(origin: .zero, size: canvas)
                 : CGRect(x: layer.left, y: layer.top,

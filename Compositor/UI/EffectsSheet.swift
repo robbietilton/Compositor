@@ -14,6 +14,7 @@ struct EffectsSheet: View {
             case .innerShadow: innerShadow
             case .outerGlow: outerGlow
             case .innerGlow: innerGlow
+            case .fill: fill
             }
             Divider()
             HStack {
@@ -146,6 +147,15 @@ struct EffectsSheet: View {
             }), range: 0...100, inputRange: 0...500, unit: "px")
             slider("Opacity", value: Binding(get: { CGFloat(effect.opacity * 100) }, set: { value in
                 session.changeEffects { $0.innerGlow?.opacity = Double(value) / 100 }
+            }), range: 0...100, unit: "%")
+        }
+    }
+
+    @ViewBuilder private var fill: some View {
+        Text("Fill").font(.headline)
+        if let effect = session.editingEffects.fill {
+            slider("Opacity", value: Binding(get: { CGFloat(effect.opacity * 100) }, set: { value in
+                session.changeEffects { $0.fill?.opacity = Double(value) / 100 }
             }), range: 0...100, unit: "%")
         }
     }

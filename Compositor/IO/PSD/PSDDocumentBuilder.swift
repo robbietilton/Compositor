@@ -42,7 +42,8 @@ nonisolated enum PSDDocumentBuilder {
             if record.kind == .smartObject {
                 notes.append("The smart object was rasterized. Linked contents can’t be edited.")
             }
-            if record.kind == .effects {
+            notes.append(contentsOf: record.effectNotes)
+            if record.kind == .effects, record.effects == nil, record.effectNotes.isEmpty {
                 notes.append("Layer effects were discarded, so the appearance may differ.")
             }
             if record.kind == .vector {
@@ -115,6 +116,7 @@ nonisolated enum PSDDocumentBuilder {
             } else if record.mask != nil {
                 conversions.append(PSDConversion(layerName: record.name, message: "The layer mask couldn’t be converted to 8-bit grayscale and was skipped."))
             }
+            if !layer.isGroup, layer.asset != nil { layer.effects = record.effects }
             layers.append(layer)
         }
         let idToIndex = Dictionary(uniqueKeysWithValues: layers.enumerated().map { ($0.element.id, $0.offset) })

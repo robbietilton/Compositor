@@ -122,6 +122,16 @@ nonisolated struct InnerGlowEffect: Codable, Equatable, Sendable {
     }
 }
 
+/// How much of the layer's own pixels show, leaving its other effects as they are: at 0% only a stroke, a shadow,
+/// a glow or an overlay is left, as Photoshop's Fill opacity does.
+nonisolated struct FillEffect: Codable, Equatable, Sendable {
+    var enabled: Bool? = nil
+    var isEnabled: Bool { enabled ?? true }
+    /// Added to fade the pixels, so it starts with them gone.
+    var opacity: Double = 0
+    var isValid: Bool { opacity.isFinite && (0...1).contains(opacity) }
+}
+
 /// What a layer draws around itself. Kept with the layer, so it follows every edit and can be changed or removed
 /// at any time; the pixels themselves are never touched.
 nonisolated struct LayerEffects: Codable, Equatable, Sendable {
@@ -131,12 +141,17 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
     var innerShadow: InnerShadowEffect? = nil
     var outerGlow: OuterGlowEffect? = nil
     var innerGlow: InnerGlowEffect? = nil
-    var isEmpty: Bool { stroke == nil && shadow == nil && colorOverlay == nil && innerShadow == nil && outerGlow == nil && innerGlow == nil }
+    var fill: FillEffect? = nil
+    var isEmpty: Bool {
+        stroke == nil && shadow == nil && colorOverlay == nil && innerShadow == nil && outerGlow == nil && innerGlow == nil && fill == nil
+    }
     var isValid: Bool {
         (stroke?.isValid ?? true) && (shadow?.isValid ?? true)
             && (colorOverlay?.isValid ?? true) && (innerShadow?.isValid ?? true)
-            && (outerGlow?.isValid ?? true) && (innerGlow?.isValid ?? true)
+            && (outerGlow?.isValid ?? true) && (innerGlow?.isValid ?? true) && (fill?.isValid ?? true)
     }
+    /// How much of the layer's own pixels show: 1 unless a visible Fill fades them.
+    var fillOpacity: Double { fill.flatMap { $0.isEnabled ? $0.opacity : nil } ?? 1 }
     /// The effects for an image resampled by `factor`: every size, distance and blur in pixels scaled with it, held to
     /// the ranges `isValid` accepts.
     func scaled(by factor: CGFloat) -> LayerEffects {
@@ -160,6 +175,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: return innerShadow != nil
         case .outerGlow: return outerGlow != nil
         case .innerGlow: return innerGlow != nil
+        case .fill: return fill != nil
         }
     }
     func isEnabled(_ kind: LayerEffectKind) -> Bool {
@@ -170,6 +186,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: return innerShadow?.isEnabled == true
         case .outerGlow: return outerGlow?.isEnabled == true
         case .innerGlow: return innerGlow?.isEnabled == true
+        case .fill: return fill?.isEnabled == true
         }
     }
     /// The effect's own color, and a way to put a new one back.
@@ -181,6 +198,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: return innerShadow?.color
         case .outerGlow: return outerGlow?.color
         case .innerGlow: return innerGlow?.color
+        case .fill: return nil
         }
     }
     mutating func setColor(_ color: PaletteColor, for kind: LayerEffectKind) {
@@ -191,6 +209,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: innerShadow?.red = color.red; innerShadow?.green = color.green; innerShadow?.blue = color.blue
         case .outerGlow: outerGlow?.red = color.red; outerGlow?.green = color.green; outerGlow?.blue = color.blue
         case .innerGlow: innerGlow?.red = color.red; innerGlow?.green = color.green; innerGlow?.blue = color.blue
+        case .fill: break
         }
     }
     mutating func remove(_ kind: LayerEffectKind) {
@@ -201,6 +220,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: innerShadow = nil
         case .outerGlow: outerGlow = nil
         case .innerGlow: innerGlow = nil
+        case .fill: fill = nil
         }
     }
     mutating func setEnabled(_ enabled: Bool, for kind: LayerEffectKind) {
@@ -211,6 +231,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: innerShadow?.enabled = enabled
         case .outerGlow: outerGlow?.enabled = enabled
         case .innerGlow: innerGlow?.enabled = enabled
+        case .fill: fill?.enabled = enabled
         }
     }
     var visible: LayerEffects {
@@ -219,11 +240,13 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
                      colorOverlay: colorOverlay?.isEnabled == true ? colorOverlay : nil,
                      innerShadow: innerShadow?.isEnabled == true ? innerShadow : nil,
                      outerGlow: outerGlow?.isEnabled == true ? outerGlow : nil,
-                     innerGlow: innerGlow?.isEnabled == true ? innerGlow : nil)
+                     innerGlow: innerGlow?.isEnabled == true ? innerGlow : nil,
+                     fill: fill?.isEnabled == true ? fill : nil)
     }
 }
 
 nonisolated enum LayerEffectKind: String, CaseIterable, Sendable {
+    case fill = "Fill"
     case stroke = "Stroke", shadow = "Drop Shadow", colorOverlay = "Color Overlay", innerShadow = "Inner Shadow", outerGlow = "Outer Glow", innerGlow = "Inner Glow"
 }
 
@@ -268,6 +291,8 @@ extension EditorSession {
             effects.outerGlow = OuterGlowEffect()
         case .innerGlow where effects.innerGlow == nil:
             effects.innerGlow = InnerGlowEffect()
+        case .fill where effects.fill == nil:
+            effects.fill = FillEffect()
         default: break
         }
         setEffects(effects, on: id, name: "Add " + kind.rawValue)
@@ -304,6 +329,7 @@ extension EditorSession {
             case .innerShadow: effects.innerShadow = original.innerShadow
             case .outerGlow: effects.outerGlow = original.outerGlow
             case .innerGlow: effects.innerGlow = original.innerGlow
+            case .fill: effects.fill = original.fill
             }
             setEffects(effects, on: editing.layerID, name: "Cancel " + editing.kind.rawValue)
         }
@@ -356,6 +382,7 @@ extension EditorSession {
         case .innerShadow: effects.innerShadow = original.innerShadow
         case .outerGlow: effects.outerGlow = original.outerGlow
         case .innerGlow: effects.innerGlow = original.innerGlow
+        case .fill: effects.fill = original.fill
         }
         setEffects(effects, on: target, name: "Copy " + kind.rawValue)
         selectEffect(kind, on: target)
@@ -501,16 +528,68 @@ nonisolated enum LayerEffectsRenderer {
            let inside = try? innerCoverage(shown, placed: placed, size: CGSize(width: width, height: height), shadow: inner) {
             recolor(layer, inner.color, alpha: inner.opacity, amount: inside, in: full)
         }
-        guard let styled = layer.makeImage() else { throw ExportError.render }
-        context.saveGState()
-        context.translateBy(x: 0, y: full.height)
-        context.scaleBy(x: 1, y: -1)
-        context.setBlendMode(.normal)
-        context.draw(styled, in: full)
-        context.restoreGState()
+        guard var styled = layer.makeImage() else { throw ExportError.render }
+        if effects.fillOpacity < 1 {
+            styled = try faded(styled, shown: shown, in: placed, size: full.size, by: effects.fillOpacity, interior: effects)
+        }
+        draw(styled, in: full, context: context)
         if let stroke, stroke.inside { try drawStroke(stroke) }
         guard let result = context.makeImage() else { throw ExportError.render }
         return (result, inset)
+    }
+
+    /// `styled` — the layer's pixels with its interior effects (color overlay, inner glow, inner shadow) laid on —
+    /// with the pixels faded to `amount` and those effects left as they are, as Photoshop's Fill opacity does. The
+    /// effects alone, kept to the pixels' shape, are what `styled` is with nothing beneath them, so the result is
+    /// the two mixed by `amount`: it is `styled` at 1, and only the effects at 0. `shown` is the pixels, at `placed`
+    /// in an image of `size`, which `styled` is too.
+    static func faded(_ styled: CGImage, shown: CGImage, in placed: CGRect, size: CGSize, by amount: Double,
+                      interior: LayerEffects) throws -> CGImage {
+        let full = CGRect(origin: .zero, size: size)
+        let result = try BrushRaster.context(width: Int(size.width), height: Int(size.height), mask: false)
+        let overlay = interior.colorOverlay.flatMap { $0.isEnabled && $0.opacity > 0 ? $0 : nil }
+        let innerGlow = interior.innerGlow.flatMap { $0.isEnabled && $0.size > 0 && $0.opacity > 0 ? $0 : nil }
+        let innerShadow = interior.innerShadow.flatMap { $0.isEnabled && $0.opacity > 0 ? $0 : nil }
+        if overlay != nil || innerGlow != nil || innerShadow != nil {
+            // The effects on their own, each over the one before, as they are laid on the pixels.
+            let alone = try BrushRaster.context(width: Int(size.width), height: Int(size.height), mask: false)
+            if let overlay {
+                alone.setFillColor(CGColor(srgbRed: overlay.color.red, green: overlay.color.green, blue: overlay.color.blue,
+                                           alpha: CGFloat(overlay.opacity)))
+                alone.fill(full)
+            }
+            if let innerGlow {
+                fill(innerGlow.color, alpha: innerGlow.opacity,
+                     coverage: try innerGlowCoverage(shown, placed: placed, size: size, glow: innerGlow), in: full, context: alone)
+            }
+            if let innerShadow {
+                fill(innerShadow.color, alpha: innerShadow.opacity,
+                     coverage: try innerCoverage(shown, placed: placed, size: size, shadow: innerShadow), in: full, context: alone)
+            }
+            // Kept to the pixels' shape, so a half-transparent edge takes them as the pixels do.
+            let shaped = try BrushRaster.context(width: Int(size.width), height: Int(size.height), mask: false)
+            BrushRaster.draw(shown, in: placed, mask: false, context: shaped)
+            guard let effects = alone.makeImage() else { throw ExportError.render }
+            draw(effects, in: full, alpha: 1, blend: .sourceIn, context: shaped)
+            guard let shapedEffects = shaped.makeImage() else { throw ExportError.render }
+            draw(shapedEffects, in: full, alpha: 1 - amount, context: result)
+        }
+        // Added rather than laid over, which would let the effects show through `styled` a second time.
+        draw(styled, in: full, alpha: amount, blend: .plusLighter, context: result)
+        guard let image = result.makeImage() else { throw ExportError.render }
+        return image
+    }
+
+    /// Draws `image` over what the context holds, the right way up in its top-left coordinates. Unlike
+    /// `BrushRaster.draw`, which replaces what is there, it keeps whatever lies beneath transparent pixels.
+    static func draw(_ image: CGImage, in rect: CGRect, alpha: Double = 1, blend: CGBlendMode = .normal, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.setBlendMode(blend)
+        context.setAlpha(CGFloat(alpha))
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        context.restoreGState()
     }
 
     /// How strongly an inner glow falls on each pixel: strongest at the layer's edges, fading inward. It's the
