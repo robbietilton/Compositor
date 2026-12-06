@@ -129,3 +129,28 @@ import Testing
         #expect(session.activeEffects.fillOpacity == 1)
     }
 }
+
+/// Effects follow a slider while it is dragged, not only once it stops.
+@MainActor struct EffectsPreviewDragTests {
+    @Test func previewsLandWhileTheSettingsKeepChanging() async throws {
+        let session = EditorSession()
+        session.createDocument(width: 800, height: 800)
+        let context = try BrushRaster.context(width: 600, height: 600, mask: false)
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.9, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 50, y: 50, width: 500, height: 500))
+        let image = try #require(context.makeImage())
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Disc"))
+        var layer = try #require(session.activeLayer)
+        let cache = EffectsPreviewCache()
+        cache.prepare(layers: [layer])
+        // A change every 8 ms for half a second, as a slider sends them; each previous request was still waiting
+        // or rendering when the next came.
+        var landedDuringDrag = 0
+        for step in 0..<60 {
+            layer.effects = LayerEffects(stroke: StrokeEffect(size: CGFloat(4 + step)), shadow: ShadowEffect(blur: CGFloat(10 + step)))
+            _ = cache.preview(for: layer, mask: nil, transform: layer.transform, maskPlacement: nil) { landedDuringDrag += 1 }
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        #expect(landedDuringDrag > 0, "no preview reached the canvas until the drag stopped")
+    }
+}
