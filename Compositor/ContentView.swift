@@ -468,6 +468,15 @@ private struct ArrowStepping: ViewModifier {
     }
 }
 
+enum ArrowStep {
+    /// What Up and Down add in a field over `range`: 1, unless that would cross a narrow range in a few presses
+    /// (Gamma, an offset), then a tenth or a hundredth.
+    static func step(in range: ClosedRange<Double>) -> Double {
+        let span = range.upperBound - range.lowerBound
+        return span >= 10 ? 1 : span > 1 ? 0.1 : 0.01
+    }
+}
+
 extension View {
     /// Up and Down step this field's value; each field's own binding keeps it in range.
     func arrowSteps(_ step: Double = 1, value: @escaping () -> Double, change: @escaping (Double) -> Void) -> some View {

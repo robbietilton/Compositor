@@ -354,7 +354,7 @@ struct CameraRawControls: View {
                       format: .number.precision(.fractionLength(0...decimals)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
                 .help(help)
-                .arrowSteps(1 / step, value: { raw[keyPath: key] }, change: { stepped in
+                .arrowSteps(ArrowStep.step(in: range), value: { raw[keyPath: key] }, change: { stepped in
                     assign(key, min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step)), clipping: nil)
                 })
         }

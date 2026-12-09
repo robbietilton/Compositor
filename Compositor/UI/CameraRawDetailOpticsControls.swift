@@ -59,7 +59,7 @@ struct CameraRawDetailControls: View {
             TextField(title, value: Binding(get: { raw.detail[keyPath: key] }, set: { assignDetail(key, $0, maskingPreview: false) }),
                       format: .number.precision(.fractionLength(0...decimals)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
-                .arrowSteps(1 / step, value: { raw.detail[keyPath: key] }, change: { stepped in
+                .arrowSteps(ArrowStep.step(in: range), value: { raw.detail[keyPath: key] }, change: { stepped in
                     assignDetail(key, min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step)), maskingPreview: false)
                 })
         }
