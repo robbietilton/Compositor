@@ -535,8 +535,32 @@ nonisolated enum PixelFilter {
     }
 }
 
+/// Which press of the mouse is going on, if one is: each change made while it's held is part of one gesture, so a
+/// dragged slider or light is one step of a filter panel's undo.
+@MainActor enum MouseGesture {
+    private static var presses = 0
+    private static var monitor: Any?
+    /// Counts presses from now on; once is enough.
+    static func watch() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            presses += 1
+            return event
+        }
+    }
+    /// The press going on, or nil with no button held.
+    static var current: Int? { NSEvent.pressedMouseButtons == 0 ? nil : presses }
+}
+
 @Observable
 final class FilterEdit {
+    /// The panel's own undo, apart from the document's: the settings before each change, newest last, and those undone,
+    /// to redo. A change made while the mouse is held joins the one before it in the same press.
+    var settingsPast: [FilterSettings] = []
+    var settingsFuture: [FilterSettings] = []
+    @ObservationIgnored var changePress: Int?
+    /// Undoing or redoing: the change isn't another step.
+    @ObservationIgnored var restoringSettings = false
     let kind: FilterKind
     /// Filter › Last Filter, applied straight away with the settings it had.
     var repeating = false
@@ -810,6 +834,7 @@ extension EditorSession {
     /// `repeating` is Last Filter: the settings go on as they are, without a preview or the panel.
     func beginFilter(_ kind: FilterKind, repeating: Bool = false) {
         if kind == .contentAwareFill && !canContentAwareFill { return }
+        MouseGesture.watch()
         guard filterEdit == nil, hueSaturation == nil, kind == .vignette ? canVignette : canAdjustColors else { NSSound.beep(); return }
         if gradientEdit != nil {
             Task { await commitGradient(); beginFilter(kind) }
@@ -947,7 +972,16 @@ extension EditorSession {
         // The panel's sliders write their values back as it opens; while the first preview waits for the depth model,
         // that isn't a change to draw (only one that changes something is).
         if edit.waitsForDepth, settings.normalized == edit.settings, preview == edit.preview { return }
-        edit.settings = settings.normalized
+        let settings = settings.normalized
+        if settings != edit.settings, !edit.restoringSettings {
+            let press = MouseGesture.current
+            if press == nil || press != edit.changePress {
+                edit.settingsPast.append(edit.settings)
+                edit.settingsFuture.removeAll()
+            }
+            edit.changePress = press
+        }
+        edit.settings = settings
         edit.preview = preview
         // A bigger blur needs more room around the layer than it was given.
         if FilterEdit.blurMargin(edit.kind, edit.settings) > edit.grownMargin {
@@ -1019,6 +1053,27 @@ extension EditorSession {
             }
             self.renderFilterPreview(edit)
         }
+    }
+
+    var canUndoFilterChange: Bool { filterEdit.map { !$0.committing && !$0.settingsPast.isEmpty } ?? false }
+    var canRedoFilterChange: Bool { filterEdit.map { !$0.committing && !$0.settingsFuture.isEmpty } ?? false }
+    /// Steps the open filter's settings back, or on again, in its panel's own undo; the document's history waits until
+    /// it closes.
+    func undoFilterChange() {
+        guard let edit = filterEdit, !edit.committing, let before = edit.settingsPast.popLast() else { return }
+        edit.settingsFuture.append(edit.settings)
+        restoreFilterSettings(before, in: edit)
+    }
+    func redoFilterChange() {
+        guard let edit = filterEdit, !edit.committing, let after = edit.settingsFuture.popLast() else { return }
+        edit.settingsPast.append(edit.settings)
+        restoreFilterSettings(after, in: edit)
+    }
+    private func restoreFilterSettings(_ settings: FilterSettings, in edit: FilterEdit) {
+        edit.changePress = nil
+        edit.restoringSettings = true
+        updateFilter(settings, preview: edit.preview)
+        edit.restoringSettings = false
     }
 
     func cancelFilter() {

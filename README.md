@@ -67,6 +67,7 @@ AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Com
 - Gaussian Blur and Motion Blur that spread past a layer's edges
 - Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow, Dither, Scanlines, RGB Split, Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Tonal Contrast, Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light), Lens Correction and Remove Background
 - Live previews, limited to the selection when there is one
+- Undo and redo inside a filter's panel, for its settings, apart from the document's history
 - Last Filter (⌃⌘F) runs the last filter again with the same settings
 
 ### Canvas and files
