@@ -121,17 +121,48 @@ final class TransformOverlay: NSView {
         return session.viewport.viewPoint(from: center, documentSize: document.size)
     }
 
-    /// Volumetric Light's light in view coordinates while its panel is open.
+    /// Volumetric Light's light, or Volumetric Beam's where the viewer sees it, in view coordinates while its panel is
+    /// open.
     var volumetricLight: CGPoint? {
-        guard let edit = session.filterEdit, edit.kind == .volumetricLight,
-              let center = edit.settings.volumetric.center, let document = session.document else { return nil }
+        guard let edit = session.filterEdit, edit.kind == .volumetricLight || edit.kind == .volumetricBeam,
+              let document = session.document else { return nil }
+        let middle = CGPoint(x: document.size.width / 2, y: document.size.height / 2)
+        let center: CGPoint? = edit.kind == .volumetricBeam ? edit.settings.volumetricBeam.seen(center: middle) : edit.settings.volumetric.center
+        guard let center else { return nil }
         return session.viewport.viewPoint(from: center, documentSize: document.size)
     }
 
-    /// A crosshair in a ring, where the split spreads out from, or where Volumetric Light's light is.
-    private func drawRGBSplitCenter(_ center: CGPoint) {
+    /// Volumetric Beam's Light Size: how big the light looks from the viewer, as a radius in view points, while its
+    /// panel is open. Nil for a point light.
+    var volumetricBeamLightRadius: CGFloat? {
+        guard let edit = session.filterEdit, edit.kind == .volumetricBeam, let document = session.document else { return nil }
+        let beam = edit.settings.volumetricBeam
+        let radius = beam.seenRadius
+        guard radius > 0 else { return nil }
+        let middle = CGPoint(x: document.size.width / 2, y: document.size.height / 2)
+        let center = beam.seen(center: middle)
+        let at = session.viewport.viewPoint(from: center, documentSize: document.size)
+        let edge = session.viewport.viewPoint(from: CGPoint(x: center.x + radius, y: center.y), documentSize: document.size)
+        return hypot(edge.x - at.x, edge.y - at.y)
+    }
+
+    /// A crosshair in a ring, where the split spreads out from, or where Volumetric Light's or Volumetric Beam's light is.
+    /// With `lightRadius`, Volumetric Beam's light as big as it looks, dashed around it.
+    private func drawRGBSplitCenter(_ center: CGPoint, lightRadius: CGFloat? = nil) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
+        if let lightRadius, lightRadius > 0.5 {
+            let disk = CGRect(x: center.x - lightRadius, y: center.y - lightRadius, width: lightRadius * 2, height: lightRadius * 2)
+            context.setFillColor(NSColor.white.withAlphaComponent(0.08).cgColor)
+            context.fillEllipse(in: disk)
+            context.setLineDash(phase: 0, lengths: [4, 3])
+            for (width, color) in [(3.0, NSColor.black.withAlphaComponent(0.5)), (1.0, NSColor.white.withAlphaComponent(0.9))] {
+                context.setStrokeColor(color.cgColor)
+                context.setLineWidth(width)
+                context.strokeEllipse(in: disk)
+            }
+            context.setLineDash(phase: 0, lengths: [])
+        }
         for (width, color) in [(3.0, NSColor.black.withAlphaComponent(0.7)), (1.0, NSColor.white)] {
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(width)
@@ -238,7 +269,7 @@ final class TransformOverlay: NSView {
         drawLayoutGrid()
         drawGuides()
         if let line = progressiveLine { drawProgressiveLine(line) }
-        if let center = rgbSplitCenter ?? volumetricLight { drawRGBSplitCenter(center) }
+        if let center = rgbSplitCenter ?? volumetricLight { drawRGBSplitCenter(center, lightRadius: volumetricBeamLightRadius) }
         else if session.tool == .crop { drawCrop() }
         else if let line = gradientLine { drawGradientLine(line) }
         else { drawTransformHandles() }

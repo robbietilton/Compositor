@@ -15,6 +15,8 @@ struct FilterSheet: View {
     private var isCameraRaw: Bool { edit?.kind == .cameraRaw }
     /// The widest slider title in the panel, so every slider starts and ends in the same place.
     @State private var labelWidth: CGFloat = 60
+    /// Volumetric Beam's tone curve, shown under its disclosure arrow. Closed at first.
+    @State private var showsBeamToneCurve = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -133,6 +135,44 @@ struct FilterSheet: View {
                 rimLightControls
             case .volumetricLight:
                 volumetricLightControls
+            case .volumetricBeam:
+                BeamLightPlacer(session: session)
+                control("Angle Around X", \.volumetricBeam.angleAroundX, range: VolumetricBeamSettings.angleRange, unit: "°", decimals: 0, logarithmic: false)
+                    .help("How far the light is turned up (positive) or down around the canvas's horizontal axis: drag the green half circle up or down")
+                control("Angle Around Y", \.volumetricBeam.angleAroundY, range: VolumetricBeamSettings.angleRange, unit: "°", decimals: 0, logarithmic: false)
+                    .help("How far the light is turned right (positive) or left around the canvas's vertical axis: drag the red half circle left or right")
+                lightDistanceControl()
+                    .help("How far the light is from the canvas's middle, along its angles: near, the rays leave the layer at steep angles and fan out wide; far, they run nearly parallel. At the top of the slider it's infinitely far, and they run exactly parallel")
+                control("Light Size (0 = point)", \.volumetricBeam.lightSize, range: VolumetricBeamSettings.lightSizeRange, unit: "px", decimals: 0, logarithmic: false)
+                    .help("How big the light is, across, in pixels: 0 is a point. The nearer it is, the bigger it looks, and the softer and wider the beams' edges grow. Infinitely far, it's a sun, as big in the sky as it is at 10,000 px: the beams run parallel, their edges softening as they go")
+                control("Light Smoothness", \.volumetricBeam.lightSamples, range: VolumetricBeamSettings.samplesRange, unit: "", decimals: 0, logarithmic: false)
+                    .help("How many points on the light each step's rays come from, for a light bigger than a point: more make the beams' soft edges smoother and take longer. The preview takes one, unless Full Quality Preview is on")
+                control("Intensity", \.volumetricBeam.intensity, range: 0...300, unit: "%", decimals: 0, logarithmic: false)
+                    .help("How bright the beams are. The layer itself keeps its painted colors until the beams in front of it add their light, brightening it and, in the brightest parts, turning it toward white unless Keep Color in Highlights is on")
+                control("Reach", \.volumetricBeam.reach, range: VolumetricBeamSettings.reachRange, unit: "px", decimals: 0, logarithmic: true)
+                    .help("How far the rays carry past the layer, along their way, before the haze takes them")
+                control("Diffusion", \.volumetricBeam.diffusion, range: 0...500, unit: "%", decimals: 0, logarithmic: false)
+                    .help("How much of the beams' light the haze has diverted into a glow by the time they reach Reach, more the farther they go: at 100% it's all gone by Reach, at 200% halfway there. At 0 they stay sharp")
+                control("Diffusion Smoothness", \.volumetricBeam.paths, range: VolumetricBeamSettings.pathsRange, unit: "", decimals: 0, logarithmic: false)
+                    .help("How many random paths Diffusion's glow is traced along at each step: more look smoother and take longer. The preview follows one, unless Full Quality Preview is on")
+                control("Bloom", \.volumetricBeam.bloom, range: 0...200, unit: "%", decimals: 0, logarithmic: false)
+                    .help("How much the layer's own colors glow out around it; the beams don't. Where the light is behind the layer it spills out through it, so that part glows much more: over more of it with a bigger light, and more with Intensity")
+                beamTintRow
+                control("Haze", \.volumetricBeam.haze, range: 0...500, unit: "%", decimals: 0, logarithmic: false)
+                    .help("How thick the air is: thicker air catches more of the beams' light")
+                Toggle("Keep Color in Highlights", isOn: flag(\.volumetricBeam.keepsColor))
+                    .help("On, the brightest beams keep their color as the tone curve compresses them. Off, they fade toward white by as much as it takes off them, as on film")
+                // Tucked away until it's wanted: most pictures need only the default.
+                DisclosureGroup(isExpanded: $showsBeamToneCurve) {
+                    BeamToneCurve(settings: settings.volumetricBeam, change: { beam in update { $0.volumetricBeam = beam } })
+                        .padding(.top, 6)
+                } label: {
+                    // The title opens and closes it too, not only the arrow.
+                    Text("Beam Tone Curve")
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation { showsBeamToneCurve.toggle() } }
+                }
+                .background(BeamDragWatcher(session: session))
             case .motionBlur:
                 control("Angle", \.angle, range: -90...90, unit: "°", decimals: 0, logarithmic: false)
                 control("Distance", \.distance, range: 1...2000, unit: "px", decimals: 0, logarithmic: true)
@@ -196,8 +236,20 @@ struct FilterSheet: View {
             }
             // Not for an adjustment layer: its eye in the layers panel shows the picture without it.
             if session.adjustmentOriginal == nil {
-                Toggle("Preview", isOn: Binding(get: { edit?.preview ?? true },
-                                                set: { session.updateFilter(settings, preview: $0) }))
+                HStack(spacing: 16) {
+                    Toggle("Preview", isOn: Binding(get: { edit?.preview ?? true },
+                                                    set: { session.updateFilter(settings, preview: $0) }))
+                    // Volumetric Beam previews small and rough, to follow the sliders; this shows it as OK will make it.
+                    if edit?.kind == .volumetricBeam {
+                        Toggle("Full Quality Preview", isOn: Binding(get: { edit?.fullQualityPreview ?? false },
+                                                                     set: { session.setVolumetricBeamFullQualityPreview($0) }))
+                            .help("Preview at full size, with Diffusion as smooth as Smoothness sets, as OK makes it. Slower to follow the sliders")
+                        // While a full-quality preview is being made; its room is kept, so the row doesn't shift.
+                        ProgressView().controlSize(.small)
+                            .opacity(edit?.previewsFullQuality == true && edit?.preparing == true ? 1 : 0)
+                            .help("Making the full-quality preview")
+                    }
+                }
             }
             if let error = edit?.previewError {
                 Text(error).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -260,6 +312,7 @@ struct FilterSheet: View {
             session.previewVignetteColor()
             session.previewRimLightColor()
             session.previewVolumetricLightColor()
+            session.previewVolumetricBeamTint()
             session.previewDitherColor()
         }
     }
@@ -388,6 +441,22 @@ struct FilterSheet: View {
     private var volumetricWaiting: Bool {
         guard let edit, edit.kind == .volumetricLight else { return false }
         return session.preparingDepth || edit.preparing && !VolumetricLighting.hasLooked(for: edit.hdrPreviewSource ?? edit.previewSource)
+    }
+
+    /// Volumetric Beam's tint: a swatch that opens the app's color picker, lined up with the sliders.
+    private var beamTintRow: some View {
+        let tint = settings.volumetricBeam.tint
+        return HStack(spacing: 10) {
+            Text("Beam Tint").fixedSize()
+                .background(GeometryReader { Color.clear.preference(key: LabelWidthKey.self, value: $0.size.width) })
+                .frame(width: labelWidth, alignment: .leading)
+            Button { session.openVolumetricBeamTintPicker() } label: {
+                ColorSwatch(color: Color(.sRGB, red: tint.red, green: tint.green, blue: tint.blue))
+            }
+            .buttonStyle(.plain)
+            Spacer()
+        }
+        .help("The light's color. It shines through the layer as through colored glass, so the glass passes only what the light has of its own color: red light through green glass leaves almost nothing. White leaves the layer's colors as painted")
     }
 
     @ViewBuilder private var volumetricLightControls: some View {
@@ -557,6 +626,39 @@ struct FilterSheet: View {
 
     /// A slider plus an exact field. Logarithmic sliders give the small values used most most of the travel.
     /// A colored track draws the slider as Camera Raw's, where a double-click on the title or knob resets it.
+    /// Volumetric Beam's Light Distance: as the other sliders, but at the top of its slider, or typed past it, the light
+    /// is infinitely far, shown as ∞.
+    private func lightDistanceControl() -> some View {
+        let range = VolumetricBeamSettings.distanceRange
+        let key = \FilterSettings.volumetricBeam.distance
+        let infinite = settings[keyPath: key] == .infinity
+        return HStack(spacing: 10) {
+            Text("Light Distance").fixedSize()
+                .background(GeometryReader { Color.clear.preference(key: LabelWidthKey.self, value: $0.size.width) })
+                .frame(width: labelWidth, alignment: .leading)
+            AppSlider(value: Binding(get: { log(min(range.upperBound, settings[keyPath: key])) },
+                                     set: { value in
+                                         update { $0[keyPath: key] = value >= log(range.upperBound) - 1e-6 ? .infinity : exp(value).rounded() }
+                                     }),
+                      in: log(range.lowerBound)...log(range.upperBound))
+            // The unit's kept in place when ∞ hides it, so the row doesn't change width.
+            HStack(spacing: 2) {
+                TextField("Light Distance", text: Binding(
+                    get: { infinite ? "∞" : String(Int(settings[keyPath: key].rounded())) },
+                    set: { text in
+                        let typed = text.trimmingCharacters(in: .whitespaces)
+                        if typed == "∞" || typed.lowercased().hasPrefix("inf") {
+                            update { $0[keyPath: key] = .infinity }
+                        } else if let value = Double(typed) {
+                            update { $0[keyPath: key] = value >= range.upperBound ? .infinity : max(range.lowerBound, value.rounded()) }
+                        }
+                    }))
+                    .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+                Text("px").opacity(infinite ? 0 : 1).frame(width: Self.unitWidth, alignment: .leading)
+            }
+        }
+    }
+
     private func control(_ title: String, _ key: WritableKeyPath<FilterSettings, Double>, range: ClosedRange<Double>,
                          unit: String, decimals: Int, logarithmic: Bool, track: CameraRawSliderTrack? = nil) -> some View {
         let step = pow(10, Double(decimals))
@@ -586,9 +688,13 @@ struct FilterSheet: View {
                 .arrowSteps(ArrowStep.step(in: range), value: { settings[keyPath: key] }, change: { stepped in
                     update { $0[keyPath: key] = min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step)) }
                 })
-                .unitSuffix(unit)
+            // Every unit gets the same room, none or "px" alike, so every slider is as long and every field lines up.
+            Text(unit).frame(width: Self.unitWidth, alignment: .leading).padding(.leading, -8)
         }
     }
+
+    /// The room a slider's unit takes beside its field.
+    private static let unitWidth: CGFloat = 18
 }
 
 /// Gradient Map's two colors, the gradient they make, and Reverse. The colors are swatches like the
@@ -633,4 +739,28 @@ struct GradientMapControls: View {
 private struct LabelWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// While Volumetric Beam's panel is open, tells the session when the mouse starts dragging anywhere in the app (the light
+/// on the canvas or in the placer, a slider, the tone curve) and when it lets go, so a Full Quality Preview can drop to
+/// rough quality while it drags. A click without a drag changes nothing.
+private struct BeamDragWatcher: View {
+    let session: EditorSession
+    @State private var monitor: Any?
+
+    var body: some View {
+        Color.clear
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { event in
+                    session.setVolumetricBeamInteracting(event.type == .leftMouseDragged)
+                    return event
+                }
+            }
+            .onDisappear {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                session.setVolumetricBeamInteracting(false)
+            }
+    }
 }
