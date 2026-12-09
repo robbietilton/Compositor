@@ -133,6 +133,8 @@ struct HueSaturationSheet: View {
                             onChange: { value.wrappedValue = $0.rounded() }, onReset: { value.wrappedValue = reset })
             TextField(title, value: value, format: .number.precision(.fractionLength(0)))
                 .frame(width: 48).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+                .arrowSteps(value: { value.wrappedValue },
+                            change: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0.rounded())) })
                 // A field's own submit swallows Return, so it confirms the window itself, as OK does.
                 .onSubmit {
                     value.wrappedValue = min(range.upperBound, max(range.lowerBound, value.wrappedValue))

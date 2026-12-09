@@ -59,6 +59,9 @@ struct CameraRawDetailControls: View {
             TextField(title, value: Binding(get: { raw.detail[keyPath: key] }, set: { assignDetail(key, $0, maskingPreview: false) }),
                       format: .number.precision(.fractionLength(0...decimals)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+                .arrowSteps(1 / step, value: { raw.detail[keyPath: key] }, change: { stepped in
+                    assignDetail(key, min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step)), maskingPreview: false)
+                })
         }
     }
 
@@ -158,6 +161,9 @@ struct CameraRawOpticsControls: View {
             TextField(title, value: Binding(get: { raw.optics[keyPath: key] }, set: { newValue in update { $0.cameraRaw.optics[keyPath: key] = newValue } }),
                       format: .number.precision(.fractionLength(0)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+                .arrowSteps(value: { raw.optics[keyPath: key] }, change: { stepped in
+                    update { $0.cameraRaw.optics[keyPath: key] = min(range.upperBound, max(range.lowerBound, stepped.rounded())) }
+                })
         }
     }
 

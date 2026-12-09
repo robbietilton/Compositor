@@ -76,6 +76,9 @@ struct CameraRawGeometryControls: View {
                                             set: { newValue in update { $0.cameraRaw.geometry[keyPath: key] = newValue } }),
                       format: .number.precision(.fractionLength(0)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+                .arrowSteps(value: { raw.geometry[keyPath: key] }, change: { stepped in
+                    update { $0.cameraRaw.geometry[keyPath: key] = min(range.upperBound, max(range.lowerBound, stepped.rounded())) }
+                })
         }
     }
 
@@ -135,6 +138,10 @@ struct CameraRawCalibrationControls: View {
                                             set: { newValue in update { $0.cameraRaw.calibration[keyPath: key] = newValue } }),
                       format: .number.precision(.fractionLength(0)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+                .arrowSteps(value: { raw.calibration[keyPath: key] }, change: { stepped in
+                    let range = CameraRawCalibrationSettings.toneRange
+                    update { $0.cameraRaw.calibration[keyPath: key] = min(range.upperBound, max(range.lowerBound, stepped.rounded())) }
+                })
         }
     }
 

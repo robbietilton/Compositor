@@ -226,6 +226,7 @@ struct SelectionAmountSheet: View {
     let operation: EditorSession.SelectionAmountOperation
     @State private var input: String
     @FocusState private var focused: Bool
+    @State private var stepper = ArrowStepper()
 
     init(session: EditorSession, operation: EditorSession.SelectionAmountOperation) {
         self.session = session
@@ -254,6 +255,8 @@ struct SelectionAmountSheet: View {
                 TextField("Amount", text: $input)
                     .frame(width: 56).textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing).focused($focused)
+                    .arrowSteps(editing: focused, stepper: stepper, value: { Double(amount ?? 1) },
+                                change: { input = String(min(maximum, max(1, Int($0.rounded())))) })
                     .unitSuffix("px")
             }
             Text("Enter a whole number from 1 to \(maximum) px.")

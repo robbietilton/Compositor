@@ -81,12 +81,19 @@ struct GridSettingsSheet: View {
                 Text("Gridline every").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 1, value: $spacing, range: LayoutGrid.spacingRange)
                 TextField("Gridline every", value: $spacing, format: .number)
+                    .arrowSteps(value: { Double(spacing) }, change: {
+                        spacing = min(LayoutGrid.spacingRange.upperBound, max(LayoutGrid.spacingRange.lowerBound, Int($0.rounded())))
+                    })
                 Text("pixels").foregroundStyle(.secondary)
             }
             HStack {
                 Text("Subdivisions").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 0.2, value: $subdivisions, range: LayoutGrid.subdivisionRange)
                 TextField("Subdivisions", value: $subdivisions, format: .number)
+                    .arrowSteps(value: { Double(subdivisions) }, change: {
+                        subdivisions = min(LayoutGrid.subdivisionRange.upperBound,
+                                           max(LayoutGrid.subdivisionRange.lowerBound, Int($0.rounded())))
+                    })
             }
             Text(valid ? "A subdivision every \(Double(grid.step).formatted(.number.precision(.fractionLength(0...2)))) pixels."
                        : "Use gridlines every \(LayoutGrid.spacingRange.lowerBound)–\(LayoutGrid.spacingRange.upperBound.formatted()) pixels and \(LayoutGrid.subdivisionRange.lowerBound)–\(LayoutGrid.subdivisionRange.upperBound) subdivisions, no more than the pixels between gridlines.")

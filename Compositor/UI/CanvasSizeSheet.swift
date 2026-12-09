@@ -22,6 +22,11 @@ struct CanvasSizeSheet: View {
     private func dimension(_ widthAxis: Bool) -> Binding<Double> {
         Binding(get: { draft.displayed(widthAxis: widthAxis) }, set: { draft.set($0, widthAxis: widthAxis) })
     }
+    /// Up or Down in a side's field, kept within what dragging its label reaches.
+    private func stepDimension(_ widthAxis: Bool, to value: Double) {
+        let range = scrubRange(widthAxis)
+        dimension(widthAxis).wrappedValue = min(range.upperBound, max(range.lowerBound, value))
+    }
     private func scrubRange(_ widthAxis: Bool) -> ClosedRange<Double> {
         let original = Double(widthAxis ? draft.originalWidth : draft.originalHeight)
         let other = Double(widthAxis ? draft.originalHeight : draft.originalWidth)
@@ -78,11 +83,13 @@ struct CanvasSizeSheet: View {
                 Text("Width").frame(width: 60, alignment: .leading)
                     .scrubbable(sensitivity: scrubSensitivity(true), value: dimension(true), range: scrubRange(true), step: 1)
                 TextField("Width", value: dimension(true), format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { dimension(true).wrappedValue }, change: { stepDimension(true, to: $0) })
             }
             HStack {
                 Text("Height").frame(width: 60, alignment: .leading)
                     .scrubbable(sensitivity: scrubSensitivity(false), value: dimension(false), range: scrubRange(false), step: 1)
                 TextField("Height", value: dimension(false), format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { dimension(false).wrappedValue }, change: { stepDimension(false, to: $0) })
             }
             Toggle("Relative to current dimensions", isOn: $draft.relative)
             Toggle("Lock original aspect ratio", isOn: $draft.locked)

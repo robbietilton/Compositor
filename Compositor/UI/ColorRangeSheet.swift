@@ -29,6 +29,10 @@ struct ColorRangeSheet: View {
                 AppSlider(value: fuzziness, in: ColorRangeEdit.fuzzinessRange)
                 TextField("Fuzziness", value: fuzziness, format: .number.precision(.fractionLength(0)))
                     .frame(width: 48).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+                    .arrowSteps(value: { fuzziness.wrappedValue }, change: {
+                        fuzziness.wrappedValue = min(ColorRangeEdit.fuzzinessRange.upperBound,
+                                                     max(ColorRangeEdit.fuzzinessRange.lowerBound, $0.rounded()))
+                    })
             }
             .help("How far a color may be from the picked ones and still be selected")
             Toggle("Invert", isOn: Binding(get: { edit?.invert ?? false }, set: { edit?.invert = $0; session.updateColorRange() }))

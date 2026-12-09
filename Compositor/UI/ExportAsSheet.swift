@@ -453,6 +453,7 @@ struct ExportAsSheet: View {
     private func sizeField(_ value: Int, set: @escaping (Int) -> Void) -> some View {
         TextField("", value: Binding(get: { value }, set: set), format: .number.grouping(.never))
             .frame(width: 64).multilineTextAlignment(.trailing)
+            .arrowSteps(value: { Double(value) }, change: { set(max(1, Int($0.rounded()))) })
     }
     /// Both sides follow one, keeping the canvas's proportions, within the export limits.
     private func setWidth(_ value: Int) { setScale(Double(value) / Double(raster.image.width)) }
