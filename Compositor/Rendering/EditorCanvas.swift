@@ -115,6 +115,19 @@ final class CanvasView: NSView {
             || session.filterEdit?.samplesDefringe == true
             || session.filterEdit?.drawingCameraRawGeometryGuide == true
     }
+    /// Whether a click on the canvas places something of the open filter's (Volumetric Light's light, RGB Split's
+    /// center, Progressive Blur's line) rather than using the tool: the tool's cursor and brush
+    /// outline give way to a crosshair.
+    private var placingOnCanvas: Bool {
+        guard let edit = session.filterEdit else { return false }
+        switch edit.kind {
+        case .volumetricLight: return session.colorPicker == nil
+        case .rgbSplit: return edit.settings.rgbSplitRadial
+        case .progressiveBlur: return true
+        default: return false
+        }
+    }
+    private var displayedPlacing = false
     /// View point where a targeted-adjustment drag began.
     private var hueTargetStart: CGPoint?
     private var samplingColor = false
@@ -708,6 +721,14 @@ final class CanvasView: NSView {
             }
             // Color Range's panel appears, and takes the focus, a moment after it opens.
             if session.colorRange != nil { keepColorRangeCursor(); keepColorRangeCursor(after: 0.15) }
+        }
+        if displayedPlacing != placingOnCanvas {
+            displayedPlacing = placingOnCanvas
+            window?.invalidateCursorRects(for: self)
+            if session.document != nil, let window, !spaceHeld, !picking,
+               bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+                if placingOnCanvas { NSCursor.crosshair.set() } else { restoreToolCursor() }
+            }
         }
         if displayedCropRect != transformOverlay.cropViewRect {
             displayedCropRect = transformOverlay.cropViewRect
@@ -1594,6 +1615,7 @@ final class CanvasView: NSView {
     /// Puts the current tool's cursor back after picking, the way the cursor rects would on entering the canvas.
     private func restoreToolCursor() {
         if session.hueTargeting { NSCursor.resizeLeftRight.set() }
+        else if placingOnCanvas, !spaceHeld { NSCursor.crosshair.set() }
         else if session.tool.isSelectionTool, !spaceHeld { lassoCursor.set() }
         else if session.tool == .cloneStamp, session.cloneSource != nil, !optionHeld, !spaceHeld { Self.hiddenCursor.set() }
         else { toolCursor.set() }
@@ -1623,6 +1645,7 @@ final class CanvasView: NSView {
             return
         }
         if session.hueTargeting { addCursorRect(bounds, cursor: .resizeLeftRight); return }
+        if placingOnCanvas, !spaceHeld { addCursorRect(bounds, cursor: .crosshair); return }
         if session.tool.isSelectionTool, !spaceHeld { addCursorRect(bounds, cursor: lassoCursor); return }
         // Clone Stamp with a source: the brush circle, its preview and the source crosshair stand in
         // for the cursor. Holding Option to pick a new source brings the crosshair back.
@@ -1657,7 +1680,7 @@ final class CanvasView: NSView {
         hoverTrackingArea = area
     }
     private func updateBrushCursor() {
-        let shows = session.tool.isBrushTool && !spaceHeld && !picking && middlePanPoint == nil && middleZoom == nil
+        let shows = session.tool.isBrushTool && !spaceHeld && !picking && !placingOnCanvas && middlePanPoint == nil && middleZoom == nil
         let diameter = session.brushStroke?.settings.diameter ?? session.brushSettings.diameter
         // Clone Stamp also marks where it is copying from and, between strokes, previews inside
         // the circle what a click would stamp there.
@@ -1804,6 +1827,7 @@ final class CanvasView: NSView {
         guard session.document != nil else { return }
         if spaceHeld, dragCursor == nil { NSCursor.openHand.set() }
         else if picking { pickCursor.set() }
+        else if placingOnCanvas { NSCursor.crosshair.set() }
         else if session.tool.isSelectionTool, !spaceHeld { lassoCursor.set() }
         // Cursor-update events carry no modifier flags (AppKit sends one after every key change), so read
         // the keys as they are now; the event's flags would undo Option's duplicate cursor straight away.
@@ -1812,6 +1836,7 @@ final class CanvasView: NSView {
     }
     private func updateTransformCursor(at point: CGPoint, flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
         guard session.document != nil else { return }
+        if placingOnCanvas, !spaceHeld { NSCursor.crosshair.set(); return }
         transformCursor(at: point, flags: flags).set()
     }
 
