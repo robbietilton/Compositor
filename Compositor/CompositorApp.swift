@@ -43,6 +43,19 @@ struct CompositorApp: App {
                             }
                         }
                             .configuredKeyboardShortcut("z", modifiers: [.command, .shift])
+                    } else if session.filterEdit != nil {
+                        // A filter's panel has its own undo, of its settings, apart from the document's. A field being
+                        // typed in gives up its typing first, so it shows the settings undone.
+                        Button("Undo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.undoFilterChange()
+                        }
+                            .configuredKeyboardShortcut("z").disabled(!session.canUndoFilterChange)
+                        Button("Redo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.redoFilterChange()
+                        }
+                            .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoFilterChange)
                     } else {
                         // A Save or Open panel's name field undoes its own typing (see `isEditingText`).
                         Button(session.history.canUndo ? "Undo \(session.history.undoName)" : "Undo") {
