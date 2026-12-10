@@ -3,17 +3,18 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.9.2</title>
-      <pubDate>Sun, 06 Dec 2026 23:46:39 +0000</pubDate>
-      <sparkle:version>88</sparkle:version>
-      <sparkle:shortVersionString>1.9.2</sparkle:shortVersionString>
+      <title>Version 1.9.3</title>
+      <pubDate>Thu, 10 Dec 2026 00:45:18 +0000</pubDate>
+      <sparkle:version>89</sparkle:version>
+      <sparkle:shortVersionString>1.9.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.2</link>
-      <changes><![CDATA[Smoother, faster Liquify and Smudge
-Fixed filter and adjustment previews on layers with effects
-Layer effect changes undo in one step
-Save prompt matches the tab's name]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.2/Compositor.dmg" sparkle:edSignature="ex97j8g2VWjiYA5PggB+xLe/oc95uG/EaW4+EvVYmc61+g/zz5844D3GOEA/HJ3dMeEUsf18i34G5yo+rd+oDQ==" length="9380290" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.3</link>
+      <changes><![CDATA[Arrow keys adjust numbers in every panel
+Filter values step in whole numbers
+Undo and redo inside filter and Hue/Saturation panels
+Crosshair when placing a filter's light or center on the canvas
+Fixed a stray line when letting go of a Shift brush stroke]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.3/Compositor.dmg" sparkle:edSignature="uc7O+JhzFka/uNotr+jbSRht7hJiRacOgtdXsodjfFeu+QovbuPJU8p4dmq9+Vpixj85D6v9x2PJnW0L/OU5Cw==" length="9412220" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
