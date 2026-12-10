@@ -1967,7 +1967,8 @@ final class CanvasView: NSView {
             return
         }
         // With the color picker open, a click samples the light's color (below) rather than moving the light.
-        if session.filterEdit?.kind == .volumetricLight, session.colorPicker == nil, !spaceHeld, let document = session.document {
+        if session.filterEdit?.kind == .volumetricLight || session.filterEdit?.kind == .volumetricBeam, session.colorPicker == nil, !spaceHeld,
+           let document = session.document {
             session.moveVolumetricLight(to: session.viewport.documentPoint(from: point, documentSize: document.size))
             volumetricDrag = true
             synchronizeDisplay()

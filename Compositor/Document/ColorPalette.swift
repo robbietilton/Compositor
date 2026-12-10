@@ -132,6 +132,8 @@ extension EditorSession {
                 setRimLightColor(commit ? colorPicker.color : colorPicker.original, index: index)
             case .volumetricLight:
                 setVolumetricLightColor(commit ? colorPicker.color : colorPicker.original)
+            case .volumetricBeam:
+                setVolumetricBeamTint(commit ? colorPicker.color : colorPicker.original)
             case .dither(let light):
                 setDitherColor(commit ? colorPicker.color : colorPicker.original, light: light)
             case .dialog:
@@ -255,6 +257,23 @@ extension EditorSession {
         guard settings != edit.settings else { return }
         updateFilter(settings, preview: edit.preview)
     }
+    /// Opens the app's color picker on Volumetric Beam's tint.
+    func openVolumetricBeamTintPicker() {
+        guard canEditPalette, colorPicker == nil, let edit = filterEdit, edit.kind == .volumetricBeam, !edit.committing else { return }
+        let value = edit.settings.volumetricBeam.tint
+        colorPicker = ColorPickerState(target: .volumetricBeam, original: PaletteColor(red: value.red, green: value.green, blue: value.blue))
+    }
+    func previewVolumetricBeamTint() {
+        guard let colorPicker, case .volumetricBeam = colorPicker.target else { return }
+        setVolumetricBeamTint(colorPicker.color)
+    }
+    private func setVolumetricBeamTint(_ color: PaletteColor) {
+        guard let edit = filterEdit, edit.kind == .volumetricBeam, !edit.committing else { return }
+        var settings = edit.settings
+        settings.volumetricBeam.tint = AdjustmentColor(color)
+        guard settings != edit.settings else { return }
+        updateFilter(settings, preview: edit.preview)
+    }
     func previewVignetteColor() {
         guard let colorPicker, case .vignette = colorPicker.target else { return }
         setVignetteColor(colorPicker.color)
@@ -321,6 +340,8 @@ enum ColorPickerTarget: Equatable {
     case rimLight(index: Int)
     /// Volumetric Light's light.
     case volumetricLight
+    /// Volumetric Beam's tint.
+    case volumetricBeam
     /// Dither's Two Colors: the dark one or the light one.
     case dither(light: Bool)
     case text(draftID: UUID?)
@@ -341,6 +362,7 @@ enum ColorPickerTarget: Equatable {
         case .vignette: return "Color Picker (Vignette Color)"
         case .rimLight(let index): return "Color Picker (Light \(index + 1))"
         case .volumetricLight: return "Color Picker (Light Color)"
+        case .volumetricBeam: return "Color Picker (Beam Tint)"
         case .dither(let light): return light ? "Color Picker (Light Color)" : "Color Picker (Dark Color)"
         case .dialog(let title): return "Color Picker (\(title))"
         }

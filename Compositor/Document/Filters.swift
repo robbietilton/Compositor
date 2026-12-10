@@ -19,6 +19,7 @@ nonisolated enum FilterKind: String, CaseIterable, Sendable {
     case lensEffects = "Lens Effects"
     case tonalContrast = "Tonal Contrast"
     case volumetricLight = "Volumetric Light"
+    case volumetricBeam = "Volumetric Beam"
     case rimLight = "Rim Light"
     case lensCorrection = "Lens Correction"
     case cameraRaw = "Camera Raw Filter"
@@ -37,7 +38,7 @@ nonisolated enum FilterKind: String, CaseIterable, Sendable {
     /// 16-bit pixels, rather than three times through `DeepLayer.run`.
     var runsAtSixteenBits: Bool {
         self == .gaussianBlur || self == .motionBlur || self == .progressiveBlur || self == .bloomGlow || self == .lensEffects
-            || self == .sharpen || self == .rimLight || self == .volumetricLight
+            || self == .sharpen || self == .rimLight || self == .volumetricLight || self == .volumetricBeam
     }
     /// Filters whose output channels each depend on all three input channels (Camera Raw's color, and the ones that work
     /// from brightness), which a 16-bit layer runs the slower, channel-by-channel way (`DeepLayer.run`).
@@ -139,6 +140,7 @@ nonisolated struct FilterSettings: Equatable, Sendable {
     var lens = LensEffectSettings()
     var rimLight = RimLightSettings()
     var volumetric = VolumetricLightSettings()
+    var volumetricBeam = VolumetricBeamSettings.remembered
     var curves = CurvesSettings()
     var exposure = ExposureSettings()
     var gradientMap = GradientMapSettings()
@@ -201,6 +203,7 @@ nonisolated struct FilterSettings: Equatable, Sendable {
         result.lens = lens.normalized
         result.rimLight = rimLight.normalized
         result.volumetric = volumetric.normalized
+        result.volumetricBeam = volumetricBeam.normalized
         result.cameraRaw = cameraRaw.normalized
         return result
     }
@@ -232,6 +235,8 @@ nonisolated struct FilterJob: @unchecked Sendable {
     var canvasSides: LayerSides = []
     /// Canvas-space origin used by live adjustment layers so partial redraws keep one noise field.
     var noiseOrigin: CGPoint = .zero
+    /// Volumetric Beam: false for a preview that isn't at full quality, which traces Diffusion along one path a step.
+    var fullQuality = true
     /// A 16-bit layer's pixels, for a filter that works in Core Image (`FilterKind.runsAtSixteenBits`): rendered at 16 bits.
     var sixteenBit = false
     /// Camera Raw's Option-drag clipping view. Preview only; committing leaves this nil.
@@ -391,6 +396,16 @@ nonisolated enum PixelFilter {
                 ?? VolumetricLighting.brightestPoint(in: job.image)
             image = try render(VolumetricLighting.apply(to: CIImage(cgImage: job.image), source: job.image, settings: settings.volumetric,
                                                         light: CGPoint(x: pixel.x, y: Double(height) - pixel.y)), job: job)
+        case .volumetricBeam:
+            // The light and the canvas, from the document into this image's pixels (rows top-down).
+            let toPixels = job.mapping.inverted()
+            let frame = (job.canvas ?? extent.applying(job.mapping)).applying(toPixels)
+            var beam = settings.volumetricBeam
+            if !job.fullQuality { beam.paths = 1; beam.lightSamples = 1 }
+            // The image's pixels to each of the document's: fewer for a smaller preview.
+            let scale = 1 / sqrt(max(1e-12, abs(job.mapping.a * job.mapping.d - job.mapping.b * job.mapping.c)))
+            image = try render(beam.apply(to: edges, center: CGPoint(x: frame.midX, y: frame.midY),
+                                          scale: scale), job: job)
         case .motionBlur:
             // Core Image's y axis points up, so its counterclockwise angle matches Photoshop's.
             let streaked = extending(edges, past: job.canvasSides, of: extent).applyingFilter("CIMotionBlur", parameters: [
@@ -564,6 +579,14 @@ final class FilterEdit {
     private(set) var canvasSides: LayerSides = []
     var settings: FilterSettings
     var preview = true
+    /// Volumetric Beam's preview at full size, with Diffusion traced along every path, as OK makes it. Off, it's made
+    /// on a copy no larger than `beamPreviewLimit`, along one path a step.
+    private(set) var fullQualityPreview = false
+    /// The mouse is down and dragging, placing the light or moving a slider: the preview drops to its rough quality,
+    /// even with Full Quality Preview on, so it keeps up, and goes back to full quality on release.
+    private(set) var interacting = false
+    /// Whether the preview is made as OK makes it, just now.
+    var previewsFullQuality: Bool { fullQualityPreview && !interacting }
     var committing = false
     var previewError: String?
     var preparing = false
@@ -645,6 +668,8 @@ final class FilterEdit {
     @ObservationIgnored var waitsForDepth = false
     /// Previews render from a copy no larger than this on its longest side.
     static let previewLimit: CGFloat = 2048
+    /// Volumetric Beam's previews are smaller: every pixel gathers light from all over the layer, and the beams are soft.
+    static let beamPreviewLimit: CGFloat = 640
 
     /// `growingTo`: a document area the layer's grid should cover (Content-Aware Fill's selection on the canvas).
     /// A blur grows the grid by its own reach instead, and again if its amount is raised.
@@ -661,7 +686,8 @@ final class FilterEdit {
         previewMapping = ready.previewMapping
         hdrPreviewSource = try Self.hdrPreview(of: asset, inside: nil, grid: nil, size: ready.previewSource)
         // A rotated layer's sides don't run along the canvas's, so it has none at its edge.
-        if let canvas, kind == .gaussianBlur || kind == .motionBlur || kind == .progressiveBlur, layer.transform.rotation == 0 {
+        if let canvas, kind == .gaussianBlur || kind == .motionBlur || kind == .progressiveBlur || kind == .volumetricBeam,
+           layer.transform.rotation == 0 {
             let inPixels = CGRect(origin: .zero, size: canvas).applying(ready.mapping.inverted())
             let width = CGFloat(asset.image.width), height = CGFloat(asset.image.height)
             if inPixels.minX >= -0.5 { canvasSides.insert(.left) }
@@ -691,8 +717,18 @@ final class FilterEdit {
 
     /// Pads the layer out so the blur has somewhere to spread; only ever grows, so easing the amount back off
     /// doesn't rebuild anything.
-    func growForBlur() throws {
-        let margin = Self.blurMargin(kind, settings)
+    func growForBlur() throws { try grow(by: Self.blurMargin(kind, settings)) }
+
+    /// Volumetric Beam's room: the whole canvas, as the beams fanning out toward the viewer may reach anywhere on it.
+    /// A layer too small for that grid (one scaled up a long way) gets a quarter of its longer side on each side instead.
+    func growForBeams(canvas: CGRect) throws {
+        let toPixels = BrushRaster.pixelToDocument(transform, width: original.image.width, height: original.image.height).inverted()
+        do { try grow(to: canvas.applying(toPixels).integral) } catch {
+            try grow(by: CGFloat(max(original.image.width, original.image.height)) / 4)
+        }
+    }
+
+    private func grow(by margin: CGFloat) throws {
         guard margin > grownMargin else { return }
         let bounds = CGRect(x: 0, y: 0, width: original.image.width, height: original.image.height)
         let room = margin.rounded(.up)
@@ -733,13 +769,14 @@ final class FilterEdit {
 
     /// What the filter and its preview read: the full-size grid, and a copy no larger than `previewLimit` for
     /// everything but the filters that must be made at full size.
-    private static func prepared(kind: FilterKind, from source: CGImage, placed: LayerTransform) throws
+    private static func prepared(kind: FilterKind, from source: CGImage, placed: LayerTransform, fullQuality: Bool = false) throws
         -> (mapping: CGAffineTransform, previewSource: CGImage, previewScale: CGFloat, previewMapping: CGAffineTransform) {
         let mapping = BrushRaster.pixelToDocument(placed, width: source.width, height: source.height)
         // Camera Raw keeps native detail throughout slider drags. Noise, grain, dither and scanlines also need
         // full-size pixels: made on a smaller copy they would look coarser once enlarged.
+        let limit = kind == .volumetricBeam ? beamPreviewLimit : previewLimit
         let factor = [.cameraRaw, .addNoise, .grain, .dither, .scanlines, .contentAwareFill, .removeBackground].contains(kind)
-            ? 1 : min(1, previewLimit / CGFloat(max(source.width, source.height)))
+            || (kind == .volumetricBeam && fullQuality) ? 1 : min(1, limit / CGFloat(max(source.width, source.height)))
         guard factor < 1 else { return (mapping, source, 1, mapping) }
         let w = max(1, Int(CGFloat(source.width) * factor)), h = max(1, Int(CGFloat(source.height) * factor))
         let context = try BrushRaster.context(width: w, height: h, mask: false)
@@ -748,8 +785,22 @@ final class FilterEdit {
         return (mapping, small, CGFloat(w) / CGFloat(source.width),
                 BrushRaster.pixelToDocument(placed, width: w, height: h))
     }
+    /// Volumetric Beam's Full Quality Preview: the preview's source made again at the size it needs.
+    func setFullQualityPreview(_ on: Bool) throws {
+        guard on != fullQualityPreview else { return }
+        let was = previewsFullQuality
+        fullQualityPreview = on
+        if previewsFullQuality != was { try prepare(from: grownImage ?? original.image, placed: grownTransform ?? transform) }
+    }
+    /// Volumetric Beam's drags: see `interacting`.
+    func setInteracting(_ on: Bool) throws {
+        guard on != interacting else { return }
+        let was = previewsFullQuality
+        interacting = on
+        if previewsFullQuality != was { try prepare(from: grownImage ?? original.image, placed: grownTransform ?? transform) }
+    }
     private func prepare(from source: CGImage, placed: LayerTransform) throws {
-        let ready = try Self.prepared(kind: kind, from: source, placed: placed)
+        let ready = try Self.prepared(kind: kind, from: source, placed: placed, fullQuality: previewsFullQuality)
         mapping = ready.mapping
         previewSource = ready.previewSource
         previewScale = ready.previewScale
@@ -790,6 +841,7 @@ final class FilterEdit {
                             mapping: previewMapping, seed: seed)
         job.canvas = canvas
         job.canvasSides = canvasSides
+        job.fullQuality = kind != .volumetricBeam || previewsFullQuality
         job.cameraRawClipping = cameraRawClipping
         job.showsShadowClipping = showsShadowClipping
         job.showsHighlightClipping = showsHighlightClipping
@@ -863,7 +915,9 @@ extension EditorSession {
                 : fillsCanvas ? canvas : nil
             let edit = try FilterEdit(kind: kind, layer: layer, selection: selection?.clip(canvas: document.size), settings: settings,
                                       growingTo: area, canvas: document.size)
-            if fillsCanvas { edit.canvas = canvas }
+            if fillsCanvas || kind == .volumetricBeam { edit.canvas = canvas }
+            // Volumetric Beam's beams reach past the layer, toward the viewer, so it's given the canvas to spread over.
+            if kind == .volumetricBeam { try edit.growForBeams(canvas: canvas) }
             edit.startedEmpty = startedEmpty
             edit.repeating = repeating
             filterEdit = edit
@@ -925,8 +979,9 @@ extension EditorSession {
         updateFilter(settings, preview: edit.preview)
     }
 
-    /// Volumetric Light's light, clicked or dragged on the canvas (document coordinates).
+    /// Volumetric Light's light, or Volumetric Beam's, clicked or dragged on the canvas (document coordinates).
     func moveVolumetricLight(to point: CGPoint) {
+        if filterEdit?.kind == .volumetricBeam { moveVolumetricBeamLight(to: point); return }
         guard let edit = filterEdit, edit.kind == .volumetricLight, !edit.committing else { return }
         var settings = edit.settings
         settings.volumetric.center = point
@@ -1027,6 +1082,7 @@ extension EditorSession {
         if case .vignette = colorPicker?.target { closeColorPicker(commit: false) }
         if case .rimLight = colorPicker?.target { closeColorPicker(commit: false) }
         if case .volumetricLight = colorPicker?.target { closeColorPicker(commit: false) }
+        if case .volumetricBeam = colorPicker?.target { closeColorPicker(commit: false) }
         if case .dither = colorPicker?.target { closeColorPicker(commit: false) }
         if finishAdjustmentEditing(commit: false) { return }
         guard let edit = filterEdit, !edit.committing else { return }
@@ -1043,6 +1099,7 @@ extension EditorSession {
         if case .vignette = colorPicker?.target { closeColorPicker(commit: true) }
         if case .rimLight = colorPicker?.target { closeColorPicker(commit: true) }
         if case .dither = colorPicker?.target { closeColorPicker(commit: true) }
+        if case .volumetricBeam = colorPicker?.target { closeColorPicker(commit: true) }
         if finishAdjustmentEditing(commit: true) { return }
         guard let edit = filterEdit, !edit.committing else { return }
         if edit.kind.isAutomatic {
@@ -1063,6 +1120,7 @@ extension EditorSession {
             || (edit.kind == .lensEffects && edit.settings.lens.isIdentity)
             || (edit.kind == .rimLight && edit.settings.rimLight.isIdentity)
             || (edit.kind == .volumetricLight && edit.settings.volumetric.isIdentity)
+            || (edit.kind == .volumetricBeam && edit.settings.volumetricBeam.isIdentity)
             || (edit.kind == .tonalContrast && (edit.settings.tonalAmount == 0 ||
                 (edit.settings.tonalShadows == 0 && edit.settings.tonalMidtones == 0 && edit.settings.tonalHighlights == 0)))
             || (edit.kind == .exposure && edit.settings.exposure == ExposureSettings())
@@ -1071,6 +1129,9 @@ extension EditorSession {
         edit.committing = true
         edit.previewTask?.cancel()
         if edit.kind != .cameraRaw { filterSettings = edit.settings }
+        // Volumetric Beam's are kept for next time, in a later use of the app too, once they're applied: Cancel leaves the
+        // last ones applied.
+        if edit.kind == .volumetricBeam { edit.settings.volumetricBeam.remember() }
         if edit.kind.repeatsAsLastFilter { lastFilter = edit.kind }
         isProjectBusy = true
         // The preview stays up until the result is on the layer, so the canvas never flashes the original.
@@ -1097,6 +1158,7 @@ extension EditorSession {
         do {
             let grown = keepsOutline ? nil : edit.grownTransform
             let spreads = edit.kind == .gaussianBlur || edit.kind == .motionBlur || edit.kind == .progressiveBlur || edit.kind == .bloomGlow
+                || edit.kind == .volumetricBeam
             // A 16-bit layer runs the filter on its 16-bit pixels, padded as the 8-bit ones were (`DeepLayer.run`).
             // These work on the 8-bit pixels instead, and the layer is made 16-bit again after (`keepLayerDepths`):
             // Content-Aware Fill makes new pixels from scratch; Dither's result is a few levels by design (three runs read
