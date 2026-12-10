@@ -161,6 +161,8 @@ struct SliderTrackView: View {
         }
         .frame(minWidth: 40, maxWidth: .infinity)
         .frame(height: 22)
+        // Its own arrow, so a cursor left behind by something else (a label's left-right scrub cursor) doesn't stay.
+        .pointerStyle(.default)
         .opacity(isEnabled ? 1 : 0.45)
         .accessibilityElement()
     }

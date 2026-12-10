@@ -69,4 +69,55 @@ import Testing
         #expect(!session.canUndoFilterChange)
         session.cancelFilter()
     }
+
+    /// Hue/Saturation's panel has the same undo; picking which colors the sliders edit isn't a step.
+    @Test func hueSaturationUndoesItsOwnSettings() throws {
+        let session = try session()
+        let documentUndo = session.history.canUndo
+        session.beginHueSaturation()
+        let edit = try #require(session.hueSaturation)
+        var settings = edit.settings
+        settings.range = .reds
+        session.updateHueSaturation(settings, preview: true)
+        #expect(!session.canUndoHueSaturationChange, "choosing the colors isn't a step")
+        settings.hue = 30
+        session.updateHueSaturation(settings, preview: true)
+        settings.range = .master
+        settings.hue = -40
+        session.updateHueSaturation(settings, preview: true)
+        session.undoHueSaturationChange()
+        #expect(edit.settings.range == .reds)
+        #expect(edit.settings.hue == 30)
+        session.undoHueSaturationChange()
+        #expect(edit.settings.hue == 0)
+        #expect(!session.canUndoHueSaturationChange)
+        session.redoHueSaturationChange()
+        #expect(edit.settings.hue == 30)
+        #expect(session.history.canUndo == documentUndo, "the document's history is untouched")
+        session.cancelHueSaturation()
+        session.beginHueSaturation()
+        #expect(!session.canUndoHueSaturationChange, "a new panel starts with nothing to undo")
+        session.cancelHueSaturation()
+    }
+
+    /// Undoing back to no change while the last change's preview is still rendering: that render mustn't come back.
+    /// A big layer, so the render is still going when Undo comes.
+    @Test func hueSaturationUndoToNothingClearsTheRenderingPreview() async throws {
+        let session = EditorSession()
+        session.createDocument(width: 4000, height: 4000)
+        let context = try BrushRaster.context(width: 4000, height: 4000, mask: false)
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 4000, height: 4000))
+        let image = try #require(context.makeImage())
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Red"))
+        session.beginHueSaturation()
+        let edit = try #require(session.hueSaturation)
+        session.updateHueSaturation(HueSaturationSettings(hue: 20), preview: true)
+        try await Task.sleep(for: .milliseconds(10))
+        session.undoHueSaturationChange()
+        #expect(edit.settings.isIdentity)
+        while session.hueSaturationTask != nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(edit.previewImage(for: edit.layerID) == nil, "the canvas shows the layer as it is")
+        session.cancelHueSaturation()
+    }
 }

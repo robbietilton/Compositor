@@ -56,6 +56,18 @@ struct CompositorApp: App {
                             session.redoFilterChange()
                         }
                             .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoFilterChange)
+                    } else if session.hueSaturation != nil {
+                        // Hue/Saturation's panel undoes its own settings too.
+                        Button("Undo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.undoHueSaturationChange()
+                        }
+                            .configuredKeyboardShortcut("z").disabled(!session.canUndoHueSaturationChange)
+                        Button("Redo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.redoHueSaturationChange()
+                        }
+                            .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoHueSaturationChange)
                     } else {
                         // A Save or Open panel's name field undoes its own typing (see `isEditingText`).
                         Button(session.history.canUndo ? "Undo \(session.history.undoName)" : "Undo") {
