@@ -2162,25 +2162,8 @@ final class CanvasView: NSView {
         brushPointer = point
         updateBrushCursor()
         if session.brushStroke != nil || session.warpStroke != nil, !session.isProjectBusy, let document = session.document {
-            var pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
-            // Shift keeps the stroke straight, horizontal or vertical, from wherever it was pressed; letting go carries
-            // on freehand. The axis is settled by the first few pixels of movement, so it doesn't flip mid-line.
-            if event.modifierFlags.contains(.shift) {
-                let anchor = brushAxisAnchor ?? brushLastPixel ?? pixel
-                if brushAxisAnchor == nil { brushAxisAnchor = anchor; brushAxisHorizontal = nil }
-                if brushAxisHorizontal == nil, hypot(pixel.x - anchor.x, pixel.y - anchor.y) >= 3 {
-                    brushAxisHorizontal = abs(pixel.x - anchor.x) >= abs(pixel.y - anchor.y)
-                }
-                if let horizontal = brushAxisHorizontal {
-                    pixel = horizontal ? CGPoint(x: pixel.x, y: anchor.y) : CGPoint(x: anchor.x, y: pixel.y)
-                } else {
-                    pixel = anchor
-                }
-            } else {
-                brushAxisAnchor = nil
-                brushAxisHorizontal = nil
-            }
-            brushLastPixel = pixel
+            let pixel = brushPixel(session.viewport.documentPoint(from: point, documentSize: document.size),
+                                   shift: event.modifierFlags.contains(.shift))
             session.continueBrush(at: pixel, pressure: Self.penPressure(event))
             synchronizeDisplay()
             return
@@ -2299,6 +2282,34 @@ final class CanvasView: NSView {
         if session.tool.isBrushTool { updateBrushCursor() }
         window?.invalidateCursorRects(for: self)
     }
+    /// Where the brush goes for a pointer at `pixel`. Shift keeps the stroke straight, horizontal or vertical, from
+    /// wherever it was pressed; letting go carries on freehand. The axis is settled by the first few pixels of
+    /// movement, so it doesn't flip mid-line.
+    private func brushPixel(_ pixel: CGPoint, shift: Bool) -> CGPoint {
+        var pixel = pixel
+        if shift {
+            let anchor = brushAxisAnchor ?? brushLastPixel ?? pixel
+            if brushAxisAnchor == nil { brushAxisAnchor = anchor; brushAxisHorizontal = nil }
+            if brushAxisHorizontal == nil { brushAxisHorizontal = Self.brushAxis(from: anchor, to: pixel) }
+            pixel = Self.brushAxisLocked(pixel, anchor: anchor, horizontal: brushAxisHorizontal)
+        } else {
+            brushAxisAnchor = nil
+            brushAxisHorizontal = nil
+        }
+        brushLastPixel = pixel
+        return pixel
+    }
+    /// Which way a Shift stroke from `anchor` runs once the pointer at `pixel` has gone far enough to tell: across
+    /// (true) or down (false), or nil while it's within 3 pixels.
+    static func brushAxis(from anchor: CGPoint, to pixel: CGPoint) -> Bool? {
+        guard hypot(pixel.x - anchor.x, pixel.y - anchor.y) >= 3 else { return nil }
+        return abs(pixel.x - anchor.x) >= abs(pixel.y - anchor.y)
+    }
+    /// `pixel` kept on the Shift line through `anchor`: on its row or column, or the anchor itself while the axis is unsettled.
+    static func brushAxisLocked(_ pixel: CGPoint, anchor: CGPoint, horizontal: Bool?) -> CGPoint {
+        guard let horizontal else { return anchor }
+        return horizontal ? CGPoint(x: pixel.x, y: anchor.y) : CGPoint(x: anchor.x, y: pixel.y)
+    }
     override func mouseUp(with event: NSEvent) {
         if rgbSplitDrag || volumetricDrag {
             rgbSplitDrag = false
@@ -2342,8 +2353,11 @@ final class CanvasView: NSView {
             return
         }
         if session.brushStroke != nil || session.warpStroke != nil, !session.isProjectBusy {
+            // The last point is kept on the Shift line too, or letting go would draw a stray segment out to the pointer.
             if let document = session.document {
-                session.continueBrush(at: session.viewport.documentPoint(from: convert(event.locationInWindow, from: nil), documentSize: document.size))
+                session.continueBrush(at: brushPixel(session.viewport.documentPoint(from: convert(event.locationInWindow, from: nil),
+                                                                                    documentSize: document.size),
+                                                     shift: event.modifierFlags.contains(.shift)))
             }
             session.finishBrushImmediately()
             synchronizeDisplay()
