@@ -469,6 +469,7 @@ final class CanvasView: NSView {
         return (mode, NSCursor(image: image, hotSpot: hotSpot))
     })
     private var displayedCropRect: CGRect?
+    private var displayedCropCorners: [CGRect] = []
     private var displayedTransformGeometry: TransformOverlayGeometry?
     private var hoverTrackingArea: NSTrackingArea?
     /// The rotate pointer: a curved double arrow wrapped around the corner it's beside, turned to face out from the
@@ -731,7 +732,10 @@ final class CanvasView: NSView {
                 if placingOnCanvas { NSCursor.crosshair.set() } else { restoreToolCursor() }
             }
         }
-        if displayedCropRect != transformOverlay.cropViewRect {
+        // A perspective corner can move without changing the frame's bounds.
+        let corners = transformOverlay.cropCornerRegions
+        if displayedCropRect != transformOverlay.cropViewRect || displayedCropCorners != corners {
+            displayedCropCorners = corners
             displayedCropRect = transformOverlay.cropViewRect
             window?.invalidateCursorRects(for: self)
         }
@@ -1656,6 +1660,13 @@ final class CanvasView: NSView {
         }
         addCursorRect(bounds, cursor: toolCursor)
         guard session.tool == .crop, !spaceHeld else { return }
+        if session.cropPerspective {
+            for region in transformOverlay.cropCornerRegions {
+                let rect = region.intersection(bounds)
+                if !rect.isEmpty && !rect.isNull { addCursorRect(rect, cursor: Self.distortCursor) }
+            }
+            return
+        }
         let positions: [NSCursor.FrameResizePosition] = [.topLeft, .top, .topRight, .right, .bottomRight, .bottom, .bottomLeft, .left]
         for region in transformOverlay.cropResizeRegions.reversed() {
             let rect = region.rect.intersection(bounds)
@@ -2857,15 +2868,26 @@ final class CanvasView: NSView {
         let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
         let rect = session.visibleCropRect ?? CGRect(origin: pixel, size: .zero)
         let mode: CropDrag.Mode
-        if let region = transformOverlay.cropResizeRegions.first(where: { $0.rect.contains(point) }) {
+        let corners = session.visibleCropCorners
+        if let corners {
+            // Perspective: a corner moves on its own, inside moves them all, and outside starts a new frame.
+            let shape = CGMutablePath()
+            shape.addLines(between: corners)
+            shape.closeSubpath()
+            if let index = transformOverlay.cropCornerRegions.firstIndex(where: { $0.contains(point) }) {
+                mode = .corner(index)
+            } else if shape.contains(pixel) { mode = .move }
+            else { mode = .create; session.cropRect = nil; session.cropCorners = nil }
+        } else if let region = transformOverlay.cropResizeRegions.first(where: { $0.rect.contains(point) }) {
             mode = .resize(region.index)
         } else if session.cropRect?.contains(pixel) == true,
                   rect != CGRect(origin: .zero, size: document.size) { mode = .move }
         else { mode = .create; session.cropRect = nil }
-        cropDrag = CropDrag(start: pixel, original: rect, mode: mode)
+        cropDrag = CropDrag(start: pixel, original: rect, mode: mode, corners: corners)
         let targets = session.cropSnapTargets()
         cropSnap = CropSnap(xs: targets.xs, ys: targets.ys, tolerance: Self.cropSnapDistance / max(session.viewport.pointsPerPixel, 0.0001))
-        dragCursor = .current
+        if case .corner = mode { dragCursor = Self.distortCursor }
+        else { dragCursor = .current }
         cursorLockWindow = window
         cursorLockWindow?.disableCursorRects()
         dragCursor?.set()
@@ -2875,6 +2897,7 @@ final class CanvasView: NSView {
     /// fixed, and edges snap to nearby layer and canvas edges unless Control is held.
     private func dragCrop(_ drag: CropDrag, to point: CGPoint, flags: NSEvent.ModifierFlags, documentSize: CGSize) {
         let pixel = session.viewport.documentPoint(from: point, documentSize: documentSize)
+        if let corners = drag.updatedCorners(to: pixel) { return session.setCropCorners(corners) }
         let symmetric = flags.contains(.option)
         var next = drag.updated(to: pixel, ratio: session.cropRatio, symmetric: symmetric)
         if let cropSnap, session.snappingEnabled, !flags.contains(.control) {

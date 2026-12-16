@@ -324,6 +324,9 @@ final class EditorSession {
     var layerSearchText = ""
     var layerTypeFilter: Set<LayerType> = []
     var cropRect: CGRect?
+    /// Perspective is one of the Crop tool's mutually exclusive frame choices.
+    var cropPerspective: Bool { cropRatioChoice == "Perspective" }
+    var cropCorners: [CGPoint]?
     var cropRatioChoice = "Free"
     var cropError: String?
     @ObservationIgnored var meshCache: MeshCache?
