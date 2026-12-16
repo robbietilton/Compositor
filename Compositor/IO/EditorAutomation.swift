@@ -213,7 +213,7 @@ final class EditorAutomation {
         case "import_media":
             guard let input else { throw Failure("Attach a file to import.") }
             let before = Set(document.layers.map(\.id))
-            await session.importImages([input])
+            try await Self.importMedia(input, raw: args["raw"], into: session)
             let inserted = session.document?.layers.filter { !before.contains($0.id) } ?? []
             guard !inserted.isEmpty else { throw Failure(session.importError ?? "No layer was imported into this tab.") }
             return ["layers": inserted.map(layer)]
@@ -399,6 +399,52 @@ final class EditorAutomation {
         default: throw Failure("Unknown Compositor operation.")
         }
         return project(workspace.current)
+    }
+
+    static func importMedia(_ input: URL, raw: Any?, into session: EditorSession) async throws {
+        if let raw {
+            guard let fields = raw as? [String: Any] else { throw Failure("Expected an object for raw.") }
+            if let error = await session.importRaw(input, overrides: { try Self.rawSettings($0, with: fields) }) {
+                throw Failure(error)
+            }
+        } else {
+            await session.importImages([input])
+        }
+    }
+
+    static func rawSettings(_ asShot: RawDevelopSettings, with fields: [String: Any]) throws -> RawDevelopSettings {
+        var settings = asShot
+        for (key, value) in fields {
+            func number(_ range: ClosedRange<Double>) throws -> Float {
+                guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                      range.contains(n.doubleValue) else { throw Failure("Invalid raw.\(key). Expected a number in \(range).") }
+                return n.floatValue
+            }
+            func flag() throws -> Bool {
+                guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else {
+                    throw Failure("Invalid raw.\(key). Expected true or false.")
+                }
+                return n.boolValue
+            }
+            let unsupported = Failure("This RAW file does not support raw.\(key).")
+            switch key {
+            case "exposure": settings.exposure = try number(-3...3)
+            case "temperature": settings.temperature = try number(2000...12000)
+            case "tint": settings.tint = try number(-150...150)
+            case "boost": settings.boost = try number(0...1)
+            case "noise_reduction":
+                guard asShot.supportsNoiseReduction else { throw unsupported }
+                settings.noiseReduction = try number(0...1)
+            case "lens_correction":
+                guard asShot.supportsLensCorrection else { throw unsupported }
+                settings.lensCorrection = try flag()
+            case "highlight_recovery":
+                guard asShot.supportsHighlightRecovery else { throw unsupported }
+                settings.highlightRecovery = try flag()
+            default: throw Failure("Unknown field raw.\(key).")
+            }
+        }
+        return settings
     }
 
     private var busy: Failure { Failure("Finish the current editor operation and make sure a project is open.") }
