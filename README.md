@@ -6,6 +6,8 @@ The goal was to create a full-featured image editor that is completely free and 
 
 Because it’s open source, you can download the Xcode project and add, remove, or modify any feature to fit your workflow.
 
+![Compositor editing a photo, with its tools on the left and the Layers panel on the right](docs/images/compositor.webp)
+
 ## Installation
 
 ### Download
