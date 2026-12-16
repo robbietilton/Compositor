@@ -647,6 +647,7 @@ final class CanvasView: NSView {
         let textStyle: LayerTextStyle?
         let textTransform: LayerTransform?
         /// The mask shown by itself, which may be one the composite doesn't draw (disabled, or a folder's).
+        let mesh: WarpMesh?
         let maskAlone: ObjectIdentifier?
     }
 
@@ -681,7 +682,7 @@ final class CanvasView: NSView {
                 DisplayState.FolderMask(id: $0.id, maskID: $0.mask?.enabledImage.map { ObjectIdentifier($0) },
                                         transform: session.displayedTransform(for: $0))
             }, textStyle: session.textDraft?.style, textTransform: session.textDraft == nil ? nil : inlineTextEditor?.shownTransform,
-            maskAlone: session.maskAloneLayer?.mask.map { ObjectIdentifier($0.asset.image) })
+            mesh: session.transformEdit?.mesh, maskAlone: session.maskAloneLayer?.mask.map { ObjectIdentifier($0.asset.image) })
         var changed = false
         if displayedState != state {
             if let previous = displayedState, previous.documentID == state.documentID,
@@ -1846,6 +1847,10 @@ final class CanvasView: NSView {
         if let dragCursor { return dragCursor }
         guard !spaceHeld else { return .openHand }
         guard !session.isProjectBusy, !session.isImporting else { return .arrow }
+        if let mesh = session.transformEdit?.mesh {
+            guard let i = transformOverlay.meshHit(point) else { return .arrow }
+            return mesh.pins.contains(i) && !flags.contains(.option) ? .operationNotAllowed : Self.distortCursor
+        }
         let duplicate = flags.contains(.option)
         if let geometry = transformOverlay.geometry, let hit = geometry.hit(point) {
             switch hit {
@@ -2071,6 +2076,10 @@ final class CanvasView: NSView {
         } else if session.tool == .crop {
             beginCropDrag(at: point)
         } else if session.tool == .move {
+            if session.transformEdit?.mesh != nil {
+                beginTransformDrag(at: point, modifiers: event.modifierFlags)
+                return
+            }
             // Double-click live text to edit it, without switching to the Type tool first.
             if event.clickCount >= 2, beginLiveTextEdit(at: point) { return }
             if beginGuideDrag(at: point) { return }
@@ -2211,6 +2220,16 @@ final class CanvasView: NSView {
         if let drag = transformDrag, let document = session.document {
             dragCursor?.set()
             let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
+            if let warp = drag.meshDrag {
+                var delta = WarpMesh.Vector(pixel.x - drag.start.x, pixel.y - drag.start.y)
+                if event.modifierFlags.contains(.shift) {
+                    if abs(delta.x) > abs(delta.y) { delta.y = 0 } else { delta.x = 0 }
+                }
+                session.transformEdit?.mesh = warp.mesh.moved(warp.index, by: delta)
+                transformOverlay.needsDisplay = true
+                needsDisplay = true
+                return
+            }
             if duplicatesTransformOnDrag {
                 duplicatesTransformOnDrag = false
                 session.beginDuplicateTransform()
@@ -2904,6 +2923,19 @@ final class CanvasView: NSView {
     private func beginTransformDrag(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
         guard session.canEditLayers || session.transformEdit != nil, let document = session.document else { return }
         let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
+        if let edit = session.transformEdit, var mesh = edit.mesh {
+            guard let i = transformOverlay.meshHit(point) else { return }
+            if modifiers.contains(.option), i < 16 {
+                if !mesh.pins.insert(i).inserted { mesh.pins.remove(i) }
+                session.transformEdit?.mesh = mesh
+                transformOverlay.needsDisplay = true
+                return
+            }
+            guard !mesh.pins.contains(i) else { return }
+            transformDrag = TransformDrag(original: edit.draft, start: pixel, mode: .move, meshDrag: (mesh, i))
+            dragCursor = Self.distortCursor
+            return
+        }
         var mode = transformOverlay.geometry?.hit(point)
         if mode == nil, let target = transformPressLayer(at: pixel, flags: modifiers) {
             // Cmd-Shift-click adds the layer under the pointer to the selection (and takes it out again); Cmd-click

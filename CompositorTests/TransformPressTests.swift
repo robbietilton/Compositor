@@ -45,6 +45,26 @@ struct TransformPressTests {
 
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 0.5 && abs(a.y - b.y) < 0.5 }
 
+    @Test func warpDragsStayPendingAndOptionPinsInsteadOfDuplicating() throws {
+        let (session, view, window) = try makeCanvas()
+        session.beginWarp()
+        let transform = try #require(session.transformEdit?.draft)
+        let points = WarpMesh().controls(transform)
+        try drag(session, view, in: window, from: points[5], to: points[5], flags: .option)
+        #expect(session.transformEdit?.mesh?.pins == [5])
+        #expect(session.document?.layers.count == 1)
+        let end = CGPoint(x: 145, y: 75)
+        try drag(session, view, in: window, from: points[16], to: end)
+        let mesh = try #require(session.transformEdit?.mesh)
+        #expect(near(mesh.controls(transform)[16], end))
+        #expect(near(mesh.controls(transform)[5], points[5]))
+        #expect(session.transformEdit?.persistent == true)
+        try drag(session, view, in: window, from: points[5], to: points[5], flags: .option)
+        try drag(session, view, in: window, from: points[5], to: end)
+        let updated = try #require(session.transformEdit?.mesh)
+        #expect(near(updated.controls(transform)[5], end))
+    }
+
     @Test func draggingOutsideTheLayerMovesIt() throws {
         let (session, view, window) = try makeCanvas()
         try drag(session, view, in: window, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 40, y: 30), flags: .control)

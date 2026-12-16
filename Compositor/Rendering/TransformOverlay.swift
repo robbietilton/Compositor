@@ -81,7 +81,7 @@ final class TransformOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     var geometry: TransformOverlayGeometry? {
-        guard session.tool == .move, session.showsTransformControls || session.transformEdit?.persistent == true,
+        guard session.transformEdit?.mesh == nil, session.tool == .move, session.showsTransformControls || session.transformEdit?.persistent == true,
               let document = session.document else { return nil }
         // Several layers selected, or a folder: one box around them all.
         if session.transformEdit?.group != nil || (session.transformEdit == nil && session.transformsAsGroup) {
@@ -450,7 +450,61 @@ final class TransformOverlay: NSView {
         context.restoreGState()
     }
 
+    func meshHit(_ point: CGPoint) -> Int? {
+        guard let edit = session.transformEdit, let mesh = edit.mesh, let size = session.document?.size else { return nil }
+        let controls = mesh.controls(edit.draft)
+        func distance(_ i: Int) -> CGFloat {
+            let p = session.viewport.viewPoint(from: controls[i], documentSize: size)
+            return hypot(p.x - point.x, p.y - point.y)
+        }
+        guard let i = controls.indices.min(by: { distance($0) < distance($1) }), distance(i) <= 9 else { return nil }
+        return i
+    }
+
+    private func drawMesh(_ mesh: WarpMesh, transform: LayerTransform, size: CGSize, in context: CGContext) {
+        func view(_ p: CGPoint) -> CGPoint { session.viewport.viewPoint(from: p, documentSize: size) }
+        let controls = mesh.controls(transform).map(view)
+        let divisions = 48
+        let points = mesh.grid(transform, divisions: divisions).map(view)
+        let path = CGMutablePath()
+        for i in stride(from: 0, through: divisions, by: divisions / 3) {
+            path.addLines(between: (0...divisions).map { points[i * (divisions + 1) + $0] })
+            path.addLines(between: (0...divisions).map { points[$0 * (divisions + 1) + i] })
+        }
+        for (i, anchor) in WarpMesh.anchors.enumerated() {
+            path.move(to: controls[anchor])
+            path.addLine(to: controls[16 + i])
+        }
+        context.saveGState()
+        for (color, width) in [(NSColor.white.withAlphaComponent(0.75), 2.5), (NSColor.black.withAlphaComponent(0.8), 1.0)] {
+            context.addPath(path)
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(width)
+            context.strokePath()
+        }
+        for (i, point) in controls.enumerated() {
+            let radius: CGFloat = i >= 16 ? 3 : WarpMesh.corners.contains(i) ? 5 : 4
+            let rect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
+            let pinned = mesh.pins.contains(i)
+            context.setFillColor((pinned ? NSColor.systemOrange : i >= 16 ? NSColor.black : NSColor.white).cgColor)
+            context.setStrokeColor((i >= 16 ? NSColor.white : NSColor.black).cgColor)
+            if i >= 16 { context.addEllipse(in: rect) } else { context.addRect(rect) }
+            context.drawPath(using: .fillStroke)
+            if pinned {
+                context.move(to: rect.origin)
+                context.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+                context.strokePath()
+            }
+        }
+        context.restoreGState()
+    }
+
     private func drawTransformHandles() {
+        if let edit = session.transformEdit, let mesh = edit.mesh, let size = session.document?.size,
+           let context = NSGraphicsContext.current?.cgContext {
+            drawMesh(mesh, transform: edit.draft, size: size, in: context)
+            return
+        }
         guard let geometry, let context = NSGraphicsContext.current?.cgContext else { return }
         let path = CGMutablePath()
         path.move(to: geometry.handles[0])

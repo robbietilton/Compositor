@@ -326,7 +326,10 @@ final class EditorSession {
     var cropRect: CGRect?
     var cropRatioChoice = "Free"
     var cropError: String?
-    var transformEdit: TransformEdit?
+    @ObservationIgnored var meshCache: MeshCache?
+    var transformEdit: TransformEdit? {
+        didSet { if transformEdit?.mesh == nil { meshCache = nil } }
+    }
     @ObservationIgnored var distortPreviewCache: [UUID: DistortPreviewCache] = [:]
     @ObservationIgnored var distortEffectsCache: [UUID: DistortEffectsCache] = [:]
     /// Document positions a move has just snapped to, drawn as guides while it lasts.
@@ -702,6 +705,10 @@ final class EditorSession {
             else { mergeFloatingTransform(edit, floating) }
             return
         }
+        if let mesh = edit.mesh {
+            if mesh.changed { commitWarp(edit, mesh: mesh); return }
+            if activeLayer?.transform == edit.draft { return }
+        }
         if edit.mask { commitMaskTransform(edit); return }
         if let corners = edit.corners { commitDistort(edit, corners: corners); return }
         if let group = edit.group {
@@ -782,6 +789,7 @@ final class EditorSession {
         commitTransform()
     }
     func nudgeLayer(dx: CGFloat, dy: CGFloat) {
+        guard transformEdit?.mesh == nil else { return }
         let alreadyEditing = transformEdit != nil
         if !alreadyEditing { beginTransform(persistent: false) }
         guard var value = transformEdit?.draft else { return }

@@ -12,4 +12,8 @@ void pencil_tooth(uint8_t *tooth, int32_t width, int32_t height, int32_t originX
 // Graphite laid (`coverage`, as 1 - e^-density) shown through the grain: the alpha the Pencil paints with.
 void pencil_through_tooth(const uint8_t *coverage, size_t coverageStride, const uint8_t *tooth, uint8_t *out,
                           size_t outStride, int32_t width, int32_t height);
+#include <stdbool.h>
+typedef double MeshVertex __attribute__((ext_vector_type(4)));
+void mesh_raster(const void *source, int sw, int sh, void *target, int w, int h, const MeshVertex *grid, int divisions,
+                 int channels, bool deep, bool hdr, bool nearest);
 #endif
