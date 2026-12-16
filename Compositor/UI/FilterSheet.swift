@@ -150,6 +150,8 @@ struct FilterSheet: View {
                 ditherControls
             case .scanlines:
                 scanlinesControls
+            case .pixelate:
+                control("Cell Size", \.pixelSize, range: Pixelate.sizeRange, unit: "px", decimals: 0, logarithmic: true)
             case .vignette:
                 HStack(spacing: 10) {
                     Text("Color").frame(width: labelWidth, alignment: .leading)

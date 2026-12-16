@@ -13,6 +13,7 @@ nonisolated enum FilterKind: String, CaseIterable, Sendable {
     case addNoise = "Add Noise"
     case vignette = "Vignette"
     case bloomGlow = "Bloom / Glow"
+    case pixelate = "Pixelate"
     case dither = "Dither"
     case scanlines = "Scanlines"
     case rgbSplit = "RGB Split"
@@ -147,6 +148,8 @@ nonisolated struct FilterSettings: Equatable, Sendable {
     var colorBalance = ColorBalanceSettings()
     var dither = DitherSettings()
     var scanlines = ScanlinesSettings()
+    /// Pixelate: a block's side, in canvas pixels.
+    var pixelSize: Double = 16
     var cameraRaw = CameraRawSettings()
     /// Remove Background: Basic is the quick subject mask; Advanced refines it (see the three settings below).
     var backgroundQuality: BackgroundQuality = .basic
@@ -193,6 +196,7 @@ nonisolated struct FilterSettings: Equatable, Sendable {
         result.refineEdges = clamp(refineEdges, 0...40, 12)
         result.matteContrast = clamp(matteContrast, 0...100, 25)
         result.shiftEdge = clamp(shiftEdge, -10...10, 0)
+        result.pixelSize = clamp(pixelSize, Pixelate.sizeRange, 16)
         result.exposure = exposure.normalized
         result.gradientMap = gradientMap.normalized
         result.grain = grain.normalized
@@ -360,6 +364,11 @@ nonisolated enum PixelFilter {
         case .grain: image = try settings.grain.apply(job.image, unitsPerPixel: 1 / job.scale, seed: job.seed)
         case .dither: image = try settings.dither.apply(job.image)
         case .scanlines: image = try settings.scanlines.apply(job.image)
+        case .pixelate:
+            // The canvas's grid in this image's pixels: its corner, and a canvas pixel's width here.
+            let toPixels = job.mapping.inverted()
+            image = try Pixelate.apply(job.image, cell: settings.pixelSize * hypot(toPixels.a, toPixels.b),
+                                       origin: CGPoint.zero.applying(toPixels))
         case .removeBackground:
             image = try SubjectRemoval.run(job.image, settings: settings)
         case .contentAwareFill:
@@ -761,8 +770,9 @@ final class FilterEdit {
         -> (mapping: CGAffineTransform, previewSource: CGImage, previewScale: CGFloat, previewMapping: CGAffineTransform) {
         let mapping = BrushRaster.pixelToDocument(placed, width: source.width, height: source.height)
         // Camera Raw keeps native detail throughout slider drags. Noise, grain, dither and scanlines also need
-        // full-size pixels: made on a smaller copy they would look coarser once enlarged.
-        let factor = [.cameraRaw, .addNoise, .grain, .dither, .scanlines, .contentAwareFill, .removeBackground].contains(kind)
+        // full-size pixels: made on a smaller copy they would look coarser once enlarged. Pixelate's blocks would land
+        // a pixel or so off the ones OK makes.
+        let factor = [.cameraRaw, .addNoise, .grain, .dither, .scanlines, .pixelate, .contentAwareFill, .removeBackground].contains(kind)
             ? 1 : min(1, previewLimit / CGFloat(max(source.width, source.height)))
         guard factor < 1 else { return (mapping, source, 1, mapping) }
         let w = max(1, Int(CGFloat(source.width) * factor)), h = max(1, Int(CGFloat(source.height) * factor))
