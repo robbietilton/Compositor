@@ -3,6 +3,62 @@ import Testing
 @testable import Compositor
 
 @MainActor struct SmartEditTests {
+    /// A linear ramp is unchanged by averaging four neighbors. Its interior crosses
+    /// tile boundaries in both directions, with partial tiles at the right and bottom.
+    @Test func parallelHealingPreservesRampAcrossTiles() {
+        let width = 269, height = 207
+        var roles = [UInt8](repeating: 1, count: width * height)
+        var values = [Float](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let p = y * width + x
+                if x > 0 && y > 0 && x < width - 1 && y < height - 1 { roles[p] = 2 }
+                for c in 0..<4 { values[p * 4 + c] = Float(x + 2 * y + c) }
+            }
+        }
+        let expected = values
+        // Perturb the first pixel of each tile so the sweeps must propagate across seams.
+        for y in stride(from: 1, to: height - 1, by: 64) {
+            for x in stride(from: 1, to: width - 1, by: 64) {
+                for c in 0..<4 { values[(y * width + x) * 4 + c] += 24 }
+            }
+        }
+        // Start at the deepest level to test the sweeps alone, without a coarser initial guess.
+        heal_membrane(&values, roles, width, height, 16)
+        let error = values.indices.reduce(Float.zero) { max($0, abs(values[$1] - expected[$1])) }
+        #expect(error < 0.02)
+    }
+
+    /// Extend a sky with a vertical gradient. The selection overlaps the
+    /// photo by two pixels, as it would when covering the old crop line.
+    @Test func fillBlendsTransparentExtension() {
+        let width = 160, height = 112, edge = 44
+        var mask = [UInt8](repeating: 0, count: width * height)
+        var photo = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let p = y * width + x
+                if x < edge { mask[p] = 255 }
+                if x < edge - 2 { continue }
+                for c in 0..<3 { photo[4 * p + c] = UInt8(40 + y + c * 20 + x / 4) }
+                photo[4 * p + 3] = 255
+            }
+        }
+        for seed: UInt32 in [12345, 98765, 13579] {
+            var filled = photo
+            let status = patch_fill(&filled, width * 4, mask, width, Int32(width), Int32(height), seed)
+            #expect(status == 1)
+            var jump = 0
+            for y in 0..<height {
+                let seam = (y * width + edge) * 4, end = (y + 1) * width * 4
+                jump += abs(Int(filled[seam]) - Int(filled[seam - 4]))
+                #expect(filled[seam..<end] == photo[seam..<end])
+            }
+            #expect(jump <= height)
+            #expect(stride(from: 3, to: filled.count, by: 4).allSatisfy { filled[$0] == 255 })
+        }
+    }
+
     @Test func fillContinuesRepeatingTexture() async throws {
         let s = EditorSession(); s.createDocument(width: 80, height: 64)
         let ctx = try BrushRaster.context(width: 80, height: 64, mask: false)
