@@ -3,18 +3,18 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.9.3</title>
-      <pubDate>Thu, 10 Dec 2026 00:45:18 +0000</pubDate>
-      <sparkle:version>89</sparkle:version>
-      <sparkle:shortVersionString>1.9.3</sparkle:shortVersionString>
+      <title>Version 1.9.4</title>
+      <pubDate>Thu, 17 Dec 2026 00:51:45 +0000</pubDate>
+      <sparkle:version>90</sparkle:version>
+      <sparkle:shortVersionString>1.9.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.3</link>
-      <changes><![CDATA[Arrow keys adjust numbers in every panel
-Filter values step in whole numbers
-Undo and redo inside filter and Hue/Saturation panels
-Crosshair when placing a filter's light or center on the canvas
-Fixed a stray line when letting go of a Shift brush stroke]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.3/Compositor.dmg" sparkle:edSignature="uc7O+JhzFka/uNotr+jbSRht7hJiRacOgtdXsodjfFeu+QovbuPJU8p4dmq9+Vpixj85D6v9x2PJnW0L/OU5Cw==" length="9412220" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.4</link>
+      <changes><![CDATA[New Warp tool with mesh controls and pins
+New Perspective Crop mode
+New Pixelate filter
+Improved Content-Aware Fill with better results, sampling controls, and up to 8× faster background extensions
+Automated RAW imports via MCP]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.4/Compositor.dmg" sparkle:edSignature="yTVJlXqxAP0StSN8OQSq9DfNdYxMVKk8ABAGBeo1K11b+Rp8m3/j5hzzRLyCsS8KBOIjY+FXjSFsiyv9/YBWDQ==" length="9476781" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
