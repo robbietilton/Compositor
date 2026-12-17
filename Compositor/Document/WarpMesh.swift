@@ -4,22 +4,42 @@ import AppKit
 /// edges, and each intersection can move locally without disturbing the other nodes.
 nonisolated struct WarpMesh: Equatable {
     typealias Vector = SIMD2<Double>
+    enum DragTarget { case control(Int), surface(CGPoint) }
     static let corners = [0, 3, 12, 15]
     static let anchors = [0, 3, 12, 15, 0, 12, 3, 15]
     static let ends = [3, 0, 15, 12, 12, 0, 15, 3]
     private var nodes = Array(repeating: Vector.zero, count: 16)
     private var bends = Array(repeating: Vector.zero, count: 8)
+    private var surface = Array(repeating: Vector.zero, count: 4)
     var pins: Set<Int> = []
-    var changed: Bool { nodes.contains { $0 != .zero } || bends.contains { $0 != .zero } }
+    var changed: Bool { nodes.contains { $0 != .zero } || bends.contains { $0 != .zero } || surface.contains { $0 != .zero } }
 
-    /// A bilinear patch plus the deviations of its four cubic Bézier edges from their chords.
+    /// The corner patch, its four edge curves, and the smooth interior bend.
     private func base(_ u: Double, _ v: Double) -> Vector {
         func curve(_ i: Int, _ t: Double) -> Vector {
             (bends[i] * (1 - t) + bends[i + 1] * t) * (3 * t * (1 - t))
         }
-        let top = nodes[0] * (1 - u) + nodes[3] * u + curve(0, u)
-        let bottom = nodes[12] * (1 - u) + nodes[15] * u + curve(2, u)
-        return top * (1 - v) + bottom * v + curve(4, v) * (1 - u) + curve(6, v) * u
+        let top = nodes[0] * (1 - u) + nodes[3] * u
+        let bottom = nodes[12] * (1 - u) + nodes[15] * u
+        // A tangent bends its full edge, with cubic falloff toward the opposite edge.
+        func falloff(_ t: Double) -> Double { t * t * t }
+        let edges = top * (1 - v) + bottom * v
+            + curve(0, u) * falloff(1 - v) + curve(2, u) * falloff(v)
+            + curve(4, v) * falloff(1 - u) + curve(6, v) * falloff(u)
+        return edges + Self.surfaceOffset(surface, u, v)
+    }
+
+    /// The four interior control weights of a bicubic Bézier patch vanish on the perimeter.
+    private static func surfaceWeights(_ u: Double, _ v: Double) -> SIMD4<Double> {
+        let envelope = 9 * u * (1 - u) * v * (1 - v)
+        return SIMD4((1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v) * envelope
+    }
+
+    private static func surfaceOffset(_ offsets: [Vector], _ u: Double, _ v: Double) -> Vector {
+        let w = surfaceWeights(u, v)
+        let top = offsets[0] * w.x + offsets[1] * w.y
+        let bottom = offsets[2] * w.z + offsets[3] * w.w
+        return top + bottom
     }
 
     private func residuals() -> [Vector] {
@@ -55,19 +75,86 @@ nonisolated struct WarpMesh: Equatable {
         return points
     }
 
+    func moved(_ target: DragTarget, by delta: Vector) -> Self {
+        switch target {
+        case .control(let index): return moved(index, by: delta)
+        case .surface(let unit):
+            let u = unit.x, v = unit.y
+            let edges: [(bend: Int, along: Double, toward: Double, first: Int, second: Int)] = [
+                (0, u, 1 - v, 0, 1), (2, u, v, 2, 3), (4, v, 1 - u, 0, 2), (6, v, u, 1, 3)
+            ]
+            let shares = edges.map { Self.smooth(max(0, 2 * $0.toward - 1)) }
+            let edgeShare = shares.reduce(0, +)
+            let weights = Self.surfaceWeights(u, v)
+            // Follow the grab point through the interior and blend toward an edge bend near the perimeter.
+            let strength = max((weights * weights).sum(), 1.0 / 32)
+            var result = self
+            for i in result.surface.indices {
+                result.surface[i] += delta * (max(0, 1 - edgeShare) * weights[i] / strength)
+            }
+            for ((bend, along, toward, first, second), share) in zip(edges, shares) where share > 0 {
+                let curve = 3 * along * (1 - along)
+                // Move the two tangents and the adjacent interior controls together.
+                let profile = toward * toward * (toward + 6 * (1 - toward))
+                let weights = SIMD2(1 - along, along)
+                let gain = share / (max(1, edgeShare) * max(curve * profile * (weights * weights).sum(), 1.0 / 8))
+                let a = delta * (gain * weights.x), b = delta * (gain * weights.y)
+                result.bends[bend] += a
+                result.bends[bend + 1] += b
+                result.surface[first] += a * 2
+                result.surface[second] += b * 2
+            }
+            let local = residuals()
+            for i in nodes.indices where !Self.corners.contains(i) && !pins.contains(i) {
+                result.nodes[i] = result.base(Double(i % 4) / 3, Double(i / 4) / 3) + local[i]
+            }
+            return result
+        }
+    }
+
+    /// Find the undeformed coordinates under a point on the current surface.
+    func surfacePoint(at point: CGPoint, transform: LayerTransform) -> CGPoint? {
+        let divisions = 12, stride = divisions + 1
+        let points = grid(transform, divisions: divisions)
+        func hit(_ a: Int, _ b: Int, _ c: Int) -> CGPoint? {
+            let p = points[a], q = points[b], r = points[c]
+            let ab = Vector(q.x - p.x, q.y - p.y), ac = Vector(r.x - p.x, r.y - p.y)
+            let ap = Vector(point.x - p.x, point.y - p.y)
+            let area = ab.x * ac.y - ab.y * ac.x
+            guard abs(area) > 1e-9 else { return nil }
+            let v = (ap.x * ac.y - ap.y * ac.x) / area
+            let w = (ab.x * ap.y - ab.y * ap.x) / area
+            guard v >= 0, w >= 0, v + w <= 1 else { return nil }
+            let u = 1 - v - w
+            let column = Double(a % stride) * u + Double(b % stride) * v + Double(c % stride) * w
+            let row = Double(a / stride) * u + Double(b / stride) * v + Double(c / stride) * w
+            return CGPoint(x: min(1, max(0, column / Double(divisions))),
+                           y: min(1, max(0, row / Double(divisions))))
+        }
+        // Match the rasterizer's draw order when a folded mesh covers a point more than once.
+        for row in (0..<divisions).reversed() {
+            for column in (0..<divisions).reversed() {
+                let i = row * stride + column
+                if let unit = hit(i, i + stride + 1, i + stride) ?? hit(i, i + 1, i + stride + 1) { return unit }
+            }
+        }
+        return nil
+    }
+
+    private static func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
+
     /// Smoothstep gives local edits a zero slope at cell boundaries, preserving the
     /// tangents of the underlying patch. The overlay and raster sample this same surface.
     func grid(_ transform: LayerTransform, divisions: Int) -> [CGPoint] {
         let local = residuals()
-        func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
         var points: [CGPoint] = []
         points.reserveCapacity((divisions + 1) * (divisions + 1))
         for row in 0...divisions {
             let v = Double(row) / Double(divisions), y = min(2, Int(v * 3))
-            let t = smooth(v * 3 - Double(y))
+            let t = Self.smooth(v * 3 - Double(y))
             for column in 0...divisions {
                 let u = Double(column) / Double(divisions), x = min(2, Int(u * 3))
-                let s = smooth(u * 3 - Double(x)), i = y * 4 + x
+                let s = Self.smooth(u * 3 - Double(x)), i = y * 4 + x
                 let top = local[i] * (1 - s) + local[i + 1] * s
                 let bottom = local[i + 4] * (1 - s) + local[i + 5] * s
                 let offset = base(u, v) + top * (1 - t) + bottom * t

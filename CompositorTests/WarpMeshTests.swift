@@ -6,6 +6,46 @@ import Testing
 struct WarpMeshTests {
     let transform = LayerTransform(origin: .zero, size: CGSize(width: 90, height: 90))
 
+    @Test func centerDragArchesAcrossBothMiddleRows() {
+        let mesh = WarpMesh().moved(.surface(CGPoint(x: 0.5, y: 0.5)), by: .init(0, -20))
+        let grid = mesh.grid(transform, divisions: 48)
+        for row in [16, 32] {
+            let start = row * 49
+            let originalY = Double(row) * 90 / 48
+            for column in [0, 8, 16, 24, 32, 40, 48] {
+                let u = Double(column) / 48
+                let expectedY = originalY - 20 * (8.0 / 9) * 4 * u * (1 - u)
+                #expect(abs(grid[start + column].y - expectedY) < 0.001)
+            }
+        }
+        #expect(abs(grid[24 * 49 + 24].y - 25) < 0.001)
+    }
+
+    @Test func bottomDragBendsTheEdgeAndBothInteriorRows() {
+        let mesh = WarpMesh().moved(.surface(CGPoint(x: 0.5, y: 0.9)), by: .init(0, 20))
+        let grid = mesh.grid(transform, divisions: 48)
+        let controls = mesh.controls(transform)
+        #expect(grid[48 * 49] == CGPoint(x: 0, y: 90))
+        #expect(grid[49 * 49 - 1] == CGPoint(x: 90, y: 90))
+        #expect(grid[24].y == 0)
+        let edgePull = grid[48 * 49 + 24].y - 90
+        let nearPull = grid[32 * 49 + 24].y - 60
+        let farPull = grid[16 * 49 + 24].y - 30
+        #expect(edgePull > 10)
+        #expect(nearPull > edgePull)
+        #expect(farPull > 0 && farPull < nearPull)
+        #expect(controls[18].y > 90 && controls[19].y > 90)
+    }
+
+    @Test func tangentInfluenceFallsOffTowardTheOppositeEdge() {
+        let points = WarpMesh().moved(16, by: .init(0, -27)).grid(transform, divisions: 3)
+        let topPull = -points[1].y
+        #expect(abs(topPull - 24) < 0.001)
+        #expect(abs((30 - points[5].y) / topPull - 8.0 / 27) < 0.001)
+        #expect(abs((60 - points[9].y) / topPull - 1.0 / 27) < 0.001)
+        #expect(points[13].y == 90)
+    }
+
     @Test func pinnedPointsHoldThroughCornerAndCurveEdits() {
         var mesh = WarpMesh()
         mesh.pins.insert(5)

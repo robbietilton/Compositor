@@ -131,7 +131,7 @@ struct TransformDrag {
     let mode: Mode
     /// The distortion's corners when the drag began; nil for an ordinary transform.
     var originalCorners: [CGPoint]? = nil
-    var meshDrag: (mesh: WarpMesh, index: Int)? = nil
+    var meshDrag: (mesh: WarpMesh, target: WarpMesh.DragTarget)? = nil
 
     /// Corners after dragging to `point`: a corner handle moves its corner, an edge handle both of
     /// that edge's corners, and the body the whole shape. Nil when the drag isn't distorting.

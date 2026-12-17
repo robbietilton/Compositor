@@ -1859,8 +1859,11 @@ final class CanvasView: NSView {
         guard !spaceHeld else { return .openHand }
         guard !session.isProjectBusy, !session.isImporting else { return .arrow }
         if let mesh = session.transformEdit?.mesh {
-            guard let i = transformOverlay.meshHit(point) else { return .arrow }
-            return mesh.pins.contains(i) && !flags.contains(.option) ? .operationNotAllowed : Self.distortCursor
+            guard let target = transformOverlay.meshHit(point) else { return .arrow }
+            if case .control(let i) = target, mesh.pins.contains(i), !flags.contains(.option) {
+                return .operationNotAllowed
+            }
+            return Self.distortCursor
         }
         let duplicate = flags.contains(.option)
         if let geometry = transformOverlay.geometry, let hit = geometry.hit(point) {
@@ -2236,7 +2239,7 @@ final class CanvasView: NSView {
                 if event.modifierFlags.contains(.shift) {
                     if abs(delta.x) > abs(delta.y) { delta.y = 0 } else { delta.x = 0 }
                 }
-                session.transformEdit?.mesh = warp.mesh.moved(warp.index, by: delta)
+                session.transformEdit?.mesh = warp.mesh.moved(warp.target, by: delta)
                 transformOverlay.needsDisplay = true
                 needsDisplay = true
                 return
@@ -2947,15 +2950,17 @@ final class CanvasView: NSView {
         guard session.canEditLayers || session.transformEdit != nil, let document = session.document else { return }
         let pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
         if let edit = session.transformEdit, var mesh = edit.mesh {
-            guard let i = transformOverlay.meshHit(point) else { return }
-            if modifiers.contains(.option), i < 16 {
-                if !mesh.pins.insert(i).inserted { mesh.pins.remove(i) }
-                session.transformEdit?.mesh = mesh
-                transformOverlay.needsDisplay = true
-                return
+            guard let target = transformOverlay.meshHit(point) else { return }
+            if case .control(let i) = target {
+                if modifiers.contains(.option), i < 16 {
+                    if !mesh.pins.insert(i).inserted { mesh.pins.remove(i) }
+                    session.transformEdit?.mesh = mesh
+                    transformOverlay.needsDisplay = true
+                    return
+                }
+                guard !mesh.pins.contains(i) else { return }
             }
-            guard !mesh.pins.contains(i) else { return }
-            transformDrag = TransformDrag(original: edit.draft, start: pixel, mode: .move, meshDrag: (mesh, i))
+            transformDrag = TransformDrag(original: edit.draft, start: pixel, mode: .move, meshDrag: (mesh, target))
             dragCursor = Self.distortCursor
             return
         }

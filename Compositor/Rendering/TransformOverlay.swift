@@ -450,15 +450,18 @@ final class TransformOverlay: NSView {
         context.restoreGState()
     }
 
-    func meshHit(_ point: CGPoint) -> Int? {
+    func meshHit(_ point: CGPoint) -> WarpMesh.DragTarget? {
         guard let edit = session.transformEdit, let mesh = edit.mesh, let size = session.document?.size else { return nil }
         let controls = mesh.controls(edit.draft)
         func distance(_ i: Int) -> CGFloat {
             let p = session.viewport.viewPoint(from: controls[i], documentSize: size)
             return hypot(p.x - point.x, p.y - point.y)
         }
-        guard let i = controls.indices.min(by: { distance($0) < distance($1) }), distance(i) <= 9 else { return nil }
-        return i
+        if let i = controls.indices.min(by: { distance($0) < distance($1) }), distance(i) <= 9 {
+            return .control(i)
+        }
+        let pixel = session.viewport.documentPoint(from: point, documentSize: size)
+        return mesh.surfacePoint(at: pixel, transform: edit.draft).map(WarpMesh.DragTarget.surface)
     }
 
     private func drawMesh(_ mesh: WarpMesh, transform: LayerTransform, size: CGSize, in context: CGContext) {
