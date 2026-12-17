@@ -3,18 +3,15 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.9.4</title>
-      <pubDate>Thu, 17 Dec 2026 00:51:45 +0000</pubDate>
-      <sparkle:version>90</sparkle:version>
-      <sparkle:shortVersionString>1.9.4</sparkle:shortVersionString>
+      <title>Version 1.9.5</title>
+      <pubDate>Thu, 17 Dec 2026 05:33:21 +0000</pubDate>
+      <sparkle:version>91</sparkle:version>
+      <sparkle:shortVersionString>1.9.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.4</link>
-      <changes><![CDATA[New Warp tool with mesh controls and pins
-New Perspective Crop mode
-New Pixelate filter
-Improved Content-Aware Fill with better results, sampling controls, and up to 8× faster background extensions
-Automated RAW imports via MCP]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.4/Compositor.dmg" sparkle:edSignature="yTVJlXqxAP0StSN8OQSq9DfNdYxMVKk8ABAGBeo1K11b+Rp8m3/j5hzzRLyCsS8KBOIjY+FXjSFsiyv9/YBWDQ==" length="9476781" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.5</link>
+      <changes><![CDATA[Drag directly on the Warp mesh to bend the center or edges into smooth curves.
+Warp handles now pull less on distant parts of the image, giving you finer control over the area you’re shaping.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.5/Compositor.dmg" sparkle:edSignature="qhOnPg1zZ9wH1DI6zwxnLs5E3i3Bmp0miWpcMPKKDZRI9WQ/zJ2CmppU9h5OgFKFFCtY5kNBzU9L6Z2rV9aTBQ==" length="9483184" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
