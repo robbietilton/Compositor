@@ -1,4 +1,4 @@
-<p align="left"><img src="docs/images/readme-icon.png" height="128" alt="Compositor icon"></p>
+<p align="left"><img src="docs/images/readme-icon.png" width="108" alt="Compositor icon"></p>
 
 # Compositor
 
