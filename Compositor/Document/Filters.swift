@@ -71,6 +71,8 @@ nonisolated enum BackgroundQuality: String, CaseIterable, Sendable {
 
 /// Every filter's settings; each filter reads only its own.
 nonisolated struct FilterSettings: Equatable, Sendable {
+    /// Rectangles in the fill preview's unit square, local to this edit.
+    var fillExclusions: [CGRect] = []
     /// Gaussian Blur radius in layer pixels (the blur's standard deviation), 0.1–250.
     var radius: Double = 5
     /// Gaussian Blur keeps every pixel's transparency: only the colors blur, from the layer's own pixels, so its
@@ -999,8 +1001,12 @@ extension EditorSession {
             catch { brushError = error.localizedDescription }
         }
         if previewAdjustmentEditing(preview: preview) { return }
-        if edit.kind.isAutomatic, edit.preparedPreview != nil, edit.preparedSettings == edit.settings { brushRevision += 1; return }
-        guard preview else {
+        if edit.kind == .contentAwareFill && !preview {
+            // Keep the full-resolution fill ready for OK even with Preview off.
+            brushRevision += 1
+        }
+        if edit.kind.isAutomatic, edit.previewTask == nil, edit.preparedPreview != nil, edit.preparedSettings == edit.settings { brushRevision += 1; return }
+        guard preview || edit.kind == .contentAwareFill else {
             edit.pending = nil; edit.preparedPreview = nil; brushRevision += 1
             return
         }
@@ -1135,7 +1141,10 @@ extension EditorSession {
             || (edit.kind == .cameraRaw && rendered.cameraRaw.isIdentity) { cancelFilter(); return }
         edit.committing = true
         edit.previewTask?.cancel()
-        if edit.kind != .cameraRaw { filterSettings = edit.settings }
+        if edit.kind != .cameraRaw {
+            filterSettings = edit.settings
+            filterSettings.fillExclusions = []
+        }
         if edit.kind.repeatsAsLastFilter { lastFilter = edit.kind }
         isProjectBusy = true
         // The preview stays up until the result is on the layer, so the canvas never flashes the original.

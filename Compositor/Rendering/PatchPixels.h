@@ -10,4 +10,6 @@
 // Opaque pixels outside the hole are what's matched and copied; transparent ones outside it are left alone and
 // ignored. Returns 1 when the hole is filled, 0 when there's no image to fill it from, -1 when memory runs out.
 int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed);
+// Optional tightly packed exclusion mask: 255 prevents sampling without changing the pixel.
+int patch_fill_excluding(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed, const uint8_t *excluded);
 #endif

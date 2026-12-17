@@ -19,8 +19,20 @@ nonisolated enum ContentFill {
         mask.fill(rect.applying(job.mapping))
         mask.restoreGState()
         // Multi-scale PatchMatch (PatchPixels.c), the same engine as Spot Healing's Content-Aware mode.
-        let result = patch_fill(pixels.data!.assumingMemoryBound(to: UInt8.self), pixels.bytesPerRow,
-            mask.data!.assumingMemoryBound(to: UInt8.self), mask.bytesPerRow, Int32(w), Int32(h), job.seed)
+        var excluded: CGContext?
+        if !job.settings.fillExclusions.isEmpty {
+            let context = try BrushRaster.context(width: w, height: h, mask: true)
+            context.setFillColor(gray: 1, alpha: 1)
+            for box in job.settings.fillExclusions {
+                context.fill(box.applying(CGAffineTransform(scaleX: rect.width, y: rect.height)).integral)
+            }
+            excluded = context
+        }
+        let result = withExtendedLifetime(excluded) {
+            patch_fill_excluding(pixels.data!.assumingMemoryBound(to: UInt8.self), pixels.bytesPerRow,
+                mask.data!.assumingMemoryBound(to: UInt8.self), mask.bytesPerRow, Int32(w), Int32(h), job.seed,
+                excluded?.data?.assumingMemoryBound(to: UInt8.self))
+        }
         guard result != 0 else { throw Failure.noSource }
         guard result == 1, let image = pixels.makeImage() else { throw ExportError.render }
         return image

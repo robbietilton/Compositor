@@ -59,6 +59,68 @@ import Testing
         }
     }
 
+    @Test func extensionRespectsExclusionsAndPaddedRows() {
+        let w = 381, h = 301, stride = w * 4 + 12
+        var mask = [UInt8](repeating: 0, count: (w + 3) * h)
+        var exclude = [UInt8](repeating: 0, count: w * h)
+        var photo = [UInt8](repeating: 0, count: stride * h)
+        for y in 0..<h { for x in 0..<w {
+            if x < 52 || x >= w - 28 || y < 29 || y >= h - 47 {
+                mask[y * (w + 3) + x] = 255
+                continue
+            }
+            let p = y * stride + x * 4
+            for c in 0..<3 { photo[p + c] = UInt8((x + 3*y + 12*c) % 200) }
+            photo[p + 3] = 255
+            if (96..<134).contains(x), (75..<190).contains(y) { exclude[y*w+x] = 255 }
+        } }
+        var other = photo
+        for i in exclude.indices where exclude[i] != 0 {
+            other[(i/w) * stride + (i%w) * 4] = 255
+        }
+        var filled = photo
+        for pass in 0...1 {
+            var pixels = pass == 0 ? photo : other
+            let status = patch_fill_excluding(&pixels, stride, mask, w + 3, Int32(w), Int32(h), 51, exclude)
+            #expect(status == 1)
+            if pass == 0 { filled = pixels } else { other = pixels }
+        }
+        var errors = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = y * stride + x * 4
+                let expected = mask[y * (w + 3) + x] == 0 ? photo : other
+                if filled[p + 3] != 255 || filled[p..<p+4] != expected[p..<p+4] { errors += 1 }
+            }
+            #expect(filled[y*stride+w*4..<(y+1)*stride].allSatisfy { $0 == 0 })
+        }
+        #expect(errors == 0)
+    }
+
+    @Test func irregularFillKeepsPatchMatchAndHonorsExclusions() {
+        let w = 96, h = 80
+        var photo = [UInt8](repeating: 255, count: w * h * 4)
+        var mask = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h { for x in 0..<w {
+            let p = y*w+x
+            photo[4*p] = UInt8(x + y)
+            if x < 10 + y / 4 {
+                mask[p] = 255
+                for c in 0..<4 { photo[4*p+c] = 0 }
+            }
+        } }
+        var old = photo, new = photo
+        let reference = patch_fill(&old, w*4, mask, w, Int32(w), Int32(h), 17)
+        let result = patch_fill_excluding(&new, w*4, mask, w, Int32(w), Int32(h), 17, nil)
+        #expect(reference == 1 && result == 1)
+        #expect(new == old)
+        let all = [UInt8](repeating: 255, count: w*h)
+        var unchanged = photo
+        let unavailable = patch_fill_excluding(&unchanged, w*4, mask, w, Int32(w), Int32(h), 17, all)
+        #expect(unavailable == 0)
+        #expect(unchanged == photo)
+    }
+
     @Test func fillContinuesRepeatingTexture() async throws {
         let s = EditorSession(); s.createDocument(width: 80, height: 64)
         let ctx = try BrushRaster.context(width: 80, height: 64, mask: false)
@@ -113,6 +175,23 @@ import Testing
         } }
         s.undo(); #expect(s.activeLayer?.asset?.image === original)
     }
+    @Test func clearingFillExclusionsRecoversWithPreviewOff() async throws {
+        let session = try fixture()
+        session.beginFilter(.contentAwareFill)
+        let edit = try #require(session.filterEdit)
+        await edit.previewTask?.value
+        var settings = edit.settings
+        settings.fillExclusions = [CGRect(x: 0, y: 0, width: 1, height: 1)]
+        session.updateFilter(settings, preview: false)
+        await edit.previewTask?.value
+        #expect(edit.previewError != nil)
+        settings.fillExclusions = [CGRect(x: 0, y: 0, width: 0.1, height: 0.1)]
+        session.updateFilter(settings, preview: false)
+        await session.commitFilter()
+        #expect(session.filterEdit == nil)
+        #expect(session.filterSettings.fillExclusions.isEmpty)
+    }
+
     @Test func cancelAndNoSourceLeaveOriginalUntouched() async throws {
         let s = try fixture(), original = s.activeLayer?.asset?.image
         s.beginFilter(.contentAwareFill); s.cancelFilter()

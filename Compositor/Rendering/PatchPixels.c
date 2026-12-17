@@ -1,4 +1,5 @@
 #include "PatchPixels.h"
+#include "EdgeFill.h"
 #include "HealPixels.h"
 #include <dispatch/dispatch.h>
 #include <float.h>
@@ -486,7 +487,7 @@ static void upsample(const Level *C, Level *F, uint32_t seed) {
     }
 }
 
-int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed) {
+static int fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed, const uint8_t *excluded, int quilt) {
     // Work on the hole and the image around it: room to find texture, without a whole large layer at every size.
     int x0 = width, y0 = height, x1 = 0, y1 = 0;
     size_t selected = 0, transparent = 0;
@@ -503,6 +504,7 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
     // Allow the selection to overlap the photo a little. Removing an opaque
     // object, even one touching the frame, keeps the usual unrestricted search.
     int extending = (x0 == 0 || y0 == 0 || x1 == width || y1 == height) && transparent > selected / 2;
+    if (quilt && extending && edge_fill(rgba, stride, hole, holeStride, excluded, width, height, seed)) return 1;
     int size = x1 - x0 > y1 - y0 ? x1 - x0 : y1 - y0, margin = size < 64 ? 64 : size;
     int bx0 = x0 - margin < 0 ? 0 : x0 - margin, by0 = y0 - margin < 0 ? 0 : y0 - margin;
     int bx1 = x1 + margin > width ? width : x1 + margin, by1 = y1 + margin > height ? height : y1 + margin;
@@ -518,7 +520,8 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
             const uint8_t *s = rgba + (size_t)(by0 + y) * stride + (size_t)(bx0 + x) * 4;
             int p = y * fine->w + x;
             fine->hole[p] = hole[(size_t)(by0 + y) * holeStride + bx0 + x] != 0;
-            fine->known[p] = !fine->hole[p] && s[3] == 255;
+            fine->known[p] = !fine->hole[p] && s[3] == 255
+                && (!excluded || !excluded[(size_t)(by0 + y) * width + bx0 + x]);
             fine->color[(size_t)p * CH + 4] = fine->color[(size_t)p * CH + 5] = 0;
             for (int c = 0; c < 4; ++c) fine->color[(size_t)p * CH + c] = s[c];
         }
@@ -565,4 +568,13 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
 done:
     for (int i = 0; i < MAX_LEVELS; ++i) level_free(&levels[i]);
     return status;
+}
+
+// Spot Healing shares the original patch search, including for strokes at the frame.
+int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed) {
+    return fill(rgba, stride, hole, holeStride, width, height, seed, NULL, 0);
+}
+
+int patch_fill_excluding(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed, const uint8_t *excluded) {
+    return fill(rgba, stride, hole, holeStride, width, height, seed, excluded, 1);
 }

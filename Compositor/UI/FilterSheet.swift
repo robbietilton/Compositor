@@ -12,6 +12,7 @@ struct FilterSheet: View {
         session.updateFilter(value, preview: edit?.preview ?? true)
     }
 
+    @State private var showsExclusions = false
     private var isCameraRaw: Bool { edit?.kind == .cameraRaw }
     /// The widest slider title in the panel, so every slider starts and ends in the same place.
     @State private var labelWidth: CGFloat = 60
@@ -85,6 +86,20 @@ struct FilterSheet: View {
             case .contentAwareFill:
                 Text("Fill the selection using surrounding pixels from this layer.")
                     .fixedSize(horizontal: false, vertical: true)
+                if let edit {
+                    HStack {
+                        Button("Exclude Areas…") { showsExclusions = true }
+                            .popover(isPresented: $showsExclusions) {
+                                FillExclusions(image: edit.previewSource, boxes: Binding(
+                                    get: { settings.fillExclusions },
+                                    set: { boxes in update { $0.fillExclusions = boxes } }))
+                                    .frame(width: 440).padding(16)
+                            }
+                        if !settings.fillExclusions.isEmpty {
+                            Button("Clear Exclusions") { update { $0.fillExclusions = [] } }
+                        }
+                    }
+                }
             case .gaussianBlur:
                 control("Radius", \.radius, range: 0.1...250, unit: "px", decimals: 1, logarithmic: true)
                 Toggle("Preserve Transparency", isOn: flag(\.preserveTransparency))
@@ -635,4 +650,53 @@ struct GradientMapControls: View {
 private struct LabelWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Work in the layer's pixel space even if it is rotated on the canvas.
+private struct FillExclusions: View {
+    let image: CGImage
+    @Binding var boxes: [CGRect]
+    @GestureState private var draft: CGRect?
+
+    private func box(_ drag: DragGesture.Value, in size: CGSize) -> CGRect {
+        let start = drag.startLocation, end = drag.location
+        let rect = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y)
+        return rect.standardized.intersection(CGRect(origin: .zero, size: size))
+            .applying(CGAffineTransform(scaleX: 1 / size.width, y: 1 / size.height))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Drag over anything the fill should avoid copying.").font(.callout)
+            Image(decorative: image, scale: 1)
+                .resizable().scaledToFit()
+                .background(.black.opacity(0.2))
+                .overlay {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        Canvas { context, size in
+                            for box in boxes + (draft.map { [$0] } ?? []) {
+                                let path = Path(box.applying(CGAffineTransform(scaleX: size.width, y: size.height)))
+                                context.fill(path, with: .color(.red.opacity(0.4)))
+                                context.stroke(path, with: .color(.white), lineWidth: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 2)
+                            .updating($draft) { drag, state, _ in state = box(drag, in: size) }
+                            .onEnded { drag in
+                                let area = box(drag, in: size)
+                                if !area.isEmpty { boxes.append(area) }
+                            })
+                    }
+                }
+                .frame(maxHeight: 300)
+            HStack {
+                Button("Undo Last") { boxes.removeLast() }
+                Button("Clear All") { boxes = [] }
+            }
+            .disabled(boxes.isEmpty)
+        }
+        .padding(.top, 6)
+    }
 }
