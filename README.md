@@ -1,3 +1,5 @@
+<p align="center"><img src="Compositor/Assets.xcassets/AppIcon.appiconset/app-icon-256.png" width="128" alt="Compositor icon"></p>
+
 # Compositor
 
 Adobe Photoshop costs too much and tools like GIMP don’t feel familiar enough for me to stay in flow. That’s why I built Compositor.
