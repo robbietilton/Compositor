@@ -1,4 +1,4 @@
-<p align="center"><img src="Compositor/Assets.xcassets/AppIcon.appiconset/app-icon-256.png" width="128" alt="Compositor icon"></p>
+<p align="left"><img src="Compositor/Assets.xcassets/AppIcon.appiconset/app-icon-256.png" width="128" alt="Compositor icon"></p>
 
 # Compositor
 
