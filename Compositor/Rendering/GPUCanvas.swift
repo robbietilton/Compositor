@@ -619,9 +619,8 @@ nonisolated enum GPUAdjustment {
             return GPUNoise.addGrain(to: image, grain: adjustment.grain, scale: scale, mapping: mapping)
         case .bloomGlow:
             let settings = adjustment.filterLayer
-            return image.applyingFilter("CIBloom", parameters: [
-                kCIInputRadiusKey: settings.bloomRadius * scale, kCIInputIntensityKey: settings.bloomAmount / 50,
-            ]).cropped(to: image.extent)
+            return PixelFilter.bloom(image, radius: settings.bloomRadius * scale, amount: settings.bloomAmount,
+                                     threshold: settings.bloomThreshold ?? 0)
         case .progressiveBlur:
             return progressivelyBlurred(image, adjustment.filterLayer, scale: scale, mapping: mapping)
         case .vignette:

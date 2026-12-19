@@ -202,6 +202,8 @@ struct FilterSheet: View {
             case .bloomGlow:
                 control("Amount", \.bloomAmount, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
                 control("Radius", \.bloomRadius, range: 1...150, unit: "px", decimals: 0, logarithmic: true)
+                control("Threshold", \.bloomThreshold, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
+                    .help("Raise the threshold to make only the brightest areas cast a glow")
             case .tonalContrast:
                 control("Amount", \.tonalAmount, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
                 control("Shadows", \.tonalShadows, range: -100...100, unit: "%", decimals: 0, logarithmic: false)

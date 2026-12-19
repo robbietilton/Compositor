@@ -76,6 +76,36 @@ struct FinishingFilterTests {
         #expect(spread[nearLight + 3] > 0, "bloom must remain visible beyond a transparent layer's bright pixels")
     }
 
+    @Test func bloomThresholdSelectsSourcesButKeepsHalosOnDarkPixels() throws {
+        let context = try BrushRaster.context(width: 160, height: 32, mask: false)
+        context.setFillColor(gray: 0.2, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 160, height: 32))
+        context.setFillColor(gray: 0.5, alpha: 1)
+        context.fill(CGRect(x: 36, y: 0, width: 8, height: 32))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 116, y: 0, width: 8, height: 32))
+        let source = try #require(context.makeImage())
+        let original = try pixels(source)
+        var settings = FilterSettings()
+        settings.bloomRadius = 5
+        let all = try apply(.bloomGlow, to: source, settings: settings)
+        settings.bloomThreshold = 75
+        let bright = try apply(.bloomGlow, to: source, settings: settings)
+        let dimEdge = (16 * 160 + 34) * 4, lightEdge = (16 * 160 + 114) * 4
+        #expect(all[dimEdge] > original[dimEdge])
+        #expect(bright[dimEdge] == original[dimEdge])
+        #expect(bright[dimEdge + 6 * 4] == original[dimEdge + 6 * 4])
+        #expect(bright[lightEdge] > original[lightEdge])
+        #expect(stride(from: 3, to: bright.count, by: 4).allSatisfy { bright[$0] == 255 })
+        settings.bloomThreshold = 100
+        settings.bloomAmount = 50
+        let white = try apply(.bloomGlow, to: source, settings: settings)
+        settings.bloomAmount = 100
+        let stronger = try apply(.bloomGlow, to: source, settings: settings)
+        #expect(white[lightEdge] > original[lightEdge])
+        #expect(stronger[lightEdge] > white[lightEdge])
+    }
+
     @Test func tonalContrastIncreasesMidtoneDetailWithoutChangingAlpha() throws {
         let context = try BrushRaster.context(width: 64, height: 16, mask: false)
         for stripe in 0..<8 {

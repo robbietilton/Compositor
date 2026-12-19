@@ -41,7 +41,7 @@ struct FilterLayerTests {
     }
 
     /// Each new kind adds as a layer that changes what's under it when exported, opens in its filter's panel, and
-    /// survives saving, which needs version 16.
+    /// survives saving. Bloom's threshold came after the original version 16 filters.
     @Test func filterLayersRenderEditAndSave() async throws {
         let session = EditorSession()
         session.createDocument(width: 61, height: 61)
@@ -56,6 +56,7 @@ struct FilterLayerTests {
             if kind == .bloomGlow {
                 var settings = try #require(session.filterEdit?.settings)
                 settings.bloomRadius = 10
+                settings.bloomThreshold = 68
                 session.updateFilter(settings, preview: true)
             }
             session.finishAdjustmentEditing(commit: true)
@@ -63,6 +64,7 @@ struct FilterLayerTests {
         let layers = try #require(session.document?.layers)
         #expect(layers.compactMap(\.adjustment?.kind) == [.progressiveBlur, .bloomGlow, .rgbSplit])
         #expect(layers[2].adjustment?.filterLayer.bloomRadius == 10)
+        #expect(layers[2].adjustment?.filterLayer.bloomThreshold == 68)
         #expect(layers[1].adjustment?.filterLayer.progressiveStart != nil && layers[3].adjustment?.filterLayer.rgbSplitCenter != nil)
 
         let snapshot = try #require(session.projectSnapshot())
@@ -74,11 +76,47 @@ struct FilterLayerTests {
         try await ProjectStore.shared.save(snapshot, to: url)
         let loaded = try await ProjectStore.shared.load(from: url)
         #expect(loaded.manifest.layers.compactMap(\.adjustment?.kind) == [.progressiveBlur, .bloomGlow, .rgbSplit])
+        #expect(loaded.manifest.layers[2].adjustment?.filterLayer.bloomThreshold == 68)
         var older = snapshot.manifest
+        older.version = 24
+        await #expect(throws: (any Error).self) {
+            try await ProjectStore.shared.save(ProjectSnapshot(manifest: older, images: snapshot.images), to: url)
+        }
+        older.layers[2].adjustment?.filterLayer.bloomThreshold = nil
+        try await ProjectStore.shared.save(ProjectSnapshot(manifest: older, images: snapshot.images), to: url)
+        let legacy = try await ProjectStore.shared.load(from: url)
+        let bloom = try #require(legacy.manifest.layers[2].adjustment)
+        #expect(bloom.filterLayer.applied(to: FilterSettings()).bloomThreshold == 0)
         older.version = 15
         await #expect(throws: (any Error).self) {
             try await ProjectStore.shared.save(ProjectSnapshot(manifest: older, images: snapshot.images), to: url)
         }
+    }
+
+    @Test func thresholdBloomMatchesCanvasAndExportOnTransparency() throws {
+        let image = try square()
+        var adjustment = LayerAdjustment(kind: .bloomGlow)
+        adjustment.filterLayer.bloomThreshold = 80
+        adjustment.filterLayer.bloomRadius = 5
+        let filtered = try reader(try adjustment.apply(image))
+        let canvas = try #require(GPUAdjustment.apply(adjustment, to: CIImage(cgImage: image), scale: 1, mapping: .identity))
+        let preview = try reader(try PixelAdjust.render(canvas, width: image.width, height: image.height, isMask: false))
+        #expect(filtered(25, 30)[3] > 0)
+        #expect(filtered(0, 0)[3] == 0)
+        for x in 0..<61 {
+            #expect(filtered(x, 30) == preview(x, 30))
+        }
+    }
+
+    @Test func strongBloomFillsAClearGapWithoutExceedingFullAlpha() {
+        let image = CIImage.white.cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let gap = CIImage.white.cropped(to: CGRect(x: 31, y: 0, width: 2, height: 64))
+        let cutout = image.applyingFilter("CISourceOutCompositing", parameters: [kCIInputBackgroundImageKey: gap])
+        let result = PixelFilter.bloom(cutout, radius: 6, amount: 100, threshold: 75)
+        var pixel = SIMD4<Float>.zero
+        PixelAdjust.ciContext.render(result, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.stride,
+                                    bounds: CGRect(x: 31, y: 32, width: 1, height: 1), format: .RGBAf, colorSpace: nil)
+        #expect(pixel.w == 1)
     }
 
     /// The canvas can draw each of them on the GPU, rather than falling back to the slower drawing.
