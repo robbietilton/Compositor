@@ -279,6 +279,7 @@ struct KeyboardShortcutsSettings: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            SettingsPageTitle(title: "Shortcuts").padding(.bottom, 6)
             Text("Click a shortcut, then press its new key combination, or ⊗ to remove it. Changes apply when you save.")
                 .foregroundStyle(.secondary)
             TextField("Search shortcuts", text: $search).textFieldStyle(.roundedBorder)

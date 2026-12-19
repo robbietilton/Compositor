@@ -63,6 +63,17 @@ struct CompositorSettingsView: View {
     }
 }
 
+struct SettingsPageTitle: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        Text(title)
+            .font(.title2.weight(.semibold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct SettingsWindowMarker: NSViewRepresentable {
     static let identifier = NSUserInterfaceItemIdentifier("compositorSettings")
 
@@ -89,7 +100,7 @@ private struct GeneralSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("General").font(.title2.weight(.semibold))
+                SettingsPageTitle(title: "General")
                 SettingsCard {
                     HStack {
                         Text("Appearance").font(SettingsText.title)
@@ -141,41 +152,64 @@ private struct FilterSettingsPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Filters").font(.title2.weight(.semibold))
-                    Spacer()
-                    Button { settings.showAll() } label: {
-                        Text("Show All").padding(.horizontal, 14)
-                    }
-                    .buttonStyle(EditorToolbarPillStyle())
-                    .disabled(settings.hidden.isEmpty)
+            VStack(alignment: .leading, spacing: 11) {
+                SettingsPageTitle(title: "Filters").overlay(alignment: .trailing) {
+                    Button("Show All") { settings.showAll() }
+                        .disabled(settings.hidden.isEmpty)
                 }
                 let shortcut = ShortcutSettings.shared.menu("f", modifiers: [.command])
-                Text("Choose which filters appear in menus. Search Commands\(shortcut.isNone ? "" : " (\(shortcut.label))") still finds them all.")
+                Text("Hidden filters are still available in Search Commands\(shortcut.isNone ? "" : " (\(shortcut.label))").")
                     .font(.callout).foregroundStyle(.secondary)
-                SettingsCard {
-                    HStack(alignment: .top, spacing: 16) {
-                        column("Filter & Adjustment Layer", filters: FilterMenuSettings.layerFilters)
-                        column("Filter Only", filters: FilterMenuSettings.otherFilters)
-                    }
+                HStack(alignment: .top, spacing: 14) {
+                    column("Filter & Adjustment Layer", filters: FilterMenuSettings.layerFilters)
+                    column("Filter Only", filters: FilterMenuSettings.otherFilters)
                 }
+                .padding(.top, 6)
             }
             .padding(24)
         }
     }
 
     private func column(_ title: String, filters: [FilterKind]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(SettingsText.title)
+        SettingsCard(spacing: 0, insets: EdgeInsets(top: 15, leading: 8, bottom: 10, trailing: 8)) {
+            Text(title).font(SettingsText.title).padding(.horizontal, 7)
+                .accessibilityAddTraits(.isHeader)
+            Divider().padding(.horizontal, 7).padding(.top, 11).padding(.bottom, 6)
             ForEach(filters, id: \.self) { kind in
-                Toggle(kind.rawValue, isOn: Binding(get: { !settings.hidden.contains(kind) }, set: {
+                FilterVisibilityRow(name: kind.rawValue, isVisible: Binding(get: { !settings.hidden.contains(kind) }, set: {
                     settings.setVisible($0, for: kind)
                 }))
-                .toggleStyle(.checkbox)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct FilterVisibilityRow: View {
+    let name: String
+    @Binding var isVisible: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        Button { isVisible.toggle() } label: {
+            HStack(spacing: 9) {
+                Image(systemName: isVisible ? "eye" : "eye.slash")
+                    .font(.system(size: 12))
+                    .frame(width: 16, height: 16)
+                    .foregroundStyle(hovering ? .primary : .secondary)
+                Text(name).font(SettingsText.name)
+                    .foregroundStyle(.primary)
+            }
+            .opacity(isVisible ? 1 : 0.35)
+            .padding(.horizontal, 7)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(hovering ? CompositorAppearance.ink.opacity(0.07) : .clear, in: .rect(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityRepresentation {
+            Toggle("Show \(name) in menus", isOn: $isVisible)
+        }
     }
 }
 
@@ -195,7 +229,7 @@ private struct UpdateSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Updates").font(.title2.weight(.semibold))
+                SettingsPageTitle(title: "Updates")
 
                 SettingsCard {
                     Text("Software Update").font(.headline)
@@ -337,13 +371,15 @@ private enum SettingsText {
 }
 
 private struct SettingsCard<Content: View>: View {
+    var spacing: CGFloat = 12
+    var insets = EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: spacing) {
             content
         }
-        .padding(16)
+        .padding(insets)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CompositorAppearance.ink.opacity(0.04),
                     in: RoundedRectangle(cornerRadius: 12))
