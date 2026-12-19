@@ -15,6 +15,7 @@ nonisolated enum FilterKind: String, CaseIterable, Sendable {
     case bloomGlow = "Bloom / Glow"
     case pixelate = "Pixelate"
     case dither = "Dither"
+    case retroPrint = "Retro Print"
     case scanlines = "Scanlines"
     case rgbSplit = "RGB Split"
     case lensEffects = "Lens Effects"
@@ -42,7 +43,9 @@ nonisolated enum FilterKind: String, CaseIterable, Sendable {
     }
     /// Filters whose output channels each depend on all three input channels (Camera Raw's color, and the ones that work
     /// from brightness), which a 16-bit layer runs the slower, channel-by-channel way (`DeepLayer.run`).
-    var mixesChannels: Bool { self == .cameraRaw || self == .tonalContrast || self == .scanlines || self == .reduceNoise }
+    var mixesChannels: Bool {
+        self == .cameraRaw || self == .tonalContrast || self == .scanlines || self == .retroPrint || self == .reduceNoise
+    }
     /// For the color adjustments whose channels mix, their color lookup, to apply to a 16-bit layer
     /// (`LayerAdjustment.sixteenBitLookup`); nil for the rest.
     func sixteenBitLookup(_ settings: FilterSettings) -> (cube: Data, dimension: Int)? {
@@ -149,6 +152,7 @@ nonisolated struct FilterSettings: Equatable, Sendable {
     var blackWhite = BlackWhiteSettings()
     var colorBalance = ColorBalanceSettings()
     var dither = DitherSettings()
+    var retroPrint = RetroPrintSettings()
     var scanlines = ScanlinesSettings()
     /// Pixelate: a block's side, in canvas pixels.
     var pixelSize: Double = 16
@@ -203,6 +207,7 @@ nonisolated struct FilterSettings: Equatable, Sendable {
         result.gradientMap = gradientMap.normalized
         result.grain = grain.normalized
         result.dither = dither.normalized
+        result.retroPrint = retroPrint.normalized
         result.scanlines = scanlines.normalized
         result.lens = lens.normalized
         result.rimLight = rimLight.normalized
@@ -226,7 +231,7 @@ nonisolated struct FilterJob: @unchecked Sendable {
     let scale: CGFloat
     let selection: SelectionClip?
     let mapping: CGAffineTransform
-    /// Add Noise's random pattern: the same seed gives the same grain.
+    /// One seed for the whole edit so previews and OK give the same grain.
     var seed: UInt32 = 0
     /// Lens Effects' measure, in this image's pixels: the whole document's longer side, when the image is only part of
     /// it. Nil: the image's own.
@@ -256,6 +261,20 @@ nonisolated struct FilterJob: @unchecked Sendable {
 }
 
 nonisolated enum PixelFilter {
+    /// Blur the light at a fraction of its size, then add it back within the layer's original alpha.
+    static func addGlow(to result: CGContext, from source: CIImage, sigma: Double, amount: Double) throws {
+        let shrink = max(1, (sigma / 4).rounded(.down))
+        let blurred = source.clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: 1 / shrink, y: 1 / shrink))
+            .applyingGaussianBlur(sigma: sigma / shrink)
+            .transformed(by: CGAffineTransform(scaleX: shrink, y: shrink))
+            .cropped(to: source.extent)
+        let bloom = try BrushRaster.copy(try PixelAdjust.render(blurred, width: result.width, height: result.height, isMask: false))
+        guard let pixels = result.data, let light = bloom.data, bloom.bytesPerRow == result.bytesPerRow else { throw ExportError.render }
+        dither_glow(pixels.assumingMemoryBound(to: UInt8.self), light.assumingMemoryBound(to: UInt8.self),
+                    result.width, result.height, result.bytesPerRow, Float(amount))
+    }
+
     /// `image` cropped to the pixels that are actually there, with the transform that keeps them in place: a blur
     /// is given generous room to spread, and whatever it leaves empty is cut away again.
     static func trimmed(_ image: CGImage, placed: LayerTransform) throws -> (image: CGImage, transform: LayerTransform) {
@@ -365,6 +384,7 @@ nonisolated enum PixelFilter {
         // Grain sits in layer pixels; the job's seed gives each application its own pattern.
         case .grain: image = try settings.grain.apply(job.image, unitsPerPixel: 1 / job.scale, seed: job.seed)
         case .dither: image = try settings.dither.apply(job.image)
+        case .retroPrint: image = try settings.retroPrint.apply(job.image, seed: job.seed)
         case .scanlines: image = try settings.scanlines.apply(job.image)
         case .pixelate:
             // The canvas's grid in this image's pixels: its corner, and a canvas pixel's width here.
@@ -771,11 +791,11 @@ final class FilterEdit {
     private static func prepared(kind: FilterKind, from source: CGImage, placed: LayerTransform) throws
         -> (mapping: CGAffineTransform, previewSource: CGImage, previewScale: CGFloat, previewMapping: CGAffineTransform) {
         let mapping = BrushRaster.pixelToDocument(placed, width: source.width, height: source.height)
-        // Camera Raw keeps native detail throughout slider drags. Noise, grain, dither and scanlines also need
-        // full-size pixels: made on a smaller copy they would look coarser once enlarged. Pixelate's blocks would land
-        // a pixel or so off the ones OK makes.
-        let factor = [.cameraRaw, .addNoise, .grain, .dither, .scanlines, .pixelate, .contentAwareFill, .removeBackground].contains(kind)
-            ? 1 : min(1, previewLimit / CGFloat(max(source.width, source.height)))
+        // Camera Raw keeps native detail throughout slider drags. Pixel patterns need full-size previews
+        // so their spacing and placement match what OK makes.
+        let fullSize: [FilterKind] = [.cameraRaw, .addNoise, .grain, .dither, .retroPrint, .scanlines,
+                                      .pixelate, .contentAwareFill, .removeBackground]
+        let factor = fullSize.contains(kind) ? 1 : min(1, previewLimit / CGFloat(max(source.width, source.height)))
         guard factor < 1 else { return (mapping, source, 1, mapping) }
         let w = max(1, Int(CGFloat(source.width) * factor)), h = max(1, Int(CGFloat(source.height) * factor))
         let context = try BrushRaster.context(width: w, height: h, mask: false)
@@ -1138,6 +1158,7 @@ extension EditorSession {
                 (edit.settings.tonalShadows == 0 && edit.settings.tonalMidtones == 0 && edit.settings.tonalHighlights == 0)))
             || (edit.kind == .exposure && edit.settings.exposure == ExposureSettings())
             || (edit.kind == .grain && edit.settings.grain.amount == 0)
+            || (edit.kind == .retroPrint && edit.settings.retroPrint.isIdentity)
             || (edit.kind == .cameraRaw && rendered.cameraRaw.isIdentity) { cancelFilter(); return }
         edit.committing = true
         edit.previewTask?.cancel()

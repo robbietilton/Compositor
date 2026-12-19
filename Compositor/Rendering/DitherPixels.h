@@ -72,6 +72,11 @@ typedef struct {
 // fully transparent pixels are left alone. Returns 0 if working memory couldn't be had.
 int scanlines_apply(uint8_t *rgba, size_t width, size_t height, size_t stride, const ScanlinesParams *params);
 
+// Filter › Retro Print, in place on premultiplied RGBA. Dot spacing and plate separation in pixels,
+// ink, grain and distress in 0–1. The same seed repeats the grain and paper wear.
+void retro_print_apply(uint8_t *rgba, size_t width, size_t height, size_t stride, float spacing, float ink,
+                       float grain, float separation, float distress, uint32_t seed);
+
 // Dithers premultiplied RGBA pixels (4 bytes per pixel, `stride` bytes per row) in place. Alpha is kept and fully
 // transparent pixels are left alone. Returns 0 if working memory couldn't be had.
 int dither_apply(uint8_t *rgba, size_t width, size_t height, size_t stride, const DitherParams *params);
