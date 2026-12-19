@@ -3,15 +3,16 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.9.5</title>
-      <pubDate>Thu, 17 Dec 2026 05:33:21 +0000</pubDate>
-      <sparkle:version>91</sparkle:version>
-      <sparkle:shortVersionString>1.9.5</sparkle:shortVersionString>
+      <title>Version 2.0</title>
+      <pubDate>Sat, 19 Dec 2026 22:16:20 +0000</pubDate>
+      <sparkle:version>92</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.9.5</link>
-      <changes><![CDATA[Drag directly on the Warp mesh to bend the center or edges into smooth curves.
-Warp handles now pull less on distant parts of the image, giving you finer control over the area you’re shaping.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.9.5/Compositor.dmg" sparkle:edSignature="qhOnPg1zZ9wH1DI6zwxnLs5E3i3Bmp0miWpcMPKKDZRI9WQ/zJ2CmppU9h5OgFKFFCtY5kNBzU9L6Z2rV9aTBQ==" length="9483184" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.0</link>
+      <changes><![CDATA[Retro Print adds halftone dots, grain, ink wear, and a soft glow for a vintage print look.
+Bloom / Glow now has a Threshold slider to target brighter areas.
+Choose which filters appear in menus under Settings → Filters. Hidden filters are still available with ⌘F.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.0/Compositor.dmg" sparkle:edSignature="T7irIq7cwPATKLLDaTq7AjbUHhCgAk7rOaMLcVsSycL2DuzMl7CE61TDqxBCOTWRARNgX7qWu3p49Hh+fE/ADg==" length="9522342" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
