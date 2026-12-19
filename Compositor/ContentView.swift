@@ -329,6 +329,7 @@ struct ContentView: View {
                 // No buttons: SwiftUI's own single OK, which clears the error through the binding. A button of ours got a
                 // second OK beside it.
             } message: { Text(session.importError ?? "") }
+        .modifier(AlignErrorAlert(session: session))
         .alert("Couldn’t paint", isPresented: Binding(get: { session.brushError != nil },
             set: { if !$0 { session.brushError = nil } })) {
             } message: { Text(session.brushError ?? "") }
@@ -494,6 +495,18 @@ extension View {
                 active ? stepper.listen(step: step) : stepper.stopListening()
             }
             .onDisappear { stepper.stopListening() }
+    }
+}
+
+/// Auto-Align's “Couldn’t align” alert. Kept out of the editor's body, whose type-checking is already near its limit:
+/// one more alert in that chain is more than Xcode 26's compiler will check in time.
+private struct AlignErrorAlert: ViewModifier {
+    @Bindable var session: EditorSession
+    func body(content: Content) -> some View {
+        content.alert("Couldn’t align", isPresented: Binding(get: { session.alignError != nil },
+            set: { if !$0 { session.alignError = nil } })) {
+                Button("OK") { session.alignError = nil }
+            } message: { Text(session.alignError ?? "") }
     }
 }
 
