@@ -55,7 +55,10 @@ struct CommandPaletteTests {
     /// (SwiftUI takes their action away), and running one runs its SwiftUI action.
     @Test func realMenuBarRunsItsCommands() async throws {
         let bar = try #require(NSApp.mainMenu)
-        func entries() -> [CommandPaletteEntry] { CommandPaletteMenu.entries(in: bar, skipping: CommandPaletteController.skipped) }
+        let session = EditorSession()
+        func entries() -> [CommandPaletteEntry] {
+            CommandPaletteMenu.entries(in: bar, skipping: CommandPaletteController.skipped, for: session, filters: .shared)
+        }
         func gridState() -> NSControl.StateValue? {
             bar.items.first { $0.title == "View" }?.submenu?.items.first { $0.title == "Pixel Grid (800% and above)" }?.state
         }

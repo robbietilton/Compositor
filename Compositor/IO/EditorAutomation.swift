@@ -452,7 +452,7 @@ final class EditorAutomation {
     private func commands(_ session: EditorSession) -> [CommandPaletteEntry] {
         let editorMenus = Set(["Image", "Layer", "Select", "Filter", "View"])
         let menuEntries = NSApp.mainMenu.map { menu in
-            CommandPaletteMenu.entries(in: menu, skipping: ["File", "Edit", "Window", "Help"])
+            CommandPaletteMenu.entries(in: menu, skipping: ["File", "Edit", "Window", "Help"], for: session, filters: .shared)
                 .filter { editorMenus.contains(String($0.title.split(separator: "›", maxSplits: 1)[0]).trimmingCharacters(in: .whitespaces)) }
         } ?? []
         return menuEntries + CommandPaletteEntry.tools(for: session)

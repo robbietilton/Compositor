@@ -3,12 +3,13 @@ import SwiftUI
 
 struct CompositorSettingsView: View {
     private enum Page: String, CaseIterable {
-        case general = "General", shortcuts = "Shortcuts", updates = "Updates"
+        case general = "General", shortcuts = "Shortcuts", filters = "Filters", updates = "Updates"
 
         var symbol: String {
             switch self {
             case .general: "gearshape"
             case .shortcuts: "keyboard"
+            case .filters: "camera.filters"
             case .updates: "arrow.down.circle"
             }
         }
@@ -46,6 +47,8 @@ struct CompositorSettingsView: View {
                     .accessibilityHidden(page != .general)
                 KeyboardShortcutsSettings(settings: .shared).opacity(page == .shortcuts ? 1 : 0)
                     .disabled(page != .shortcuts).allowsHitTesting(page == .shortcuts).accessibilityHidden(page != .shortcuts)
+                FilterSettingsPage(settings: .shared).opacity(page == .filters ? 1 : 0)
+                    .disabled(page != .filters).allowsHitTesting(page == .filters).accessibilityHidden(page != .filters)
                 UpdateSettings(updater: updater).opacity(page == .updates ? 1 : 0).allowsHitTesting(page == .updates)
                     .accessibilityHidden(page != .updates)
             }
@@ -130,6 +133,49 @@ private struct GeneralSettings: View {
             }
             .padding(24)
         }
+    }
+}
+
+private struct FilterSettingsPage: View {
+    let settings: FilterMenuSettings
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Filters").font(.title2.weight(.semibold))
+                    Spacer()
+                    Button { settings.showAll() } label: {
+                        Text("Show All").padding(.horizontal, 14)
+                    }
+                    .buttonStyle(EditorToolbarPillStyle())
+                    .disabled(settings.hidden.isEmpty)
+                }
+                let shortcut = ShortcutSettings.shared.menu("f", modifiers: [.command])
+                Text("Choose which filters appear in menus. Search Commands\(shortcut.isNone ? "" : " (\(shortcut.label))") still finds them all.")
+                    .font(.callout).foregroundStyle(.secondary)
+                SettingsCard {
+                    HStack(alignment: .top, spacing: 16) {
+                        column("Filter & Adjustment Layer", filters: FilterMenuSettings.layerFilters)
+                        column("Filter Only", filters: FilterMenuSettings.otherFilters)
+                    }
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private func column(_ title: String, filters: [FilterKind]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(SettingsText.title)
+            ForEach(filters, id: \.self) { kind in
+                Toggle(kind.rawValue, isOn: Binding(get: { !settings.hidden.contains(kind) }, set: {
+                    settings.setVisible($0, for: kind)
+                }))
+                .toggleStyle(.checkbox)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -84,8 +84,8 @@ final class CommandPaletteController {
         if isOpen { close(); return }
         self.window = window
         let bar = menu ?? NSApp.mainMenu
-        let entries = (bar.map { CommandPaletteMenu.entries(in: $0, skipping: Self.skipped) } ?? []) + CommandPaletteEntry.layerCommands(for: session)
-            + CommandPaletteEntry.tools(for: session)
+        let entries = (bar.map { CommandPaletteMenu.entries(in: $0, skipping: Self.skipped, for: session, filters: .shared) } ?? [])
+            + CommandPaletteEntry.layerCommands(for: session) + CommandPaletteEntry.tools(for: session)
         let model = CommandPaletteModel(entries: entries)
         let panel = self.panel ?? makePanel()
         let host = NSHostingView(rootView: CommandPaletteView(model: model, run: { [weak self] in self?.run($0) },

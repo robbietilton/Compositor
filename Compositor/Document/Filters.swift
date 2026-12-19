@@ -908,11 +908,17 @@ extension EditorSession {
     var canContentAwareFill: Bool {
         canAdjustColors && !isMaskSelected && selection?.isEmpty == false && filterEdit == nil && hueSaturation == nil
     }
+    func canBeginFilter(_ kind: FilterKind) -> Bool {
+        if kind == .contentAwareFill { return canContentAwareFill }
+        return hueSaturation == nil && (kind == .vignette ? canVignette : canAdjustColors)
+    }
     /// `repeating` is Last Filter: the settings go on as they are, without a preview or the panel.
     func beginFilter(_ kind: FilterKind, repeating: Bool = false) {
-        if kind == .contentAwareFill && !canContentAwareFill { return }
+        guard canBeginFilter(kind) else {
+            if kind != .contentAwareFill { NSSound.beep() }
+            return
+        }
         MouseGesture.watch()
-        guard filterEdit == nil, hueSaturation == nil, kind == .vignette ? canVignette : canAdjustColors else { NSSound.beep(); return }
         if gradientEdit != nil {
             Task { await commitGradient(); beginFilter(kind) }
             return
@@ -1004,10 +1010,10 @@ extension EditorSession {
         } catch { brushError = error.localizedDescription }
     }
 
-    /// Filter › Last Filter (⌘F): the last filter applied, again, with the same settings and no panel, as in Photoshop.
+    /// Filter › Last Filter (⌃⌘F): the last filter applied, again, with the same settings and no panel, as in Photoshop.
     var canRepeatLastFilter: Bool {
-        guard let lastFilter, filterEdit == nil, hueSaturation == nil else { return false }
-        return lastFilter == .vignette ? canVignette : canAdjustColors
+        guard let lastFilter else { return false }
+        return canBeginFilter(lastFilter)
     }
     func repeatLastFilter() async {
         guard let kind = lastFilter, canRepeatLastFilter else { NSSound.beep(); return }

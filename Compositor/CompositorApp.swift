@@ -9,9 +9,11 @@ struct CompositorApp: App {
     private var session: EditorSession { applicationDelegate.session }
     private func filterMenuItem(_ kind: FilterKind) -> some View {
         Button("\(kind.rawValue)…") { session.beginFilter(kind) }
-            .disabled(!(kind == .vignette ? session.canVignette : session.canAdjustColors) || session.hueSaturation != nil)
+            .disabled(!session.canBeginFilter(kind))
     }
     var body: some Scene {
+        let filterGroups = FilterMenuSettings.shared.visibleGroups
+        let filterLayers = FilterMenuSettings.shared.visibleAdjustments
         Window("Compositor", id: "editor") {
             ProjectWorkspaceView(applicationDelegate: applicationDelegate).roundedControls()
         }
@@ -379,13 +381,10 @@ struct CompositorApp: App {
                     }
                         // ⌃⌘F, as in Photoshop; ⌘F is the command palette.
                         .configuredKeyboardShortcut("f", modifiers: [.command, .control]).disabled(!session.canRepeatLastFilter)
-                    Divider()
-                    // Those that can also be adjustment layers, in that menu's order, then the rest.
-                    let layered = AdjustmentKind.filters.compactMap(\.filterKind)
-                    let others = FilterKind.allCases.filter { $0 != .contentAwareFill && !$0.isImageAdjustment && !layered.contains($0) }
-                    ForEach(layered, id: \.self) { filterMenuItem($0) }
-                    Divider()
-                    ForEach(others, id: \.self) { filterMenuItem($0) }
+                    ForEach(filterGroups, id: \.self) { group in
+                        Divider()
+                        ForEach(group, id: \.self) { filterMenuItem($0) }
+                    }
                 }
                 CommandMenu("Layer") {
                     Menu("New Adjustment Layer") {
@@ -393,9 +392,11 @@ struct CompositorApp: App {
                         ForEach(AdjustmentKind.imageAdjustments, id: \.self) { kind in
                             Button(kind.rawValue + (kind.isEditable ? "…" : "")) { session.addAdjustment(kind) }
                         }
-                        Divider()
-                        ForEach(AdjustmentKind.filters, id: \.self) { kind in
-                            Button(kind.rawValue + "…") { session.addAdjustment(kind) }
+                        if !filterLayers.isEmpty {
+                            Divider()
+                            ForEach(filterLayers, id: \.self) { kind in
+                                Button(kind.rawValue + "…") { session.addAdjustment(kind) }
+                            }
                         }
                     }.disabled(!session.canEditLayers || session.document == nil)
                     Button("Edit Adjustment…") {

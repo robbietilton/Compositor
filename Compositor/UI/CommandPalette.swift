@@ -104,9 +104,33 @@ enum CommandPaletteSearch {
 enum CommandPaletteMenu {
     /// `skipping` holds titles left out: top-level menus (Window, Help) and single items (the palette's own).
     /// The app menu, the first in the bar, is always left out.
-    static func entries(in menu: NSMenu, skipping: Set<String>) -> [CommandPaletteEntry] {
+    static func entries(in menu: NSMenu, skipping: Set<String>, for session: EditorSession,
+                        filters: FilterMenuSettings) -> [CommandPaletteEntry] {
         var seen: [String: Int] = [:]
-        return collect(menu, root: menu, path: [], skipping: skipping, seen: &seen)
+        var result = collect(menu, root: menu, path: [], skipping: skipping, seen: &seen)
+        // Hidden filters have no menu item to dispatch to. Keep both ways of running them in search.
+        let hidden = filters.hidden
+        guard !hidden.isEmpty else { return result }
+        if !skipping.contains("Filter") {
+            for kind in FilterMenuSettings.layerFilters + FilterMenuSettings.otherFilters where hidden.contains(kind) {
+                let title = "Filter › \(kind.rawValue)…"
+                guard seen[title] == nil, !skipping.contains(kind.rawValue + "…") else { continue }
+                result.append(CommandPaletteEntry(id: title, shortcut: nil, isEnabled: session.canBeginFilter(kind)) {
+                    [weak session] in session?.beginFilter(kind)
+                })
+            }
+        }
+        if !skipping.contains("Layer"), !skipping.contains("New Adjustment Layer") {
+            for kind in AdjustmentKind.filters {
+                guard let filter = kind.filterKind, hidden.contains(filter) else { continue }
+                let title = "Layer › New Adjustment Layer › \(kind.rawValue)…"
+                guard seen[title] == nil, !skipping.contains(kind.rawValue + "…") else { continue }
+                result.append(CommandPaletteEntry(id: title, shortcut: nil, isEnabled: session.canEditLayers) {
+                    [weak session] in session?.addAdjustment(kind)
+                })
+            }
+        }
+        return result
     }
 
     private static func collect(_ menu: NSMenu, root: NSMenu, path: [String], skipping: Set<String>,
