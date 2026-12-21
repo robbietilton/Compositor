@@ -835,7 +835,7 @@ final class EditorSession {
 
     /// Puts the develop sheet up and waits for the choice; nil means the import was cancelled.
     func developRaw(_ url: URL) async -> RawDevelopSettings? {
-        let asShot = RawImporter.asShot(url) ?? RawDevelopSettings()
+        let asShot = await RawImporter.Queue.shared.asShot(url) ?? RawDevelopSettings()
         if let confirmRawDevelop { return await confirmRawDevelop(url, asShot) }
         return await withCheckedContinuation { continuation in
             rawContinuation = continuation
@@ -855,8 +855,8 @@ final class EditorSession {
     func endRawDevelop() {
         showsRawDevelop = false
         rawImporting = false
+        if let url = rawDevelop?.url { Task { await RawImporter.Queue.shared.release(url) } }
         rawDevelop = nil
-        Task { await RawImporter.Queue.shared.release() }
     }
     @ObservationIgnored private var conversionContinuation: CheckedContinuation<Bool, Never>?
     /// Cancel pressed while a Photoshop file was still being read.
@@ -1204,23 +1204,20 @@ final class EditorSession {
                     let (movie, frame) = try await MovieFramePicker.open(url, remainingPixels: DocumentLimits.documentPixelBudget - usedPixels)
                     insert(frame, centeredAt: point, movie: movie)
                 } else if RawImporter.matches(url) {
-                    guard let size = RawImporter.pixelSize(url) else { throw ImageImportError.unreadable }
+                    guard let size = await RawImporter.Queue.shared.pixelSize(url) else { throw ImageImportError.unreadable }
                     guard size.width <= DocumentLimits.maxSide, size.height <= DocumentLimits.maxSide,
                           size.width * size.height <= DocumentLimits.documentPixelBudget - usedPixels else { throw ImageImportError.tooLarge }
                     let settings: RawDevelopSettings
                     if let overrides = request.rawOverrides {
-                        guard let asShot = RawImporter.asShot(url) else { throw ImageImportError.unreadable }
+                        guard let asShot = await RawImporter.Queue.shared.asShot(url) else { throw ImageImportError.unreadable }
                         settings = try overrides(asShot)
                     } else {
                         guard let chosen = await developRaw(url) else { continue }
                         settings = chosen
                     }
                     defer { if rawImporting { endRawDevelop() } }
-                    // Seconds of work: off the main actor, or pressing Import freezes the window.
-                    // A 16-bit layer: a RAW's latitude stays for later Levels, Curves and Camera Raw (`DeepLayer`).
-                    guard let developed = await RawImporter.Queue.shared.develop(url, settings: settings, limit: nil, sixteenBit: true)
-                    else { throw ImageImportError.unreadable }
-                    insert(try DeepLayer.asset(developed, name: url.deletingPathExtension().lastPathComponent), centeredAt: point)
+                    // Off the main actor, layer and all, or pressing Import freezes the window.
+                    insert(try await RawImporter.Queue.shared.layer(url, settings: settings), centeredAt: point)
                     if rawOpensCameraRaw { cameraRawAfterImport = activeLayerID }
                     rawOpensCameraRaw = false
                 } else if UTType(filenameExtension: url.pathExtension)?.conforms(to: .svg) == true {

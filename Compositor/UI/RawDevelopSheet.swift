@@ -99,6 +99,8 @@ struct RawDevelopSheet: View {
         let image = await RawImporter.Queue.shared.develop(file, settings: current, limit: 800)
         guard !Task.isCancelled else { return }
         if let image { preview = image }
+        // Most are imported as they come: the full frame is developed meanwhile, for Import to find ready.
+        if revision == 0, image != nil { await RawImporter.Queue.shared.prepare(file, settings: current) }
     }
 
     private func slider(_ title: String, value: Binding<Float>, range: ClosedRange<Float>,

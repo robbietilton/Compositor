@@ -68,10 +68,30 @@ nonisolated enum RawImporter {
     actor Queue {
         static let shared = Queue()
         private var cached: (url: URL, limit: CGFloat, filter: CIRAWFilter)?
+        /// The layer the sheet's file makes if it's imported as it was first shown, made while the person looks at it.
+        private var prepared: (url: URL, settings: RawDevelopSettings, layer: Task<ImportedImage?, Never>)?
 
-        /// `sixteenBit`: the full frame at 16 bits a channel, for a 16-bit layer (`DeepLayer`); otherwise dithered to 8.
-        func develop(_ url: URL, settings: RawDevelopSettings, limit: CGFloat?, sixteenBit: Bool = false) -> CGImage? {
-            guard let limit else { return try? RawImporter.develop(url, settings: settings, limit: nil, sixteenBit: sixteenBit) }
+        /// Off the main thread, as `asShot` is: each is quick, but the first after launch loads the system's RAW engine.
+        func pixelSize(_ url: URL) -> (width: Int, height: Int)? { RawImporter.pixelSize(url) }
+        func asShot(_ url: URL) -> RawDevelopSettings? { RawImporter.asShot(url) }
+
+        /// Starts on the layer for `url` before it's asked for. Only while its copies fit easily in memory.
+        func prepare(_ url: URL, settings: RawDevelopSettings) {
+            guard prepared?.url != url || prepared?.settings != settings,
+                  let size = RawImporter.pixelSize(url), RawImporter.canPrepare(pixels: size.width * size.height) else { return }
+            prepared = (url, settings, Task.detached(priority: .userInitiated) { try? RawImporter.layer(url, settings: settings) })
+        }
+
+        /// The developed RAW as a 16-bit layer: the one prepared, when it was made with these very settings.
+        func layer(_ url: URL, settings: RawDevelopSettings) async throws -> ImportedImage {
+            let ready = prepared
+            prepared = nil
+            if let ready, ready.url == url, ready.settings == settings, let layer = await ready.layer.value { return layer }
+            return try RawImporter.layer(url, settings: settings)
+        }
+
+        /// The preview the sheet shows, no longer than `limit` on its long side.
+        func develop(_ url: URL, settings: RawDevelopSettings, limit: CGFloat) -> CGImage? {
             let filter: CIRAWFilter
             if let cached, cached.url == url, cached.limit == limit {
                 filter = cached.filter
@@ -88,8 +108,11 @@ nonisolated enum RawImporter {
             return RawImporter.render(filter, settings: settings)
         }
 
-        /// Lets go of the decoded frame when the sheet closes.
-        func release() { cached = nil }
+        /// Lets go of what's held for `url` when its sheet closes. The next file's may be here already.
+        func release(_ url: URL) {
+            if cached?.url == url { cached = nil }
+            if prepared?.url == url { prepared = nil }
+        }
     }
 
     /// Every camera RAW the system can develop — 30 formats, from Canon and Nikon to DNG — rather
@@ -116,6 +139,20 @@ nonisolated enum RawImporter {
         settings.supportsLensCorrection = filter.isLensCorrectionSupported
         settings.supportsHighlightRecovery = filter.isHighlightRecoverySupported
         return settings
+    }
+
+    /// Whether a layer of `pixels` may be made ahead of time: at 12 bytes a pixel, within a sixteenth of the memory there
+    /// is (89 megapixels on a Mac with 16 GB).
+    static func canPrepare(pixels: Int, memory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
+        pixels <= Int(memory / 16) / 12
+    }
+
+    /// The full frame at `settings` as a 16-bit layer, so a RAW's latitude stays for later Levels, Curves and Camera Raw
+    /// (`DeepLayer`), named for its file.
+    static func layer(_ url: URL, settings: RawDevelopSettings) throws -> ImportedImage {
+        try autoreleasepool {
+            try DeepLayer.asset(develop(url, settings: settings, sixteenBit: true), name: url.deletingPathExtension().lastPathComponent)
+        }
     }
 
     /// The developed image. `limit` caps the long edge for the preview the sheet shows while the
