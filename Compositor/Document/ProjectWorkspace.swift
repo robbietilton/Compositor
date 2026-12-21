@@ -219,7 +219,8 @@ final class ProjectWorkspace {
                     await copyLayer(id, into: destination, at: point)
                 }
             } else {
-                await ImageFileDrop.importProviders([provider], into: current.session, at: point, workspace: self, destination: destination)
+                // Centered on the canvas, as File › Import places it, wherever it was let go.
+                await ImageFileDrop.importProviders([provider], into: current.session, at: nil, workspace: self, destination: destination)
             }
         }
     }

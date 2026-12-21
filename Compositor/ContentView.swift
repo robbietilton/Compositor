@@ -158,7 +158,7 @@ struct ContentView: View {
                 guard workspace.canSwitch, workspace.canReceiveDrag(into: destination) else { return false }
                 Task { await workspace.receiveProviders(providers, into: destination, at: point) }
             } else {
-                Task { await ImageFileDrop.importProviders(providers, into: session, at: point) }
+                Task { await ImageFileDrop.importProviders(providers, into: session, at: nil) }
             }
             return true
         })

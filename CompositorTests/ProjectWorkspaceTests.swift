@@ -69,6 +69,28 @@ import Testing
         #expect(source.session.document?.layers.first?.id == id)
     }
 
+    /// An image dropped on the canvas is centered on it, wherever the pointer was; a layer from another project still
+    /// lands where it's let go.
+    @Test func aDroppedImageIsCenteredAndADroppedLayerIsNot() async throws {
+        let url = try ImageImportTests().fixture(.png)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let workspace = ProjectWorkspace()
+        let source = workspace.current
+        source.session.createDocument(width: 1000, height: 800)
+        let corner = CGPoint(x: 100, y: 120)
+        await workspace.receiveProviders([try #require(NSItemProvider(contentsOf: url))], into: source.id, at: corner)
+        let dropped = try #require(source.session.activeLayer)
+        #expect(dropped.asset != nil)
+        #expect(abs(dropped.transform.center.x - 500) <= 1 && abs(dropped.transform.center.y - 400) <= 1)
+
+        let target = workspace.addTab(reuseEmpty: false)
+        target.session.createDocument(width: 1000, height: 800)
+        let provider = NSItemProvider(item: Data(dropped.id.uuidString.utf8) as NSData, typeIdentifier: ProjectWorkspace.layerType)
+        await workspace.receiveProviders([provider], into: target.id, at: corner)
+        let copied = try #require(target.session.activeLayer)
+        #expect(abs(copied.transform.center.x - 100) <= 1 && abs(copied.transform.center.y - 120) <= 1)
+    }
+
     /// The only tab, still blank, doesn't close: it would only be replaced. New tabs take the lowest free Untitled
     /// number, so closing the last project gives "Untitled" again rather than counting up (issue #231).
     @Test func untitledNumbersStayLowAndTheBlankTabStays() async {
