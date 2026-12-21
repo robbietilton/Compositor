@@ -12,6 +12,7 @@ struct FilterSheet: View {
         session.updateFilter(value, preview: edit?.preview ?? true)
     }
 
+    @State private var showsExclusions = false
     private var isCameraRaw: Bool { edit?.kind == .cameraRaw }
     /// The widest slider title in the panel, so every slider starts and ends in the same place.
     @State private var labelWidth: CGFloat = 60
@@ -87,6 +88,20 @@ struct FilterSheet: View {
             case .contentAwareFill:
                 Text("Fill the selection using surrounding pixels from this layer.")
                     .fixedSize(horizontal: false, vertical: true)
+                if let edit {
+                    HStack {
+                        Button("Exclude Areas…") { showsExclusions = true }
+                            .popover(isPresented: $showsExclusions) {
+                                FillExclusions(image: edit.previewSource, boxes: Binding(
+                                    get: { settings.fillExclusions },
+                                    set: { boxes in update { $0.fillExclusions = boxes } }))
+                                    .frame(width: 440).padding(16)
+                            }
+                        if !settings.fillExclusions.isEmpty {
+                            Button("Clear Exclusions") { update { $0.fillExclusions = [] } }
+                        }
+                    }
+                }
             case .gaussianBlur:
                 control("Radius", \.radius, range: 0.1...250, unit: "px", decimals: 1, logarithmic: true)
                 Toggle("Preserve Transparency", isOn: flag(\.preserveTransparency))
@@ -188,8 +203,12 @@ struct FilterSheet: View {
                 Toggle("Monochromatic", isOn: flag(\.monochromatic))
             case .dither:
                 ditherControls
+            case .retroPrint:
+                retroPrintControls
             case .scanlines:
                 scanlinesControls
+            case .pixelate:
+                control("Cell Size", \.pixelSize, range: Pixelate.sizeRange, unit: "px", decimals: 0, logarithmic: true)
             case .vignette:
                 HStack(spacing: 10) {
                     Text("Color").frame(width: labelWidth, alignment: .leading)
@@ -223,6 +242,8 @@ struct FilterSheet: View {
             case .bloomGlow:
                 control("Amount", \.bloomAmount, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
                 control("Radius", \.bloomRadius, range: 1...150, unit: "px", decimals: 0, logarithmic: true)
+                control("Threshold", \.bloomThreshold, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
+                    .help("Raise the threshold to make only the brightest areas cast a glow")
             case .tonalContrast:
                 control("Amount", \.tonalAmount, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
                 control("Shadows", \.tonalShadows, range: -100...100, unit: "%", decimals: 0, logarithmic: false)
@@ -384,6 +405,21 @@ struct FilterSheet: View {
             Toggle("Light on Dark", isOn: flag(\.dither.lightOnDark))
                 .help("Draw the marks for the light tones on the dark color, like a glowing screen")
         }
+    }
+
+    @ViewBuilder private var retroPrintControls: some View {
+        control("Dot Size", \.retroPrint.dotSize, range: RetroPrintSettings.dotRange, unit: "px", decimals: 1, logarithmic: true)
+            .help("Spacing of the diagonal halftone dots in layer pixels")
+        control("Ink", \.retroPrint.ink, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
+            .help("Strength of the halftone, deep shadows and warm paper highlights")
+        control("Grain", \.retroPrint.grain, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
+            .help("Fine colored grain, strongest in the midtones")
+        control("Color Separation", \.retroPrint.separation, range: RetroPrintSettings.separationRange, unit: "px", decimals: 1, logarithmic: false)
+            .help("Offset the printing plates to give dots and edges colored fringes")
+        control("Distress", \.retroPrint.distress, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
+            .help("Add flecks and fine scratches where the ink has worn away")
+        control("Glow", \.retroPrint.glow, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
+            .help("Spread light from bright areas beneath the printed texture")
     }
 
     @ViewBuilder private var scanlinesControls: some View {
@@ -762,5 +798,54 @@ private struct BeamDragWatcher: View {
                 monitor = nil
                 session.setVolumetricBeamInteracting(false)
             }
+    }
+}
+
+/// Work in the layer's pixel space even if it is rotated on the canvas.
+private struct FillExclusions: View {
+    let image: CGImage
+    @Binding var boxes: [CGRect]
+    @GestureState private var draft: CGRect?
+
+    private func box(_ drag: DragGesture.Value, in size: CGSize) -> CGRect {
+        let start = drag.startLocation, end = drag.location
+        let rect = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y)
+        return rect.standardized.intersection(CGRect(origin: .zero, size: size))
+            .applying(CGAffineTransform(scaleX: 1 / size.width, y: 1 / size.height))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Drag over anything the fill should avoid copying.").font(.callout)
+            Image(decorative: image, scale: 1)
+                .resizable().scaledToFit()
+                .background(.black.opacity(0.2))
+                .overlay {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        Canvas { context, size in
+                            for box in boxes + (draft.map { [$0] } ?? []) {
+                                let path = Path(box.applying(CGAffineTransform(scaleX: size.width, y: size.height)))
+                                context.fill(path, with: .color(.red.opacity(0.4)))
+                                context.stroke(path, with: .color(.white), lineWidth: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 2)
+                            .updating($draft) { drag, state, _ in state = box(drag, in: size) }
+                            .onEnded { drag in
+                                let area = box(drag, in: size)
+                                if !area.isEmpty { boxes.append(area) }
+                            })
+                    }
+                }
+                .frame(maxHeight: 300)
+            HStack {
+                Button("Undo Last") { boxes.removeLast() }
+                Button("Clear All") { boxes = [] }
+            }
+            .disabled(boxes.isEmpty)
+        }
+        .padding(.top, 6)
     }
 }

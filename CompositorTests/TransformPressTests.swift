@@ -45,12 +45,54 @@ struct TransformPressTests {
 
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 0.5 && abs(a.y - b.y) < 0.5 }
 
+    @Test func warpDragsStayPendingAndOptionPinsInsteadOfDuplicating() throws {
+        let (session, view, window) = try makeCanvas()
+        session.beginWarp()
+        let transform = try #require(session.transformEdit?.draft)
+        let points = WarpMesh().controls(transform)
+        try drag(session, view, in: window, from: points[5], to: points[5], flags: .option)
+        #expect(session.transformEdit?.mesh?.pins == [5])
+        #expect(session.document?.layers.count == 1)
+        let end = CGPoint(x: 145, y: 75)
+        try drag(session, view, in: window, from: points[16], to: end)
+        let mesh = try #require(session.transformEdit?.mesh)
+        #expect(near(mesh.controls(transform)[16], end))
+        #expect(near(mesh.controls(transform)[5], points[5]))
+        #expect(session.transformEdit?.persistent == true)
+        try drag(session, view, in: window, from: points[5], to: points[5], flags: .option)
+        try drag(session, view, in: window, from: points[5], to: end)
+        let updated = try #require(session.transformEdit?.mesh)
+        #expect(near(updated.controls(transform)[5], end))
+    }
+
     @Test func draggingOutsideTheLayerMovesIt() throws {
         let (session, view, window) = try makeCanvas()
         try drag(session, view, in: window, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 40, y: 30), flags: .control)
         #expect(session.transformEdit == nil)
         let origin = try #require(session.activeLayer?.transform.origin)
         #expect(near(origin, CGPoint(x: 170, y: 110)), "layer origin \(origin)")
+    }
+
+    @Test func draggingInsideWarpMovesNearbyUnpinnedPoints() throws {
+        let (session, view, window) = try makeCanvas()
+        session.beginWarp()
+        let transform = try #require(session.transformEdit?.draft)
+        let original = WarpMesh().controls(transform)
+        try drag(session, view, in: window, from: original[5], to: original[5], flags: .option)
+        let center = transform.point(CGPoint(x: 0.5, y: 0.5))
+        try drag(session, view, in: window, from: center, to: CGPoint(x: center.x, y: center.y - 20))
+        let mesh = try #require(session.transformEdit?.mesh)
+        let moved = mesh.controls(transform)
+        for i in 0..<16 {
+            let dy = [6, 9, 10].contains(i) ? -20.0 * 64 / 81 : 0
+            #expect(near(moved[i], CGPoint(x: original[i].x, y: original[i].y + dy)))
+        }
+        // The center cell has shifted above its original position. Hit its current shape.
+        let currentCenter = mesh.grid(transform, divisions: 12)[6 * 13 + 6]
+        let unit = try #require(mesh.surfacePoint(at: currentCenter, transform: transform))
+        #expect(near(unit, CGPoint(x: 0.5, y: 0.5)))
+        #expect(mesh.surfacePoint(at: transform.origin, transform: transform) != nil)
+        #expect(mesh.surfacePoint(at: CGPoint(x: transform.origin.x - 15, y: center.y), transform: transform) == nil)
     }
 
     @Test func optionDraggingOutsideTheLayerDuplicatesIt() throws {

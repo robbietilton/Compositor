@@ -1,5 +1,6 @@
 #include "HealPixels.h"
 #include "PatchPixels.h"
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,27 @@ static double heal_score(const uint8_t *rgba, size_t stride, const uint8_t *role
     return n ? sum / n : INFINITY;
 }
 
+static void relax_tile(float *value, const uint8_t *role, long w, long h, long x0, long x1, long y0, long y1) {
+    const float omega = 1.8f;
+    for (long y = y0; y < y1; ++y) for (long x = x0; x < x1; ++x) {
+        long p = y * w + x;
+        if (role[p] != HOLE) continue;
+        float sum[4] = {0, 0, 0, 0};
+        int n = 0;
+        long neighbors[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+        for (int k = 0; k < 4; ++k) {
+            long nx = neighbors[k][0], ny = neighbors[k][1];
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            long q = ny * w + nx;
+            if (role[q] == OUTSIDE) continue;
+            for (int c = 0; c < 4; ++c) sum[c] += value[q * 4 + c];
+            ++n;
+        }
+        if (!n) continue;
+        for (int c = 0; c < 4; ++c) value[p * 4 + c] += omega * (sum[c] / n - value[p * 4 + c]);
+    }
+}
+
 void heal_membrane(float *value, const uint8_t *role, long w, long h, int depth) {
     int iterations = 300;
     if (w > 32 && h > 32 && depth < 16) {
@@ -87,27 +109,32 @@ void heal_membrane(float *value, const uint8_t *role, long w, long h, int depth)
         free(coarse);
         free(coarseRole);
     }
-    const float omega = 1.8f;
-    for (int it = 0; it < iterations; ++it) {
-        for (long y = 0; y < h; ++y) {
-            for (long x = 0; x < w; ++x) {
-                long p = y * w + x;
-                if (role[p] != HOLE) continue;
-                float sum[4] = {0, 0, 0, 0};
-                int n = 0;
-                long neighbors[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
-                for (int k = 0; k < 4; ++k) {
-                    long nx = neighbors[k][0], ny = neighbors[k][1];
-                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-                    long q = ny * w + nx;
-                    if (role[q] == OUTSIDE) continue;
-                    for (int c = 0; c < 4; ++c) sum[c] += value[q * 4 + c];
-                    ++n;
-                }
-                if (!n) continue;
-                for (int c = 0; c < 4; ++c) value[p * 4 + c] += omega * (sum[c] / n - value[p * 4 + c]);
-            }
-        }
+    long x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (long y = 0; y < h; ++y) for (long x = 0; x < w; ++x) {
+        if (role[y * w + x] != HOLE) continue;
+        if (x < x0) x0 = x;
+        if (x >= x1) x1 = x + 1;
+        if (y < y0) y0 = y;
+        if (y >= y1) y1 = y + 1;
+    }
+    if (x0 >= x1) return;
+    enum { tile = 64 };
+    long cols = (x1 - x0 + tile - 1) / tile, rows = (y1 - y0 + tile - 1) / tile;
+    if (cols * rows < 10) {
+        for (int i = 0; i < iterations; ++i) relax_tile(value, role, w, h, x0, x1, y0, y1);
+        return;
+    }
+    // A sweep reads fresh values above and left, previous values below and right.
+    // Tile (x, y) in sweep i therefore runs on diagonal x + y + 2*i: all four
+    // dependencies finished on the preceding diagonal, with no change in arithmetic.
+    for (long wave = 0; wave <= cols + rows - 2 + 2 * (iterations - 1); ++wave) {
+        dispatch_apply((size_t)(rows * cols), DISPATCH_APPLY_AUTO, ^(size_t index) {
+            long tx = (long)index % cols, ty = (long)index / cols;
+            long twice = wave - tx - ty;
+            if (twice < 0 || twice >= 2 * iterations || twice % 2) return;
+            long x = x0 + tx * tile, y = y0 + ty * tile;
+            relax_tile(value, role, w, h, x, x + tile < x1 ? x + tile : x1, y, y + tile < y1 ? y + tile : y1);
+        });
     }
 }
 

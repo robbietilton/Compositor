@@ -1,4 +1,5 @@
 #include "PatchPixels.h"
+#include "EdgeFill.h"
 #include "HealPixels.h"
 #include <dispatch/dispatch.h>
 #include <float.h>
@@ -39,6 +40,7 @@ typedef struct {
     float *distance;   // per target: the mean squared difference to that match
     int *sources;      // every source center, for random picks
     int sourceCount;
+    int localSearch;   // coarsest level of a canvas extension only
 } Level;
 
 static void level_free(Level *L) {
@@ -116,6 +118,28 @@ static int level_classify(Level *L) {
 static float patch_distance(const Level *L, int p, int q, float best) {
     int w = L->w, h = L->h, px = p % w, py = p / w, qx = q % w, qy = q / w;
     float limit = best == FLT_MAX ? FLT_MAX : best * L->counts[p], sum = 0;
+    // An extension has no opposite edge to constrain it. Favor nearby samples
+    // while laying out the scene, then let fine detail match freely.
+    if (L->localSearch) {
+        // Give patches within ten coarse pixels equal footing to avoid tiling
+        // the very closest strip. Cap the penalty on long, narrow canvases.
+        float dx = px - qx, dy = py - qy;
+        float penalty = 10 * fmaxf(0, dx * dx + dy * dy - 100);
+        sum = fminf(penalty, 12000) * L->counts[p];
+        if (sum >= limit) return FLT_MAX;
+    }
+    // A full patch has no edges or transparent pixels to skip. Keep the same
+    // accumulation order and early exit so ties still choose the same match.
+    enum { side = 2 * R + 1 };
+    if (L->counts[p] == side * side) {
+        for (int dy = -R; dy <= R; ++dy) {
+            const float *t = L->color + (size_t)(p + dy * w - R) * CH;
+            const float *s = L->color + (size_t)(q + dy * w - R) * CH;
+            for (int c = 0; c < side * CH; ++c) { float d = t[c] - s[c]; sum += d * d; }
+            if (sum >= limit) return FLT_MAX;
+        }
+        return sum / (side * side);
+    }
     for (int dy = -R; dy <= R; ++dy) {
         int y = py + dy;
         if (y < 0 || y >= h) continue;
@@ -188,6 +212,14 @@ static void vote(Level *L, float sharpness) {
     long count = 0;
     for (int p = 0; p < w * h; ++p) if (L->target[p] && L->distance[p] < FLT_MAX) { total += L->distance[p]; ++count; }
     float spread = (2.0f * (float)(count ? total / count : 1) + 1.0f) / sharpness;
+    // Each match contributes to up to 49 pixels. Compute its weight once.
+    // Distances are measured again after each vote except the last, where
+    // adapt_color still needs them. If the scratch allocation fails, compute inline.
+    float *weightAt = sharpness == SHARP_FINISH ? malloc((size_t)w * h * sizeof(float)) : L->distance;
+    if (weightAt) in_row_bands(h, ^(int band, int start, int end) {
+        for (int p = start * w; p < end * w; ++p)
+            if (L->target[p] && L->distance[p] != FLT_MAX) weightAt[p] = expf(-L->distance[p] / spread);
+    });
     in_row_bands(h, ^(int band, int start, int end) {
         for (int y = start; y < end; ++y) {
             for (int x = 0; x < w; ++x) {
@@ -201,8 +233,8 @@ static void vote(Level *L, float sharpness) {
                         int px = x - dx, p = py * w + px;
                         if (px < 0 || px >= w || !L->target[p] || L->distance[p] == FLT_MAX) continue;
                         int q = L->match[p];
-                        const float *s = L->color + ((size_t)(q / w + dy) * w + (size_t)(q % w + dx)) * CH;
-                        float weight = expf(-L->distance[p] / spread);
+                        const float *s = L->color + (size_t)(q + dy * w + dx) * CH;
+                        float weight = weightAt ? weightAt[p] : expf(-L->distance[p] / spread);
                         for (int c = 0; c < CH; ++c) sum[c] += s[c] * weight;
                         weights += weight;
                     }
@@ -211,6 +243,7 @@ static void vote(Level *L, float sharpness) {
             }
         }
     });
+    if (weightAt != L->distance) free(weightAt);
 }
 
 // What the matches say the pixel at (x, y) should be, blended as `vote` blends them.
@@ -238,7 +271,7 @@ static int predict(const Level *L, int x, int y, float spread, float out[4]) {
 // Matches its surroundings' tone, as the healing brush does: copied texture can come from somewhere a little
 // lighter or darker (further along a sky's gradient, say), which leaves a visible rim. Along the hole's edge, the
 // difference between the image and what the matches predict there is spread smoothly across the hole and added.
-static int adapt_color(Level *L) {
+static int adapt_color(Level *L, int extending) {
     int w = L->w, h = L->h, n = w * h;
     double total = 0;
     long count = 0;
@@ -261,6 +294,26 @@ static int adapt_color(Level *L) {
         }
         float predicted[4];
         if (!touches || !predict(L, x, y, spread, predicted)) continue;
+        // On an open edge the final sharp vote can differ substantially from
+        // the predicted blend. Anchor the correction to the actual filled side
+        // of the seam, leaving more of the original contrast in busy texture.
+        if (extending) {
+            float sum[3] = {0};
+            int neighbors = 0;
+            for (int i = 0; i < 4; ++i) {
+                static const int dx[] = {-1, 1, 0, 0}, dy[] = {0, 0, -1, 1};
+                int qx = x + dx[i], qy = y + dy[i];
+                if (qx < 0 || qx >= w || qy < 0 || qy >= h) continue;
+                int q = qy * w + qx;
+                if (!L->hole[q]) continue;
+                for (int c = 0; c < 3; ++c) sum[c] += L->color[(size_t)q * CH + c];
+                ++neighbors;
+            }
+            const float *v = L->color + (size_t)p * CH;
+            float blend = 64 / (64 + v[4] + v[5]);
+            if (neighbors) for (int c = 0; c < 3; ++c)
+                predicted[c] += blend * (sum[c] / neighbors - predicted[c]);
+        }
         role[p] = 1;
         for (int c = 0; c < 4; ++c) {
             offset[(size_t)p * 4 + c] = L->color[(size_t)p * CH + c] - predicted[c];
@@ -434,17 +487,24 @@ static void upsample(const Level *C, Level *F, uint32_t seed) {
     }
 }
 
-int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed) {
+static int fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed, const uint8_t *excluded, int quilt) {
     // Work on the hole and the image around it: room to find texture, without a whole large layer at every size.
     int x0 = width, y0 = height, x1 = 0, y1 = 0;
+    size_t selected = 0, transparent = 0;
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
         if (!hole[(size_t)y * holeStride + x]) continue;
+        ++selected;
+        if (!rgba[(size_t)y * stride + (size_t)x * 4 + 3]) ++transparent;
         if (x < x0) x0 = x;
         if (x + 1 > x1) x1 = x + 1;
         if (y < y0) y0 = y;
         if (y + 1 > y1) y1 = y + 1;
     }
     if (x1 <= x0) return 1;
+    // Allow the selection to overlap the photo a little. Removing an opaque
+    // object, even one touching the frame, keeps the usual unrestricted search.
+    int extending = (x0 == 0 || y0 == 0 || x1 == width || y1 == height) && transparent > selected / 2;
+    if (quilt && extending && edge_fill(rgba, stride, hole, holeStride, excluded, width, height, seed)) return 1;
     int size = x1 - x0 > y1 - y0 ? x1 - x0 : y1 - y0, margin = size < 64 ? 64 : size;
     int bx0 = x0 - margin < 0 ? 0 : x0 - margin, by0 = y0 - margin < 0 ? 0 : y0 - margin;
     int bx1 = x1 + margin > width ? width : x1 + margin, by1 = y1 + margin > height ? height : y1 + margin;
@@ -460,7 +520,8 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
             const uint8_t *s = rgba + (size_t)(by0 + y) * stride + (size_t)(bx0 + x) * 4;
             int p = y * fine->w + x;
             fine->hole[p] = hole[(size_t)(by0 + y) * holeStride + bx0 + x] != 0;
-            fine->known[p] = !fine->hole[p] && s[3] == 255;
+            fine->known[p] = !fine->hole[p] && s[3] == 255
+                && (!excluded || !excluded[(size_t)(by0 + y) * width + bx0 + x]);
             fine->color[(size_t)p * CH + 4] = fine->color[(size_t)p * CH + 5] = 0;
             for (int c = 0; c < 4; ++c) fine->color[(size_t)p * CH + c] = s[c];
         }
@@ -478,6 +539,7 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
         ++count;
     }
     Level *coarsest = &levels[count - 1];
+    coarsest->localSearch = extending && count > 1;
     fill_inward(coarsest);
     match_randomly(coarsest, seed);
     measure(coarsest);
@@ -490,7 +552,7 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
         if (!settle(&levels[i], i == 0 ? 4 : 6, seed + 0x1000u * (uint32_t)(i + 1))) goto done;
     }
     vote(fine, SHARP_FINISH);
-    if (!adapt_color(fine)) goto done;
+    if (!adapt_color(fine, extending)) goto done;
     for (int y = 0; y < fine->h; ++y) {
         for (int x = 0; x < fine->w; ++x) {
             int p = y * fine->w + x;
@@ -506,4 +568,13 @@ int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStr
 done:
     for (int i = 0; i < MAX_LEVELS; ++i) level_free(&levels[i]);
     return status;
+}
+
+// Spot Healing shares the original patch search, including for strokes at the frame.
+int patch_fill(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed) {
+    return fill(rgba, stride, hole, holeStride, width, height, seed, NULL, 0);
+}
+
+int patch_fill_excluding(uint8_t *rgba, size_t stride, const uint8_t *hole, size_t holeStride, int width, int height, uint32_t seed, const uint8_t *excluded) {
+    return fill(rgba, stride, hole, holeStride, width, height, seed, excluded, 1);
 }

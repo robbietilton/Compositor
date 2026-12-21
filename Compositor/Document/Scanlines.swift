@@ -73,25 +73,10 @@ nonisolated struct ScanlinesSettings: Equatable, Sendable {
             failed = scanlines_apply(pixels, width, height, stride, &params) == 0
         }
         if failed { throw ExportError.render }
-        return settings.glow > 0 ? try settings.glowing(drawn) : drawn
-    }
-
-    /// The lines' light, blurred across a few line spacings and added back over them, as a CRT's phosphors bloom.
-    private func glowing(_ image: CGImage) throws -> CGImage {
-        let extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        // The glow is wide and soft, so it's blurred at a fraction of the size and scaled back up: the same light for a
-        // small part of the work.
-        let sigma = lineSpacing * 3 + 3, shrink = max(1, (sigma / 4).rounded(.down))
-        let blurred = CIImage(cgImage: image).clampedToExtent()
-            .transformed(by: CGAffineTransform(scaleX: 1 / shrink, y: 1 / shrink))
-            .applyingGaussianBlur(sigma: sigma / shrink)
-            .transformed(by: CGAffineTransform(scaleX: shrink, y: shrink))
-            .cropped(to: extent)
-        let bloom = try BrushRaster.copy(try PixelAdjust.render(blurred, width: image.width, height: image.height, isMask: false))
-        let result = try BrushRaster.copy(image)
-        guard let pixels = result.data, let light = bloom.data, bloom.bytesPerRow == result.bytesPerRow else { throw ExportError.render }
-        dither_glow(pixels.assumingMemoryBound(to: UInt8.self), light.assumingMemoryBound(to: UInt8.self), image.width, image.height,
-                    result.bytesPerRow, Float(glow / 100 * 2.5))
+        guard settings.glow > 0 else { return drawn }
+        let result = try BrushRaster.copy(drawn)
+        try PixelFilter.addGlow(to: result, from: CIImage(cgImage: drawn), sigma: settings.lineSpacing * 3 + 3,
+                                amount: settings.glow / 100 * 2.5)
         guard let glowing = result.makeImage() else { throw ExportError.render }
         return glowing
     }

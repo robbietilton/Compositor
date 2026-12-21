@@ -10,6 +10,17 @@ struct TransformInspector: View {
         HStack(spacing: 12) {
           Text(session.transformTargetsMask ? "Transform Mask" : "Transform").font(ToolHeaderStyle.titleFont)
               .padding(.leading, 18)
+          if session.transformEdit?.mesh != nil {
+              ToolHeaderPill(segmentWidth: 34) {
+                  Button { session.transformEdit?.mesh = WarpMesh() } label: {
+                      Image(systemName: "arrow.counterclockwise")
+                  }
+                  .help("Reset Warp").accessibilityLabel("Reset Warp")
+              }
+              Text("Drag squares to reshape or circles to bend edges. Option-click a square to pin or release it.")
+                  .foregroundStyle(.secondary).lineLimit(2)
+              Spacer(minLength: 0)
+          } else {
           // Command flips Auto Select while it's held, and the box shows it flipped (see HeldModifiers).
           Toggle("Auto Select", isOn: Binding(get: { session.transformAutoSelect != held.contains(.command) },
                                               set: { session.transformAutoSelect = $0 != held.contains(.command) }))
@@ -58,9 +69,19 @@ struct TransformInspector: View {
             }.disabled((!session.canTransform && session.transformEdit == nil) || session.transformEdit?.corners != nil)
             // Outside the group the numbers are disabled with, so a move in progress leaves it alone.
             AlignButton(session: session)
+            ToolHeaderPill(segmentWidth: 34) {
+                Button { releaseFocus(); session.beginWarp() } label: {
+                    WarpIcon()
+                }
+                .help("Warp a single image layer with a mesh")
+                .accessibilityLabel("Warp")
+                .accessibilityIdentifier("warpTransform")
+            }
+            .disabled(!session.canStartWarp)
             }
                 .padding(.horizontal, 18)
           }.scrollIndicators(.never)
+          }
           // Only an edit that waits for them — typed values, ⌘T, a distortion — has anything to cancel or apply. A
           // handle drag applies itself on release, and ghosted buttons after it read as the pixels being resampled,
           // which they never are. Left in place unseen, so Escape and Return still reach a drag in progress.
@@ -216,5 +237,40 @@ private struct AlignButton: View {
             Image(systemName: symbol).font(.system(size: 15)).frame(width: 30, height: 28).contentShape(Rectangle())
         }
         .buttonStyle(.borderless).help(title).accessibilityLabel(title)
+    }
+}
+
+private struct WarpIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            // Concentric arcs and spokes, with a square grip at each corner.
+            let center = CGPoint(x: size.width / 2, y: 21)
+            let spread = CGFloat.pi / 7
+            var grid = Path()
+            var grips = Path()
+            for i in 0...3 {
+                let t = CGFloat(i) / 3
+                let radius = 19 - 10 * t
+                grid.move(to: CGPoint(x: center.x - radius * sin(spread), y: center.y - radius * cos(spread)))
+                grid.addArc(center: center, radius: radius,
+                            startAngle: .radians(-.pi / 2 - spread), endAngle: .radians(-.pi / 2 + spread),
+                            clockwise: false)
+                let angle = (2 * t - 1) * spread
+                func point(_ radius: CGFloat) -> CGPoint {
+                    CGPoint(x: center.x + radius * sin(angle), y: center.y - radius * cos(angle))
+                }
+                grid.move(to: point(19))
+                grid.addLine(to: point(9))
+                if i == 0 || i == 3 {
+                    for p in [point(19), point(9)] {
+                        grips.addRect(CGRect(x: p.x - 1.25, y: p.y - 1.25, width: 2.5, height: 2.5))
+                    }
+                }
+            }
+            context.stroke(grid, with: .foreground, lineWidth: 1)
+            context.fill(grips, with: .foreground)
+        }
+        .frame(width: 20, height: 16)
+        .accessibilityHidden(true)
     }
 }

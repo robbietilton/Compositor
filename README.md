@@ -1,3 +1,5 @@
+<p align="left"><img src="docs/images/readme-icon.png" width="108" alt="Compositor icon"></p>
+
 # Compositor
 
 Adobe Photoshop costs too much and tools like GIMP don’t feel familiar enough for me to stay in flow. That’s why I built Compositor.
@@ -5,6 +7,8 @@ Adobe Photoshop costs too much and tools like GIMP don’t feel familiar enough 
 The goal was to create a full-featured image editor that is completely free and open source. I used to use Photoshop for compositing and post-processing, so Compositor is built around that workflow - with the tools needed to create a pixel-perfect final image.
 
 Because it’s open source, you can download the Xcode project and add, remove, or modify any feature to fit your workflow.
+
+![Compositor editing a photo, with its tools on the left and the Layers panel on the right](docs/images/compositor.webp)
 
 ## Installation
 
@@ -36,6 +40,7 @@ AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Com
 ### Transform
 - Non-destructive move, scale, rotate and flip — images keep their full resolution however small you make them
 - Free distort (⌘-drag a handle), with Shift to lock to an axis
+- Warp a single image layer with the curved grid icon immediately to the right of Align in the Move tool’s bar. Drag squares to reshape the grid, drag round handles to bend edges, and Option-click a square to pin or release it. Apply resamples the layer and its linked mask.
 - Transform several layers, or a whole folder, together
 - Snapping to canvas and layer edges and centers, with guides
 - Distances (View › Show › Distances): pixel gaps to the canvas edges and nearby layers while moving a layer, and to the layer under the pointer with ⌘ held
@@ -65,8 +70,9 @@ AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Com
 - Camera Raw filter: light, color, curves, color mixer, color grading, detail, optics and geometry, in a panel beside the canvas; each section resets to its defaults from its header
 - Levels (with Auto), Curves, Hue/Saturation, Exposure, Gradient Map, Grain, Black & White, Color Balance and Invert
 - Gaussian Blur and Motion Blur that spread past a layer's edges
-- Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow, Dither, Scanlines, RGB Split, Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Tonal Contrast, Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Volumetric Beam (the layer as stained glass, lit from behind by a light you aim on a hemisphere in a 3D view or by clicking the canvas, near or as a sun at infinity, sending beams colored by its pixels into hazy air, with diffusion, bloom, a tinted light and a highlight tone curve, remembering its settings from one use of the app to the next), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light), Lens Correction and Remove Background
+- Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow, Dither, Scanlines, Pixelate, RGB Split, Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Tonal Contrast, Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Volumetric Beam (the layer as stained glass, lit from behind by a light you aim on a hemisphere in a 3D view or by clicking the canvas, near or as a sun at infinity, sending beams colored by its pixels into hazy air, with diffusion, bloom, a tinted light and a highlight tone curve, remembering its settings from one use of the app to the next), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light), Lens Correction and Remove Background
 - Live previews, limited to the selection when there is one
+- Undo and redo inside a filter's or Hue/Saturation's panel, for its settings, apart from the document's history
 - Last Filter (⌃⌘F) runs the last filter again with the same settings
 
 ### Canvas and files
@@ -74,6 +80,7 @@ AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Com
 - Search Commands (⌘F): find every menu command and tool by name, as in Raycast or Obsidian, and run it with Return
 - Toggle Fullscreen (F): the canvas alone on black over the whole screen, with every panel put away; F or Esc brings them back
 - Rulers (⌘R), guides dragged from them, a layout grid with adjustable spacing and subdivisions, and Snap To for guides, grid, layers and document bounds
+- Choose Perspective in the Crop ratio menu and drag the four corners to straighten a document or photo taken at an angle
 - Crop with snapping, ratios including 3:4 and 9:16, and Option for symmetric cropping; with a selection, the crop starts at it
 - Canvas Size, Image Size and Trim
 - The tool bar moves into two columns when the window is too short for one

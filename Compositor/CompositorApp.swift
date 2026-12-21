@@ -9,9 +9,11 @@ struct CompositorApp: App {
     private var session: EditorSession { applicationDelegate.session }
     private func filterMenuItem(_ kind: FilterKind) -> some View {
         Button("\(kind.rawValue)…") { session.beginFilter(kind) }
-            .disabled(!(kind == .vignette ? session.canVignette : session.canAdjustColors) || session.hueSaturation != nil)
+            .disabled(!session.canBeginFilter(kind))
     }
     var body: some Scene {
+        let filterGroups = FilterMenuSettings.shared.visibleGroups
+        let filterLayers = FilterMenuSettings.shared.visibleAdjustments
         Window("Compositor", id: "editor") {
             ProjectWorkspaceView(applicationDelegate: applicationDelegate).roundedControls()
         }
@@ -43,6 +45,31 @@ struct CompositorApp: App {
                             }
                         }
                             .configuredKeyboardShortcut("z", modifiers: [.command, .shift])
+                    } else if session.filterEdit != nil {
+                        // A filter's panel has its own undo, of its settings, apart from the document's. A field being
+                        // typed in gives up its typing first, so it shows the settings undone.
+                        Button("Undo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.undoFilterChange()
+                        }
+                            .configuredKeyboardShortcut("z").disabled(!session.canUndoFilterChange)
+                        Button("Redo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.redoFilterChange()
+                        }
+                            .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoFilterChange)
+                    } else if session.hueSaturation != nil {
+                        // Hue/Saturation's panel undoes its own settings too.
+                        Button("Undo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.undoHueSaturationChange()
+                        }
+                            .configuredKeyboardShortcut("z").disabled(!session.canUndoHueSaturationChange)
+                        Button("Redo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.redoHueSaturationChange()
+                        }
+                            .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoHueSaturationChange)
                     } else {
                         // A Save or Open panel's name field undoes its own typing (see `isEditingText`).
                         Button(session.history.canUndo ? "Undo \(session.history.undoName)" : "Undo") {
@@ -354,13 +381,10 @@ struct CompositorApp: App {
                     }
                         // ⌃⌘F, as in Photoshop; ⌘F is the command palette.
                         .configuredKeyboardShortcut("f", modifiers: [.command, .control]).disabled(!session.canRepeatLastFilter)
-                    Divider()
-                    // Those that can also be adjustment layers, in that menu's order, then the rest.
-                    let layered = AdjustmentKind.filters.compactMap(\.filterKind)
-                    let others = FilterKind.allCases.filter { $0 != .contentAwareFill && !$0.isImageAdjustment && !layered.contains($0) }
-                    ForEach(layered, id: \.self) { filterMenuItem($0) }
-                    Divider()
-                    ForEach(others, id: \.self) { filterMenuItem($0) }
+                    ForEach(filterGroups, id: \.self) { group in
+                        Divider()
+                        ForEach(group, id: \.self) { filterMenuItem($0) }
+                    }
                 }
                 CommandMenu("Layer") {
                     Menu("New Adjustment Layer") {
@@ -368,9 +392,11 @@ struct CompositorApp: App {
                         ForEach(AdjustmentKind.imageAdjustments, id: \.self) { kind in
                             Button(kind.rawValue + (kind.isEditable ? "…" : "")) { session.addAdjustment(kind) }
                         }
-                        Divider()
-                        ForEach(AdjustmentKind.filters, id: \.self) { kind in
-                            Button(kind.rawValue + "…") { session.addAdjustment(kind) }
+                        if !filterLayers.isEmpty {
+                            Divider()
+                            ForEach(filterLayers, id: \.self) { kind in
+                                Button(kind.rawValue + "…") { session.addAdjustment(kind) }
+                            }
                         }
                     }.disabled(!session.canEditLayers || session.document == nil)
                     Button("Edit Adjustment…") {

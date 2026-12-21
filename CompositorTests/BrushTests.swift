@@ -33,6 +33,31 @@ struct BrushTests {
             patches: stroke.patches, pixelWidth: stroke.width, pixelHeight: stroke.height, paintingMask: stroke.isMask, sourceRect: stroke.sourceRect, in: context)
         return try #require(context.makeImage())
     }
+    /// A Shift stroke stays on its line to the end: letting go off the line paints nothing out to the pointer.
+    @Test func shiftStrokeEndsOnItsLineWhereverTheMouseIsLetGo() async throws {
+        let session = makeSession(width: 400, height: 300)
+        let view = CanvasView(session: session)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 450), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        let size = try #require(session.document?.size)
+        session.viewport.resize(to: view.bounds.size, backingScale: 1, documentSize: size)
+        func event(_ type: NSEvent.EventType, _ pixel: CGPoint) throws -> NSEvent {
+            let p = session.viewport.viewPoint(from: pixel, documentSize: size)
+            return try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x, y: view.bounds.height - p.y),
+                modifierFlags: .shift, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 100, y: 150)))
+        for x in stride(from: 110, through: 300, by: 10) {
+            view.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: CGFloat(x), y: 152)))
+        }
+        view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 300, y: 260)))
+        #expect(session.brushStroke == nil)
+        let image = try await render(session)
+        #expect(try pixel(image, x: 200, y: 150)[3] == 255, "the line itself is painted")
+        #expect(try pixel(image, x: 300, y: 220)[3] == 0, "nothing runs from the line's end to where the mouse was let go")
+    }
     /// The brush's size and hardness keys work wherever focus sits in the editor window — the
     /// Layers panel, a header control, nothing at all — but never while typing in a text field.
     @Test func bracketKeysReachTheBrushWhereverFocusIsExceptTextFields() throws {

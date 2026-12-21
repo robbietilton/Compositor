@@ -32,4 +32,28 @@ There's no network connection, listening port or background service, and nothing
 
 GIFs and videos import as animated layers. GIF frames and timing have their own tools. Movies stay linked to their original files. Use the timeline in the app to play and scrub them.
 
-Compositor refuses edits while another tool or dialog is in use. Some imports, such as RAW development, need you in the app. If a call times out, check the project before trying again.
+Compositor refuses edits while another tool or dialog is in use. Some imports, such as Photoshop files with conversion choices, need you in the app. If a call times out, check the project before trying again.
+
+## Unattended RAW import
+
+Omit `raw` from `import_media` to choose settings in the usual Develop sheet. Pass `"raw": {}` to skip the sheet and use the camera’s as-shot settings, or override individual controls. For example, these arguments increase exposure by 0.3 EV and set Boost to 0.95.
+
+```json
+{
+  "project_id": "b9fa0039-c316-414d-a2ce-dafcb968037a",
+  "path": "/Users/me/Photos/DSC_1234.NEF",
+  "raw": { "exposure": 0.3, "boost": 0.95 }
+}
+```
+
+Use your active project ID and a local RAW file. The result is a full-resolution 16-bit layer. Call once per file to process a batch.
+
+| Field | Accepted values |
+| --- | --- |
+| `exposure` | −3 to 3 EV |
+| `temperature` | 2000 to 12000 K |
+| `tint` | −150 to 150 |
+| `boost`, `noise_reduction` | 0 to 1 |
+| `lens_correction`, `highlight_recovery` | `true` or `false` |
+
+Noise reduction, lens correction, and highlight recovery depend on camera support. An unsupported or invalid field returns an error naming that field. Supplying `raw` for a non-RAW file also fails.

@@ -1,8 +1,8 @@
-# Compositor project format, versions 1–24
+# Compositor project format, versions 1–25
 
 A `.comp` file is a macOS document package containing `manifest.json` and an `images/` directory of `<layer UUID>.png` assets.
 
-The manifest identifies `com.compositor.project`, version `24` for new saves (versions `1`–`23` remain readable), and the sRGB working space. It stores document UUID, pixel dimensions, active layer UUID, and layers in bottom-to-top order. Each layer stores its UUID, name, visibility, transform (origin, size, clockwise rotation, flips, sampling), and optional image filename. Blank layers have no image asset.
+The manifest identifies `com.compositor.project`, version `25` for new saves (versions `1`–`24` remain readable), and the sRGB working space. It stores document UUID, pixel dimensions, active layer UUID, and layers in bottom-to-top order. Each layer stores its UUID, name, visibility, transform (origin, size, clockwise rotation, flips, sampling), and optional image filename. Blank layers have no image asset.
 
 Embedded PNGs preserve source pixels and transparency; transforms remain separate. Projects survive moving or deleting imported source photos. Saving uses a coordinated atomic package replacement. Unsupported versions, invalid metadata, missing assets, unsafe paths, and oversized data are rejected before replacing the live document.
 
@@ -76,3 +76,5 @@ Version 22 lets a rectangle or ellipse carry an inside stroke on its `shape` sty
 Version 23 adds an optional movie link with a read-only sandbox bookmark, duration and playhead in seconds. The layer image stores the selected frame. Relinking restores scrubbing when the original movie is unavailable.
 
 Version 24 adds a `fill` record to a layer's `effects`, with an `opacity` (0–1) and the optional `enabled` every effect has. It fades the layer's own pixels to that opacity and leaves its other effects as they are, as Photoshop's Fill opacity does: a color overlay, inner glow and inner shadow stay at their own strength, kept to the layer's shape, so at 0 only the effects show. Files declaring versions 1–23 cannot contain it, and older app builds reject v24 rather than drawing the pixels the fill hides.
+
+Version 25 adds an optional `bloomThreshold` (0–100) to `filterLayerSettings` for Bloom / Glow adjustment layers. Raising it limits the glow to brighter sources. A missing value means 0, preserving the appearance of existing layers. Files declaring versions 1–24 cannot contain this field. Older app builds reject v25.

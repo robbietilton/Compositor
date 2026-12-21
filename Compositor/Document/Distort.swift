@@ -161,6 +161,11 @@ nonisolated enum DistortWarp {
     static func warpTrimmed(_ image: CGImage, transform: LayerTransform, corners: [CGPoint], sixteenBit: Bool = false)
         throws -> (image: CGImage, transform: LayerTransform, crop: CGRect) {
         let warped = try warp(image, transform: transform, corners: corners, isMask: false, sixteenBit: sixteenBit)
+        return try trim(warped)
+    }
+
+    static func trim(_ warped: (image: CGImage, transform: LayerTransform)) throws
+        -> (image: CGImage, transform: LayerTransform, crop: CGRect) {
         let full = CGRect(x: 0, y: 0, width: warped.image.width, height: warped.image.height)
         let context = try BrushRaster.context(width: warped.image.width, height: warped.image.height, mask: false)
         BrushRaster.draw(warped.image, in: full, mask: false, context: context)
@@ -262,7 +267,7 @@ extension EditorSession {
     /// Cmd-drag on a transform handle: the corners start moving freely. Each distortion resamples
     /// the pixels, so the edit then waits for Apply rather than applying on mouse-up.
     func beginDistort() {
-        guard let edit = transformEdit, edit.corners == nil, edit.draft.isValid else { return }
+        guard let edit = transformEdit, edit.mesh == nil, edit.corners == nil, edit.draft.isValid else { return }
         transformEdit = TransformEdit(layerID: edit.layerID, draft: edit.draft, persistent: true, floating: edit.floating,
                                       corners: DistortWarp.corners(of: edit.draft), mask: edit.mask, group: edit.group)
     }
@@ -313,6 +318,7 @@ extension EditorSession {
     }
 
     func distortPreview(for layer: ImageLayer) -> (image: CGImage, mask: CGImage?, transform: LayerTransform)? {
+        if transformEdit?.mesh != nil { return meshPreview(for: layer) }
         guard let edit = transformEdit, !edit.mask, let shape = edit.corners, let image = layer.asset?.image,
               let target = distortTarget(for: layer, edit: edit, shape: shape) else { return nil }
         let transform = target.transform, corners = target.corners

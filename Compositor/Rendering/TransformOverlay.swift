@@ -81,7 +81,7 @@ final class TransformOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     var geometry: TransformOverlayGeometry? {
-        guard session.tool == .move, session.showsTransformControls || session.transformEdit?.persistent == true,
+        guard session.transformEdit?.mesh == nil, session.tool == .move, session.showsTransformControls || session.transformEdit?.persistent == true,
               let document = session.document else { return nil }
         // Several layers selected, or a folder: one box around them all.
         if session.transformEdit?.group != nil || (session.transformEdit == nil && session.transformsAsGroup) {
@@ -481,7 +481,64 @@ final class TransformOverlay: NSView {
         context.restoreGState()
     }
 
+    func meshHit(_ point: CGPoint) -> WarpMesh.DragTarget? {
+        guard let edit = session.transformEdit, let mesh = edit.mesh, let size = session.document?.size else { return nil }
+        let controls = mesh.controls(edit.draft)
+        func distance(_ i: Int) -> CGFloat {
+            let p = session.viewport.viewPoint(from: controls[i], documentSize: size)
+            return hypot(p.x - point.x, p.y - point.y)
+        }
+        if let i = controls.indices.min(by: { distance($0) < distance($1) }), distance(i) <= 9 {
+            return .control(i)
+        }
+        let pixel = session.viewport.documentPoint(from: point, documentSize: size)
+        return mesh.surfacePoint(at: pixel, transform: edit.draft).map(WarpMesh.DragTarget.surface)
+    }
+
+    private func drawMesh(_ mesh: WarpMesh, transform: LayerTransform, size: CGSize, in context: CGContext) {
+        func view(_ p: CGPoint) -> CGPoint { session.viewport.viewPoint(from: p, documentSize: size) }
+        let controls = mesh.controls(transform).map(view)
+        let divisions = 48
+        let points = mesh.grid(transform, divisions: divisions).map(view)
+        let path = CGMutablePath()
+        for i in stride(from: 0, through: divisions, by: divisions / 3) {
+            path.addLines(between: (0...divisions).map { points[i * (divisions + 1) + $0] })
+            path.addLines(between: (0...divisions).map { points[$0 * (divisions + 1) + i] })
+        }
+        for (i, anchor) in WarpMesh.anchors.enumerated() {
+            path.move(to: controls[anchor])
+            path.addLine(to: controls[16 + i])
+        }
+        context.saveGState()
+        for (color, width) in [(NSColor.white.withAlphaComponent(0.75), 2.5), (NSColor.black.withAlphaComponent(0.8), 1.0)] {
+            context.addPath(path)
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(width)
+            context.strokePath()
+        }
+        for (i, point) in controls.enumerated() {
+            let radius: CGFloat = i >= 16 ? 3 : WarpMesh.corners.contains(i) ? 5 : 4
+            let rect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
+            let pinned = mesh.pins.contains(i)
+            context.setFillColor((pinned ? NSColor.systemOrange : i >= 16 ? NSColor.black : NSColor.white).cgColor)
+            context.setStrokeColor((i >= 16 ? NSColor.white : NSColor.black).cgColor)
+            if i >= 16 { context.addEllipse(in: rect) } else { context.addRect(rect) }
+            context.drawPath(using: .fillStroke)
+            if pinned {
+                context.move(to: rect.origin)
+                context.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+                context.strokePath()
+            }
+        }
+        context.restoreGState()
+    }
+
     private func drawTransformHandles() {
+        if let edit = session.transformEdit, let mesh = edit.mesh, let size = session.document?.size,
+           let context = NSGraphicsContext.current?.cgContext {
+            drawMesh(mesh, transform: edit.draft, size: size, in: context)
+            return
+        }
         guard let geometry, let context = NSGraphicsContext.current?.cgContext else { return }
         let path = CGMutablePath()
         path.move(to: geometry.handles[0])
@@ -511,8 +568,16 @@ final class TransformOverlay: NSView {
         guard let rect = cropViewRect else { return [] }
         return LayerTransform.handles.map { CGPoint(x: rect.minX + $0.x * rect.width, y: rect.minY + $0.y * rect.height) }
     }
+    /// With Perspective on, the four corners in view coordinates, in handle order.
+    var cropCornerHandles: [CGPoint] {
+        guard let corners = session.visibleCropCorners, let document = session.document else { return [] }
+        return corners.map { session.viewport.viewPoint(from: $0, documentSize: document.size) }
+    }
+    var cropCornerRegions: [CGRect] {
+        cropCornerHandles.map { CGRect(x: $0.x - 10, y: $0.y - 10, width: 20, height: 20) }
+    }
     var cropResizeRegions: [(index: Int, rect: CGRect)] {
-        guard let rect = cropViewRect else { return [] }
+        guard session.visibleCropCorners == nil, let rect = cropViewRect else { return [] }
         let handles = cropHandles
         let radius: CGFloat = 10
         var regions = [0, 2, 4, 6].map { index in
@@ -616,8 +681,45 @@ final class TransformOverlay: NSView {
         context.restoreGState()
     }
 
+    /// The corners' shape, shaded outside, with a grid drawn in the same perspective to line up with what's square.
+    private func drawPerspectiveCrop(_ corners: [CGPoint], in context: CGContext) {
+        let shape = CGMutablePath()
+        shape.addLines(between: corners)
+        shape.closeSubpath()
+        context.saveGState()
+        context.addRect(bounds)
+        context.addPath(shape)
+        context.setFillColor(NSColor.black.withAlphaComponent(0.6).cgColor)
+        context.drawPath(using: .eoFill)
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.4).cgColor)
+        let map = DistortWarp.homography(corners)
+        for index in 1...3 {
+            let fraction = CGFloat(index) / 4
+            context.move(to: map(CGPoint(x: fraction, y: 0)))
+            context.addLine(to: map(CGPoint(x: fraction, y: 1)))
+            context.move(to: map(CGPoint(x: 0, y: fraction)))
+            context.addLine(to: map(CGPoint(x: 1, y: fraction)))
+        }
+        context.strokePath()
+        context.setStrokeColor(NSColor.white.cgColor)
+        context.setLineWidth(1)
+        context.addPath(shape)
+        context.strokePath()
+        context.setFillColor(NSColor.white.cgColor)
+        context.setStrokeColor(NSColor.black.cgColor)
+        for point in corners {
+            let handle = CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
+            context.fill(handle)
+            context.stroke(handle)
+        }
+        context.restoreGState()
+    }
+
     private func drawCrop() {
-        guard let rect = cropViewRect, let context = NSGraphicsContext.current?.cgContext else { return }
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let corners = cropCornerHandles
+        if corners.count == 4 { return drawPerspectiveCrop(corners, in: context) }
+        guard let rect = cropViewRect else { return }
         context.saveGState()
         context.addRect(bounds)
         context.addRect(rect)

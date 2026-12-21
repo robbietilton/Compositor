@@ -324,9 +324,15 @@ final class EditorSession {
     var layerSearchText = ""
     var layerTypeFilter: Set<LayerType> = []
     var cropRect: CGRect?
+    /// Perspective is one of the Crop tool's mutually exclusive frame choices.
+    var cropPerspective: Bool { cropRatioChoice == "Perspective" }
+    var cropCorners: [CGPoint]?
     var cropRatioChoice = "Free"
     var cropError: String?
-    var transformEdit: TransformEdit?
+    @ObservationIgnored var meshCache: MeshCache?
+    var transformEdit: TransformEdit? {
+        didSet { if transformEdit?.mesh == nil { meshCache = nil } }
+    }
     @ObservationIgnored var distortPreviewCache: [UUID: DistortPreviewCache] = [:]
     @ObservationIgnored var distortEffectsCache: [UUID: DistortEffectsCache] = [:]
     /// Document positions a move has just snapped to, drawn as guides while it lasts.
@@ -702,6 +708,10 @@ final class EditorSession {
             else { mergeFloatingTransform(edit, floating) }
             return
         }
+        if let mesh = edit.mesh {
+            if mesh.changed { commitWarp(edit, mesh: mesh); return }
+            if activeLayer?.transform == edit.draft { return }
+        }
         if edit.mask { commitMaskTransform(edit); return }
         if let corners = edit.corners { commitDistort(edit, corners: corners); return }
         if let group = edit.group {
@@ -782,6 +792,7 @@ final class EditorSession {
         commitTransform()
     }
     func nudgeLayer(dx: CGFloat, dy: CGFloat) {
+        guard transformEdit?.mesh == nil else { return }
         let alreadyEditing = transformEdit != nil
         if !alreadyEditing { beginTransform(persistent: false) }
         guard var value = transformEdit?.draft else { return }
@@ -1099,7 +1110,8 @@ final class EditorSession {
     private struct ImportRequest {
         let files: [(url: URL, scoped: Bool)]
         let point: CGPoint?
-        let completion: CheckedContinuation<Void, Never>
+        let rawOverrides: ((RawDevelopSettings) throws -> RawDevelopSettings)?
+        let completion: CheckedContinuation<String?, Never>
     }
     private var pendingImports: [ImportRequest] = []
 
@@ -1124,11 +1136,23 @@ final class EditorSession {
         if brushStroke != nil { await finishBrush() }
         cancelCrop()
         commitTransform()
+        _ = await enqueueImport(urls, at: point, rawOverrides: nil)
+    }
+
+    /// A single unattended import. Keep the overrides with this request, so a drop
+    /// queued behind it still gets its own sheet. Report errors to the caller.
+    func importRaw(_ url: URL, overrides: @escaping (RawDevelopSettings) throws -> RawDevelopSettings) async -> String? {
+        guard RawImporter.matches(url) else { return "The raw option requires a RAW image." }
+        return await enqueueImport([url], at: nil, rawOverrides: overrides)
+    }
+
+    private func enqueueImport(_ urls: [URL], at point: CGPoint?,
+                               rawOverrides: ((RawDevelopSettings) throws -> RawDevelopSettings)?) async -> String? {
         // Hold sandbox grants while requests wait behind an in-progress decode.
         let files = urls.map { (url: $0, scoped: $0.startAccessingSecurityScopedResource()) }
         await waitForProjectAccess()
-        await withCheckedContinuation { completion in
-            pendingImports.append(ImportRequest(files: files, point: point, completion: completion))
+        return await withCheckedContinuation { completion in
+            pendingImports.append(ImportRequest(files: files, point: point, rawOverrides: rawOverrides, completion: completion))
             if !isImporting {
                 isImporting = true
                 Task { await drainImports() }
@@ -1140,6 +1164,7 @@ final class EditorSession {
         var failures: [String] = []
         while !pendingImports.isEmpty {
           let request = pendingImports.removeFirst()
+          var rawError: String?
           let psdOnly = request.files.allSatisfy { PSDReader.matches($0.0) }
           beginEdit(psdOnly ? "Import Photoshop File" : "Import")
           // No document: the first successful image determines the canvas, regardless of drop point.
@@ -1171,7 +1196,14 @@ final class EditorSession {
                     guard let size = RawImporter.pixelSize(url) else { throw ImageImportError.unreadable }
                     guard size.width <= DocumentLimits.maxSide, size.height <= DocumentLimits.maxSide,
                           size.width * size.height <= DocumentLimits.documentPixelBudget - usedPixels else { throw ImageImportError.tooLarge }
-                    guard let settings = await developRaw(url) else { continue }
+                    let settings: RawDevelopSettings
+                    if let overrides = request.rawOverrides {
+                        guard let asShot = RawImporter.asShot(url) else { throw ImageImportError.unreadable }
+                        settings = try overrides(asShot)
+                    } else {
+                        guard let chosen = await developRaw(url) else { continue }
+                        settings = chosen
+                    }
                     defer { if rawImporting { endRawDevelop() } }
                     // Seconds of work: off the main actor, or pressing Import freezes the window.
                     // A 16-bit layer: a RAW's latitude stays for later Levels, Curves and Camera Raw (`DeepLayer`).
@@ -1235,11 +1267,13 @@ final class EditorSession {
                     insert(asset, centeredAt: point)
                 }
             } catch {
-                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                let message = "\(url.lastPathComponent): \(error.localizedDescription)"
+                if request.rawOverrides != nil { rawError = message }
+                else { failures.append(message) }
             }
           }
           endEdit()
-          request.completion.resume()
+          request.completion.resume(returning: rawError)
         }
         isImporting = false
         if !failures.isEmpty { importError = failures.joined(separator: "\n\n") }
