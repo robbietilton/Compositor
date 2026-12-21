@@ -66,9 +66,20 @@ struct MovieTimeline: View {
 
     private static let frameContext = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: NSNull()])
 
-    @State private var scrubPlayer: AVPlayer?
-    @State private var scrubRange: CMTimeRange?
+    /// The layer's movie, open and ready to play: opening it when Play was pressed kept the picture still for a third of a
+    /// second or more. One player for playing and scrubbing, kept while the layer is selected.
+    private struct Source {
+        let player: AVPlayer
+        let item: AVPlayerItem
+        let range: CMTimeRange
+        /// Where the frames come from: the player as it decodes, or for HDR a generator, which converts them as a still's.
+        let frames: Frames
+        enum Frames { case output(AVPlayerItemVideoOutput, CGAffineTransform), hdr(AVAssetImageGenerator) }
+    }
+    @State private var opening: Task<Source, Error>?
     @State private var scrubJob: Task<Void, Never>?
+    /// What Play would play next: another frame, with or without sound, or another movie has to be readied again.
+    private struct Cue: Equatable { let bookmark: Data, seconds: Double, muted: Bool }
 
     var body: some View {
         HStack {
@@ -99,33 +110,96 @@ struct MovieTimeline: View {
             Button("Relink…") { relink() }
         }
         .onChange(of: muted) { _, value in
-            if let playback = session.moviePlayback, playback.id == layer.id { playback.player.isMuted = value }
+            if let playback = session.moviePlayback, playback.id == layer.id {
+                playback.player.isMuted = value
+                // Off since it was started muted (see `useSound`). Muted while it plays, it's only silenced: no hitch.
+                if !value, let item = playback.player.currentItem { Self.useSound(true, in: item) }
+            }
         }
         .overlay(alignment: .topLeading) { if let failure { Text(failure).font(.caption).offset(y: -15) } }
         .task(id: session.moviePlayback.map { ObjectIdentifier($0.player) }) {
             guard let playback = session.moviePlayback, playback.id == layer.id else { return }
             await showFrames(from: playback.player)
         }
+        .task(id: Cue(bookmark: link.bookmark, seconds: link.seconds, muted: muted)) { await cue() }
         .onDisappear { stopPlayback(); job?.cancel(); session.moviePreview = nil; releaseSource() }
     }
 
-    private func showFrames(from player: AVPlayer) async {
-        guard let item = player.currentItem, let poster = layer.asset,
-              let tracks = try? await item.asset.loadTracks(withMediaType: .video),
-              let track = tracks.first, let transform = try? await track.load(.preferredTransform),
-              !Task.isCancelled else { return }
-        if let hdrTracks = try? await item.asset.loadTracks(withMediaCharacteristic: .containsHDRVideo),
-           hdrTracks.contains(where: { $0.trackID == track.trackID }),
-           let range = try? await track.load(.timeRange) {
-            await showHDRFrames(from: player, asset: item.asset, range: range, poster: poster)
-            return
+    /// Opens the movie the first time it's needed; whatever needs it meanwhile waits for the same one.
+    private func opened() async throws -> Source {
+        if let opening { return try await opening.value }
+        let asset = try source()
+        let task = Task { try await Self.open(asset) }
+        opening = task
+        return try await task.value
+    }
+
+    private static func open(_ asset: AVURLAsset) async throws -> Source {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ImageImportError.unreadable }
+        let (range, transform) = try await track.load(.timeRange, .preferredTransform)
+        let hdr = try? await asset.loadTracks(withMediaCharacteristic: .containsHDRVideo)
+        let item = AVPlayerItem(asset: asset)
+        item.forwardPlaybackEndTime = range.end
+        let frames: Source.Frames
+        if hdr?.contains(where: { $0.trackID == track.trackID }) == true {
+            // Use the same native HDR conversion as a paused frame. A single reusable generator
+            // decodes at preview size, and each request follows the player's current clock.
+            let generator = MovieFramePicker.frameGenerator(for: asset)
+            generator.maximumSize = CGSize(width: 960, height: 960)
+            frames = .hdr(generator)
+        } else {
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            item.add(output)
+            // Track transforms use a top-left origin. Core Image uses a bottom-left origin.
+            frames = .output(output, CGAffineTransform(a: transform.a, b: -transform.b, c: -transform.c, d: transform.d, tx: 0, ty: 0))
         }
-        guard !Task.isCancelled else { return }
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        item.add(output)
-        defer { item.remove(output) }
-        // Track transforms use a top-left origin. Core Image uses a bottom-left origin.
-        let orientation = CGAffineTransform(a: transform.a, b: -transform.b, c: -transform.c, d: transform.d, tx: 0, ty: 0)
+        return Source(player: AVPlayer(playerItem: item), item: item, range: range, frames: frames)
+    }
+
+    /// Where Play starts: the playhead, or from the top when it's at the end.
+    private var startSeconds: Double {
+        let seconds = requested ?? link.seconds
+        return seconds >= link.duration ? 0 : seconds
+    }
+
+    /// Puts the player on the frame Play would start from, its first frames decoded, so pressing it only has to go. A
+    /// movie that can't be opened says so when it's played.
+    private func cue() async {
+        guard observer == nil, !dragging, let source = try? await opened() else { return }
+        while source.item.status == .unknown {
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
+        }
+        guard source.item.status == .readyToPlay, observer == nil, !dragging, scrubJob == nil else { return }
+        Self.useSound(!muted, in: source.item)
+        await move(source, to: startSeconds)
+        guard !Task.isCancelled, observer == nil, !dragging, scrubJob == nil, source.player.rate == 0 else { return }
+        if case .hdr(let generator) = source.frames {
+            _ = try? await generator.image(at: MovieFramePicker.frameTime(source.player.currentTime(), in: source.range))
+        }
+        guard !Task.isCancelled, observer == nil, !dragging, scrubJob == nil, source.player.rate == 0 else { return }
+        _ = await source.player.preroll(atRate: 1)
+    }
+
+    /// The soundtrack on, or off altogether. Playing one, silenced or not, the picture waits for the sound to get going, a
+    /// fifth of a second or more on wireless headphones; without it, it starts at once.
+    private static func useSound(_ on: Bool, in item: AVPlayerItem) {
+        for track in item.tracks where track.assetTrack?.mediaType == .audio && track.isEnabled != on { track.isEnabled = on }
+    }
+
+    /// The player at exactly `seconds`, unless it's there already.
+    private func move(_ source: Source, to seconds: Double) async {
+        let time = source.range.start + CMTime(seconds: seconds, preferredTimescale: 600000)
+        guard abs((source.player.currentTime() - time).seconds) > 0.002 else { return }
+        await source.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func showFrames(from player: AVPlayer) async {
+        guard let poster = layer.asset, let source = try? await opened(), source.player === player, !Task.isCancelled else { return }
+        let output: AVPlayerItemVideoOutput, orientation: CGAffineTransform
+        switch source.frames {
+        case .hdr(let generator): await showHDRFrames(from: player, generator: generator, range: source.range, poster: poster); return
+        case .output(let made, let transform): (output, orientation) = (made, transform)
+        }
         while !Task.isCancelled, session.moviePlayback?.player === player {
             let time = player.rate == 0 ? player.currentTime() : output.itemTime(forHostTime: CACurrentMediaTime())
             if output.hasNewPixelBuffer(forItemTime: time),
@@ -141,11 +215,7 @@ struct MovieTimeline: View {
         }
     }
 
-    private func showHDRFrames(from player: AVPlayer, asset: AVAsset, range: CMTimeRange, poster: ImportedImage) async {
-        // Use the same native HDR conversion as a paused frame. A single reusable generator
-        // decodes at preview size, and each request follows the player's current clock.
-        let generator = MovieFramePicker.frameGenerator(for: asset)
-        generator.maximumSize = CGSize(width: 960, height: 960)
+    private func showHDRFrames(from player: AVPlayer, generator: AVAssetImageGenerator, range: CMTimeRange, poster: ImportedImage) async {
         let clock = ContinuousClock()
         var previous = CMTime.invalid
         while !Task.isCancelled, session.moviePlayback?.player === player {
@@ -171,8 +241,8 @@ struct MovieTimeline: View {
 
     private func releaseSource() {
         cancelScrub()
-        scrubPlayer = nil
-        scrubRange = nil
+        opening?.cancel()
+        opening = nil
         reader = nil
         scopedURL?.stopAccessingSecurityScopedResource()
         scopedURL = nil
@@ -209,17 +279,12 @@ struct MovieTimeline: View {
         job?.cancel()
         job = Task {
             do {
-                let asset = try source()
-                let tracks = try await asset.loadTracks(withMediaType: .video)
-                guard let track = tracks.first else { throw ImageImportError.unreadable }
-                let range = try await track.load(.timeRange)
-                let item = AVPlayerItem(asset: asset)
-                item.forwardPlaybackEndTime = range.end
-                let player = AVPlayer(playerItem: item)
-                let seconds = requested ?? link.seconds
-                let start = seconds >= link.duration ? 0 : seconds
-                await player.seek(to: range.start + CMTime(seconds: start, preferredTimescale: 600000), toleranceBefore: .zero, toleranceAfter: .zero)
+                let source = try await opened()
+                let player = source.player, item = source.item, range = source.range
+                // There already, as a rule (see `cue`).
+                await move(source, to: startSeconds)
                 try Task.checkCancellation()
+                Self.useSound(!muted, in: item)
                 player.isMuted = muted
                 playbackStart = range.start
                 session.moviePlayback = (layer.id, player)
@@ -232,9 +297,11 @@ struct MovieTimeline: View {
                     }
                 }
                 failure = nil
-                player.play()
+                player.playImmediately(atRate: 1)
             } catch {
                 guard !Task.isCancelled else { return }
+                // Tried afresh next time: the disk it's on may be back.
+                releaseSource()
                 failure = "Movie unavailable. Right-click the timeline to relink and play."
             }
             job = nil
@@ -244,7 +311,6 @@ struct MovieTimeline: View {
     private func cancelScrub() {
         scrubJob?.cancel()
         scrubJob = nil
-        scrubPlayer?.currentItem?.cancelPendingSeeks()
     }
 
     // Keep one decoder warm while dragging. If the pointer moves during a seek, jump
@@ -254,17 +320,9 @@ struct MovieTimeline: View {
         guard scrubJob == nil else { return }
         scrubJob = Task {
             do {
-                if scrubPlayer == nil {
-                    let asset = try source()
-                    guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ImageImportError.unreadable }
-                    let range = try await track.load(.timeRange)
-                    try Task.checkCancellation()
-                    let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-                    player.isMuted = true
-                    scrubRange = range
-                    scrubPlayer = player
-                }
-                guard let player = scrubPlayer, let range = scrubRange else { return }
+                let source = try await opened()
+                try Task.checkCancellation()
+                let player = source.player, range = source.range
                 if session.moviePlayback?.player !== player { session.moviePlayback = (layer.id, player) }
                 while let target = requested {
                     try Task.checkCancellation()
@@ -275,7 +333,10 @@ struct MovieTimeline: View {
                     if requested == target { break }
                 }
             } catch {
-                if !Task.isCancelled { failure = "Movie unavailable. Right-click the timeline to relink and scrub." }
+                if !Task.isCancelled {
+                    opening = nil
+                    failure = "Movie unavailable. Right-click the timeline to relink and scrub."
+                }
             }
             if !Task.isCancelled { scrubJob = nil }
         }

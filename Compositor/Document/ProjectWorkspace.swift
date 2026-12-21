@@ -298,6 +298,8 @@ final class ProjectWorkspace {
                     }
                     copied[i].gifAnimation = nil
                 }
+                // A movie's frame the same: played, it would be shown whole.
+                copied[i].movie = nil
                 copied[i].maskSourceID = nil
             }
             let mapping = Dictionary(uniqueKeysWithValues: copied.map { ($0.id, UUID()) })
@@ -329,7 +331,7 @@ final class ProjectWorkspace {
                 return ImageLayer(id: mapping[layer.id]!, asset: layer.asset, name: layer.name, isVisible: layer.isVisible,
                     transform: transform, parentID: layer.parentID.flatMap { mapping[$0] }, isGroup: layer.isGroup,
                     opacity: layer.opacity, blendMode: layer.blendMode, mask: mask, maskSourceID: layer.maskSourceID.flatMap { mapping[$0] }, adjustment: layer.adjustment, shape: layer.shape, effects: layer.effects, text: layer.text,
-                    gifAnimation: layer.gifAnimation)
+                    gifAnimation: layer.gifAnimation, movie: layer.movie)
             }
             target.session.isProjectBusy = false
             target.session.beginEdit("Copy Layers from Project")
