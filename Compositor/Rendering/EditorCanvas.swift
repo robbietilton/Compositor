@@ -968,15 +968,23 @@ final class CanvasView: NSView {
 
     private func syncGeometry() {
         // Defer observable mutations until after SwiftUI's layout pass.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let scale = self.convertToBacking(CGSize(width: 1, height: 1)).width
-            guard self.session.viewport.viewSize != self.bounds.size ||
-                    self.session.viewport.backingScale != scale else { return }
-            self.session.viewport.resize(to: self.bounds.size, backingScale: scale,
-                                         documentSize: self.session.document?.size)
-            self.needsDisplay = true
-        }
+        DispatchQueue.main.async { [weak self] in self?.takeGeometry() }
+    }
+
+    /// Gives the viewport the view's size and scale, should they have changed.
+    private func takeGeometry() {
+        let scale = convertToBacking(CGSize(width: 1, height: 1)).width
+        guard session.viewport.viewSize != bounds.size || session.viewport.backingScale != scale else { return }
+        session.viewport.resize(to: bounds.size, backingScale: scale, documentSize: session.document?.size)
+        needsDisplay = true
+    }
+
+    /// Layout is over and nothing is drawn yet: the last chance for the frame to be at the view's own size. Left to
+    /// `syncGeometry`, which comes after it, a project just opened was drawn once around the top left corner, as if in a
+    /// view of no size, and a resized window once where the canvas had been.
+    override func viewWillDraw() {
+        if window != nil, !bounds.isEmpty, session.viewport.viewSize != bounds.size { takeGeometry() }
+        super.viewWillDraw()
     }
 
     private var surroundGray: CGFloat = 0.105
