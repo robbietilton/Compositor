@@ -209,19 +209,22 @@ final class ProjectWorkspace {
             if tab.session.sourceImageURL == url { tab.defaultName = url.deletingPathExtension().lastPathComponent }
         }
     }
-    func receiveProviders(_ providers: [NSItemProvider], into destination: UUID? = nil, at point: CGPoint? = nil) async {
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(Self.layerType) {
-                let data: Data? = await withCheckedContinuation { continuation in
-                    provider.loadDataRepresentation(forTypeIdentifier: Self.layerType) { data, _ in continuation.resume(returning: data) }
-                }
-                if let data, let value = String(data: data, encoding: .utf8), let id = UUID(uuidString: value.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                    await copyLayer(id, into: destination, at: point)
-                }
-            } else {
-                // Centered on the canvas, as File › Import places it, wherever it was let go.
-                await ImageFileDrop.importProviders([provider], into: current.session, at: nil, workspace: self, destination: destination)
+    /// What's dropped on the canvas, a tab or New. Layers dragged together go over together, as they're arranged: each
+    /// comes as an item of its own, and taken one at a time, three dropped on New made three projects.
+    func receiveProviders(_ providers: [NSItemProvider], into destination: UUID? = nil) async {
+        var layers: [UUID] = []
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(Self.layerType) {
+            let data: Data? = await withCheckedContinuation { continuation in
+                provider.loadDataRepresentation(forTypeIdentifier: Self.layerType) { data, _ in continuation.resume(returning: data) }
             }
+            if let data, let value = String(data: data, encoding: .utf8), let id = UUID(uuidString: value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                layers.append(id)
+            }
+        }
+        if !layers.isEmpty { await copyLayers(layers, into: destination) }
+        for provider in providers where !provider.hasItemConformingToTypeIdentifier(Self.layerType) {
+            // Centered on the canvas, as File › Import places it, wherever it was let go.
+            await ImageFileDrop.importProviders([provider], into: current.session, at: nil, workspace: self, destination: destination)
         }
     }
     static let layerType = "com.compositor.layer-row"
@@ -242,12 +245,14 @@ final class ProjectWorkspace {
         Task { await copyLayers(ids, into: destination) }
         return true
     }
-    func copyLayer(_ id: UUID, into destination: UUID?, at point: CGPoint? = nil) async {
-        await copyLayers([id], into: destination, at: point)
+    func copyLayer(_ id: UUID, into destination: UUID?) async {
+        await copyLayers([id], into: destination)
     }
-    /// Copies layers (folders with all they hold) into another project, or a new one, as one undo step there. Several
-    /// keep where they sit relative to each other, centered on `point` or the canvas as a whole.
-    func copyLayers(_ ids: [UUID], into destination: UUID?, at point: CGPoint? = nil) async {
+    /// Copies layers (folders with all they hold) into another project, or a new one, as one undo step there. They
+    /// keep their position, measured from the top left, whatever the other canvas's size: it was chosen, and a logo or
+    /// background carried between versions of a design belongs where it was. Only when none of them would show on that
+    /// canvas are they centered on it, together.
+    func copyLayers(_ ids: [UUID], into destination: UUID?) async {
         guard let id = ids.first, canSwitch, let sourceTab = tabs.first(where: { $0.session.document?.layers.contains(where: { $0.id == id }) == true }),
               sourceTab.session.canEditLayers, let snapshot = sourceTab.session.projectSnapshot(),
               let sourceDocument = sourceTab.session.document else { return }
@@ -296,7 +301,6 @@ final class ProjectWorkspace {
                 copied[i].maskSourceID = nil
             }
             let mapping = Dictionary(uniqueKeysWithValues: copied.map { ($0.id, UUID()) })
-            let pictured = copied.filter { !$0.isGroup }.map { CGRect(origin: $0.transform.origin, size: $0.transform.size) }
             // A new project is the size of the pixels dragged in (turned as they're shown), not of the canvas they
             // came from; layers with none of their own (adjustments, blank layers) don't count.
             let drawn = copied.filter { !$0.isGroup && $0.adjustment == nil && ($0.asset != nil || $0.text != nil) }.map { layer in
@@ -309,15 +313,19 @@ final class ProjectWorkspace {
             let size = target.session.document?.size ?? fitted.map {
                 CGSize(width: min(CGFloat(DocumentLimits.maxSide), $0.width), height: min(CGFloat(DocumentLimits.maxSide), $0.height))
             } ?? sourceDocument.size
-            let anchor = fitted.map { CGPoint(x: $0.midX, y: $0.midY) } ?? (ids.count == 1 || pictured.isEmpty
-                ? copied.first(where: { $0.id == id })?.transform.center ?? CGPoint(x: sourceDocument.size.width/2, y: sourceDocument.size.height/2)
-                : { let r = pictured.dropFirst().reduce(pictured[0]) { $0.union($1) }; return CGPoint(x: r.midX, y: r.midY) }())
-            let center = fitted == nil ? point ?? CGPoint(x: size.width/2, y: size.height/2) : CGPoint(x: size.width/2, y: size.height/2)
+            // A new project is fitted around the layers, so they're moved to fill it.
+            let whole = drawn.dropFirst().reduce(drawn.first) { $0?.union($1) }
+            let offset: CGSize = if let fitted {
+                CGSize(width: size.width / 2 - fitted.midX, height: size.height / 2 - fitted.midY)
+            } else if let whole, !drawn.contains(where: { $0.intersects(CGRect(origin: .zero, size: size)) }) {
+                // Whole pixels, so the layers aren't resampled.
+                CGSize(width: (size.width / 2 - whole.midX).rounded(), height: (size.height / 2 - whole.midY).rounded())
+            } else { .zero }
             let layers = copied.map { layer -> ImageLayer in
                 var transform = layer.transform
-                transform.origin.x += center.x-anchor.x; transform.origin.y += center.y-anchor.y
+                transform.origin.x += offset.width; transform.origin.y += offset.height
                 var mask = layer.mask
-                mask?.placement?.origin.x += center.x-anchor.x; mask?.placement?.origin.y += center.y-anchor.y
+                mask?.placement?.origin.x += offset.width; mask?.placement?.origin.y += offset.height
                 return ImageLayer(id: mapping[layer.id]!, asset: layer.asset, name: layer.name, isVisible: layer.isVisible,
                     transform: transform, parentID: layer.parentID.flatMap { mapping[$0] }, isGroup: layer.isGroup,
                     opacity: layer.opacity, blendMode: layer.blendMode, mask: mask, maskSourceID: layer.maskSourceID.flatMap { mapping[$0] }, adjustment: layer.adjustment, shape: layer.shape, effects: layer.effects, text: layer.text,

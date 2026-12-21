@@ -69,26 +69,99 @@ import Testing
         #expect(source.session.document?.layers.first?.id == id)
     }
 
-    /// An image dropped on the canvas is centered on it, wherever the pointer was; a layer from another project still
-    /// lands where it's let go.
-    @Test func aDroppedImageIsCenteredAndADroppedLayerIsNot() async throws {
+    /// An image dropped from outside has no position yet: it's centered on the canvas.
+    @Test func aDroppedImageIsCentered() async throws {
         let url = try ImageImportTests().fixture(.png)
         defer { try? FileManager.default.removeItem(at: url) }
         let workspace = ProjectWorkspace()
-        let source = workspace.current
-        source.session.createDocument(width: 1000, height: 800)
-        let corner = CGPoint(x: 100, y: 120)
-        await workspace.receiveProviders([try #require(NSItemProvider(contentsOf: url))], into: source.id, at: corner)
-        let dropped = try #require(source.session.activeLayer)
+        let session = workspace.current.session
+        session.createDocument(width: 1000, height: 800)
+        await workspace.receiveProviders([try #require(NSItemProvider(contentsOf: url))], into: workspace.current.id)
+        let dropped = try #require(session.activeLayer)
         #expect(dropped.asset != nil)
         #expect(abs(dropped.transform.center.x - 500) <= 1 && abs(dropped.transform.center.y - 400) <= 1)
+    }
 
+    /// Layers 40 pixels square, the first at `origins[0]`, in a project of 1000 × 800, and another project of `size`.
+    private func twoProjects(_ origins: [CGPoint], size: CGSize) throws -> (workspace: ProjectWorkspace, ids: [UUID], target: ProjectTab) {
+        let workspace = ProjectWorkspace()
+        let session = workspace.current.session
+        session.createDocument(width: 1000, height: 800)
+        let context = try BrushRaster.context(width: 40, height: 40, mask: false)
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        let image = try #require(context.makeImage())
+        let ids = try origins.map { origin in
+            session.insert(ImportedImage(image: image, thumbnail: image, name: "Box"),
+                           centeredAt: CGPoint(x: origin.x + 20, y: origin.y + 20))
+            return try #require(session.activeLayerID)
+        }
+        let source = workspace.current.id
         let target = workspace.addTab(reuseEmpty: false)
-        target.session.createDocument(width: 1000, height: 800)
-        let provider = NSItemProvider(item: Data(dropped.id.uuidString.utf8) as NSData, typeIdentifier: ProjectWorkspace.layerType)
-        await workspace.receiveProviders([provider], into: target.id, at: corner)
-        let copied = try #require(target.session.activeLayer)
-        #expect(abs(copied.transform.center.x - 100) <= 1 && abs(copied.transform.center.y - 120) <= 1)
+        target.session.createDocument(width: Int(size.width), height: Int(size.height))
+        workspace.select(source)
+        return (workspace, ids, target)
+    }
+    private func origins(_ tab: ProjectTab) -> [CGPoint] { tab.session.document?.layers.map(\.transform.origin) ?? [] }
+
+    @Test(arguments: [CGSize(width: 1000, height: 800), CGSize(width: 3000, height: 2000), CGSize(width: 130, height: 150)])
+    func aLayerDraggedToAnotherTabKeepsItsPosition(_ size: CGSize) async throws {
+        // On the smallest canvas, only part of it shows: still where it was.
+        let (workspace, ids, target) = try twoProjects([CGPoint(x: 100, y: 120)], size: size)
+        let provider = NSItemProvider(item: Data(ids[0].uuidString.utf8) as NSData, typeIdentifier: ProjectWorkspace.layerType)
+        await workspace.receiveProviders([provider], into: target.id)
+        #expect(workspace.current === target)
+        #expect(origins(target) == [CGPoint(x: 100, y: 120)])
+        target.session.undo()
+        #expect(origins(target).isEmpty)
+    }
+
+    @Test func aLayerPastedIntoAnotherTabKeepsItsPosition() async throws {
+        let (workspace, ids, target) = try twoProjects([CGPoint(x: 100, y: 120)], size: CGSize(width: 1000, height: 800))
+        workspace.current.session.selectLayer(ids[0])
+        workspace.current.session.copySelection()
+        workspace.select(target.id)
+        #expect(workspace.pasteCopiedLayer())
+        for _ in 0..<100 where origins(target).isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(origins(target) == [CGPoint(x: 100, y: 120)])
+    }
+
+    private func providers(_ ids: [UUID]) -> [NSItemProvider] {
+        ids.map { NSItemProvider(item: Data($0.uuidString.utf8) as NSData, typeIdentifier: ProjectWorkspace.layerType) }
+    }
+
+    @Test func layersDraggedTogetherToNewMakeOneProjectAsTheyAreArranged() async throws {
+        let triangle = [CGPoint(x: 400, y: 100), CGPoint(x: 300, y: 260), CGPoint(x: 500, y: 260)]
+        let (workspace, ids, _) = try twoProjects(triangle, size: CGSize(width: 100, height: 100))
+        // As the list hands them over, top first.
+        await workspace.receiveProviders(providers(ids.reversed()))
+        #expect(workspace.tabs.count == 3, "one more, not three")
+        let made = workspace.current
+        #expect(made.session.document?.size == CGSize(width: 240, height: 200))
+        #expect(origins(made) == [CGPoint(x: 100, y: 0), CGPoint(x: 0, y: 160), CGPoint(x: 200, y: 160)])
+        #expect(made.session.selectedLayerIDs.count == 3)
+    }
+
+    @Test func layersDraggedTogetherToATabArriveInOneStep() async throws {
+        let triangle = [CGPoint(x: 400, y: 100), CGPoint(x: 300, y: 260), CGPoint(x: 500, y: 260)]
+        let (workspace, ids, target) = try twoProjects(triangle, size: CGSize(width: 1000, height: 800))
+        await workspace.receiveProviders(providers(ids), into: target.id)
+        #expect(origins(target) == triangle)
+        target.session.undo()
+        #expect(origins(target).isEmpty)
+    }
+
+    @Test func layersThatWouldNotShowAreCenteredTogether() async throws {
+        let (workspace, ids, target) = try twoProjects([CGPoint(x: 700, y: 600), CGPoint(x: 760, y: 620)], size: CGSize(width: 200, height: 300))
+        await workspace.copyLayers(ids, into: target.id)
+        // 100 × 60 between them, in the middle of 200 × 300, as far apart as they were.
+        #expect(origins(target) == [CGPoint(x: 50, y: 120), CGPoint(x: 110, y: 140)])
+    }
+
+    @Test func layersOfWhichOneShowsAreLeftWhereTheyWere() async throws {
+        let places = [CGPoint(x: 20, y: 30), CGPoint(x: 700, y: 600)]
+        let (workspace, ids, target) = try twoProjects(places, size: CGSize(width: 200, height: 300))
+        await workspace.copyLayers(ids, into: target.id)
+        #expect(origins(target) == places)
     }
 
     /// The only tab, still blank, doesn't close: it would only be replaced. New tabs take the lowest free Untitled
@@ -141,7 +214,7 @@ import Testing
         await workspace.copyLayer(original, into: second.id)
         let copied = try #require(second.session.document?.layers.first)
         #expect(copied.id != original)
-        #expect(copied.transform.center == CGPoint(x: 100, y: 100))
+        #expect(copied.transform == first.session.activeLayer?.transform, "where it was, on a canvas of another size")
         #expect(first.session.document?.layers.count == 1)
         second.session.undo()
         #expect(second.session.document?.layers.isEmpty == true)
