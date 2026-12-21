@@ -53,7 +53,7 @@ struct CropControls: View {
             Button("Cancel") { session.cancelCrop() }.disabled(session.cropRect == nil)
             Button("Apply Crop") { Task { await session.commitCrop() } }
                 .disabled(session.cropRect == nil)
-        }.padding(.horizontal, 18).toolHeaderBar().disabled(session.showsBusy || session.document == nil)
+        }.padding(.horizontal, 18).toolHeaderBar().disabled(session.showsBusy || !session.hasDocument)
     }
 
     private var ratioSelection: Binding<String> {

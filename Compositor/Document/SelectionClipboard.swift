@@ -9,6 +9,40 @@ struct PixelClipboard {
     let changeCount: Int
 }
 
+/// The copied pixels as PNG for other apps, made in the background: a large layer takes a third of a second, which Copy
+/// shouldn't wait for. An app that asks sooner waits for the rest of it, and quitting hands it over first.
+private final class CopiedPNG: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+    /// The one on the pasteboard, which doesn't hold on to it itself.
+    @MainActor private static var current: CopiedPNG?
+    private let encoding = DispatchGroup()
+    /// Written once, before `encoding` is done, and read only after.
+    private var data: Data?
+
+    @MainActor static func put(_ image: CGImage, on pasteboard: NSPasteboard) {
+        let copy = CopiedPNG(), item = NSPasteboardItem()
+        item.setDataProvider(copy, forTypes: [.png])
+        current = copy
+        DispatchQueue.global(qos: .userInitiated).async(group: copy.encoding) {
+            copy.data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        }
+        pasteboard.writeObjects([item])
+        // The promise is kept as soon as it can be, so nothing is lost should the app not live to be asked.
+        copy.encoding.notify(queue: .main) {
+            guard current === copy, let data = copy.data else { return }
+            item.setData(data, forType: .png)
+        }
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        encoding.wait()
+        if let data { item.setData(data, forType: type) }
+    }
+
+    func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
+        DispatchQueue.main.async { if Self.current === self { Self.current = nil } }
+    }
+}
+
 /// A whole layer copied with no selection. Paste brings it back complete — folder contents, mask, effects, editable
 /// text: in this project as a copy above it, in another as dragging it onto that project's tab does.
 struct CopiedLayer {
@@ -131,9 +165,7 @@ extension EditorSession {
     private func store(_ copied: (image: CGImage, region: CGRect)) {
         let pasteboard = Self.pasteboard
         pasteboard.clearContents()
-        if let png = NSBitmapImageRep(cgImage: copied.image).representation(using: .png, properties: [:]) {
-            pasteboard.setData(png, forType: .png)
-        }
+        CopiedPNG.put(copied.image, on: pasteboard)
         pixelClipboard = PixelClipboard(image: copied.image, origin: copied.region.origin, changeCount: pasteboard.changeCount)
         copiedLayer = nil
     }

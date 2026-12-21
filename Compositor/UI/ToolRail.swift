@@ -6,10 +6,18 @@ enum ToolRailLayout {
     static let buttonSize: CGFloat = 36
     static let columnSpacing: CGFloat = 8
     static let rowSpacing: CGFloat = 10
+    static let topPadding: CGFloat = 16
+    static let bottomPadding: CGFloat = 12
 
     /// 56 pt in one column; 92 in two (two buttons, the gap between them and 6 pt margins each side).
     static func width(columns: Int) -> CGFloat {
         columns >= 2 ? buttonSize * 2 + columnSpacing + 12 : 56
+    }
+
+    /// How tall the rail's contents are: a row of buttons and a gap for each row of tools, then the color swatches.
+    static func height(tools: Int, columns: Int) -> CGFloat {
+        let rows = CGFloat(rows(Array(repeating: .move, count: tools), columns: columns).count)
+        return topPadding + rows * (buttonSize + rowSpacing) + ColorPaletteControls.height + bottomPadding
     }
 
     /// The tools in rows of `columns`, in the rail's order read left to right.
@@ -23,15 +31,25 @@ enum ToolRailLayout {
 /// window's height, otherwise in two, which scroll if the window is shorter still.
 struct ToolRail: View {
     @Bindable var session: EditorSession
+    /// Whether one column fits. Worked out from the rail's height, not by `ViewThatFits`, which built both columns anew
+    /// to measure them each time anything in the window changed: every step of a drag on the canvas.
+    @State private var fitsOneColumn = true
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            ToolRailStack(session: session, columns: 1)
-            // Scrolls when the window is too short for every tool, rather than pushing the bars above and below away.
-            IndicatorlessScrollView { ToolRailStack(session: session, columns: 2) }
-                .frame(width: ToolRailLayout.width(columns: 2))
+        Group {
+            if fitsOneColumn {
+                ToolRailStack(session: session, columns: 1)
+            } else {
+                // Scrolls when the window is too short for every tool, rather than pushing the bars above and below away.
+                IndicatorlessScrollView { ToolRailStack(session: session, columns: 2) }
+                    .frame(width: ToolRailLayout.width(columns: 2))
+            }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        // No taller than it's offered, so a column that doesn't fit can't make room for itself.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: Bool.self) {
+            $0.size.height >= ToolRailLayout.height(tools: ToolRailStack.tools.count, columns: 1)
+        } action: { fitsOneColumn = $0 }
     }
 }
 
@@ -40,13 +58,13 @@ struct ToolRailStack: View {
     @Bindable var session: EditorSession
     let columns: Int
 
-    private var tools: [NavigationTool] { NavigationTool.allCases.filter { $0 != .idle } }
+    static let tools = NavigationTool.allCases.filter { $0 != .idle }
 
     var body: some View {
         let width = ToolRailLayout.width(columns: columns)
         let twoColumns = columns >= 2
         VStack(spacing: ToolRailLayout.rowSpacing) {
-            ForEach(Array(ToolRailLayout.rows(tools, columns: columns).enumerated()), id: \.offset) { _, row in
+            ForEach(Array(ToolRailLayout.rows(Self.tools, columns: columns).enumerated()), id: \.offset) { _, row in
                 HStack(spacing: ToolRailLayout.columnSpacing) {
                     ForEach(row, id: \.self) { toolButton($0) }
                 }
@@ -56,7 +74,7 @@ struct ToolRailStack: View {
             }
             ColorPaletteControls(session: session)
         }
-        .padding(.top, 16).padding(.bottom, 12)
+        .padding(.top, ToolRailLayout.topPadding).padding(.bottom, ToolRailLayout.bottomPadding)
         .frame(width: width)
     }
 

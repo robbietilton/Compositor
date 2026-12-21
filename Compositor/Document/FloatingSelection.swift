@@ -13,7 +13,7 @@ struct FloatingTransform {
 
 extension EditorSession {
     var canTransformSelection: Bool {
-        guard transformEdit == nil, canEditPixels, !isMaskSelected, let selection, !selection.isEmpty,
+        guard !transformPhase.isActive, canEditPixels, !isMaskSelected, let selection, !selection.isEmpty,
               activeLayer?.asset != nil else { return false }
         return true
     }

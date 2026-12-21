@@ -35,8 +35,19 @@ nonisolated enum CMYK {
         return base.appendingPathComponent("CMYK Profiles", isDirectory: true)
     }
 
-    /// Every CMYK profile there is to choose, by name.
+    /// Every CMYK profile there is to choose, by name. Read once, and again when a folder has changed since: the menu bar
+    /// asks each time it's brought up to date, which editing does constantly.
     static func installed() -> [CMYKProfile] {
+        let folders = folders
+        let changed = folders.map { (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date }
+        if let known = lock.withLock({ Self.known }), known.changed == changed { return known.profiles }
+        let profiles = read(folders)
+        lock.withLock { known = (changed, profiles) }
+        return profiles
+    }
+    nonisolated(unsafe) private static var known: (changed: [Date?], profiles: [CMYKProfile])?
+
+    private static func read(_ folders: [URL]) -> [CMYKProfile] {
         var found: [String: CMYKProfile] = [:]
         for folder in folders {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -101,12 +112,12 @@ nonisolated enum CMYK {
     private static let chosenKey = "cmykProfile"
     /// The profile proofing and CMYK export use: the one last chosen, or macOS's own Generic CMYK.
     static var chosen: CMYKProfile? {
-        get {
-            let all = installed()
-            let name = UserDefaults.standard.string(forKey: chosenKey)
-            return all.first { $0.name == name } ?? all.first { $0.name == "Generic CMYK Profile" } ?? all.first
-        }
+        get { chosen(from: installed()) }
         set { UserDefaults.standard.set(newValue?.name, forKey: chosenKey) }
+    }
+    static func chosen(from all: [CMYKProfile]) -> CMYKProfile? {
+        let name = UserDefaults.standard.string(forKey: chosenKey)
+        return all.first { $0.name == name } ?? all.first { $0.name == "Generic CMYK Profile" } ?? all.first
     }
 
     /// `image` in the profile's inks, over `matte` where it's clear (ink has no transparency; paper shows): relative

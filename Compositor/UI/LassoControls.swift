@@ -64,7 +64,7 @@ struct LassoControls: View {
             }
         }
         .padding(.horizontal, 18).toolHeaderBar().releasesFocusOnCommit(session)
-        .disabled(session.showsBusy || session.document == nil)
+        .disabled(session.showsBusy || !session.hasDocument)
     }
 
     /// Tolerance, sample size, which pixels to read, and whether matches must connect.

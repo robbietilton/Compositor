@@ -20,10 +20,13 @@ struct BlendModePicker: NSViewRepresentable {
         button.borderShape = .capsule
         return button
     }
+    /// The pop-up's own size, the same for every one: AppKit measures all its modes' names to find it, and layout asks often.
+    private static var natural: CGSize?
     /// As wide as it's offered. Left to itself, the pop-up insists on the width of its longest mode, wider than a
     /// narrow Layers panel has room for, and that pushed the whole panel out past its edges.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView button: NSPopUpButton, context: Context) -> CGSize? {
-        let natural = button.intrinsicContentSize
+        let natural = Self.natural ?? button.intrinsicContentSize
+        Self.natural = natural
         guard let width = proposal.width, width.isFinite else { return natural }
         return CGSize(width: max(width, 60), height: natural.height)
     }

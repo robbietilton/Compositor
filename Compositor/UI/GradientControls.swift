@@ -40,7 +40,7 @@ struct GradientControls: View {
             }
         }
         .padding(.horizontal, 18).toolHeaderBar().releasesFocusOnCommit(session)
-        .disabled(session.showsBusy || session.document == nil)
+        .disabled(session.showsBusy || !session.hasDocument)
     }
 
     /// Current colors, over a checkerboard so transparency reads as transparency.

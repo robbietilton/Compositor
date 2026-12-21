@@ -4,6 +4,9 @@ struct LayerAppearanceControls: View {
     @Bindable var session: EditorSession
     let layerID: UUID?
     @State private var percentage = "100"
+    /// The layer `percentage` was shown or typed for: these controls outlive a change of layer, and one's must never be
+    /// applied to another.
+    @State private var percentageLayerID: UUID?
     @State private var stepper = ArrowStepper()
     @FocusState private var focused: Bool
     var body: some View {
@@ -37,6 +40,11 @@ struct LayerAppearanceControls: View {
         }.padding(12).disabled(!session.canEditOpacity)
             .onAppear { sync() }
             .onChange(of: session.activeLayer?.opacity) { _, _ in if !focused { sync() } }
+            .onChange(of: layerID) { _, _ in
+                session.finishOpacityEdit()
+                focused = false
+                sync()
+            }
             .onDisappear { session.finishOpacityEdit() }
     }
     /// Up and Down nudge the opacity by one percent, or ten with Shift.
@@ -50,9 +58,14 @@ struct LayerAppearanceControls: View {
         focused = false
         session.canvasFocusRequest += 1
     }
-    private func sync() { percentage = String(Int(((session.activeLayer?.opacity ?? 1) * 100).rounded())) }
+    private var shownPercentage: String { String(Int(((session.activeLayer?.opacity ?? 1) * 100).rounded())) }
+    private func sync() {
+        percentage = shownPercentage
+        percentageLayerID = session.activeLayerID
+    }
     private func applyPercentage() {
-        guard session.activeLayerID == layerID else { return }
+        // Unchanged, it's left alone: the field shows a whole number, and applying that would round the layer's opacity.
+        guard session.activeLayerID == percentageLayerID, percentage != shownPercentage else { return }
         if let value = Double(percentage), value.isFinite { session.setLayerOpacity(value / 100) }
         sync()
     }

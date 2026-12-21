@@ -127,7 +127,7 @@ struct ShapeControls: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18).toolHeaderBar().releasesFocusOnCommit(session)
-        .disabled(session.showsBusy || session.document == nil)
+        .disabled(session.showsBusy || !session.hasDocument)
         .onChange(of: session.colorPicker?.color) { _, _ in session.previewShapeColor() }
     }
 

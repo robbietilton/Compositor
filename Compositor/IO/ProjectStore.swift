@@ -168,6 +168,7 @@ actor ProjectStore {
         var images: [String: FileWrapper] = [:]
         var pixels = 0, maskPixels = 0
         var gifBytes = 0, thumbnailPixels = 0
+        var layerFiles: [LayerFile] = []
         for layer in snapshot.manifest.layers {
           for isMask in [false, true] {
             guard let filename = isMask ? layer.maskFile : layer.imageFile else { continue }
@@ -176,21 +177,8 @@ actor ProjectStore {
                 guard LayerMask.isValid(asset.image) else { throw ProjectError.invalid }
                 try checkSize(width: asset.image.width, height: asset.image.height, used: &maskPixels)
             } else { try checkSize(width: asset.image.width, height: asset.image.height, used: &pixels) }
-            let data = try autoreleasepool {
-                let data = NSMutableData()
-                // An HDR layer saves as OpenEXR, which keeps light brighter than white (`ImportedImage.file(for:)`).
-                let type = !isMask && filename.hasSuffix(".exr") ? UTType.openEXR : .png
-                guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
-                    throw ProjectError.encode
-                }
-                // A 16-bit or HDR layer saves its full pixels; `image` is only their dithered copy.
-                CGImageDestinationAddImage(destination, isMask ? asset.image : try DeepLayer.flattened(asset) ?? asset.image, nil)
-                guard CGImageDestinationFinalize(destination) else { throw ProjectError.encode }
-                return data as Data
-            }
-            guard data.count <= 512 * 1024 * 1024 else { throw ProjectError.tooLarge }
             if layer.gif != nil, !isMask, asset.deep != nil { throw ProjectError.invalid }
-            images[filename] = FileWrapper(regularFileWithContents: data)
+            layerFiles.append(LayerFile(name: filename, asset: asset, isMask: isMask))
           }
             guard let gif = layer.gif else { continue }
             guard let animation = snapshot.animations[layer.id], let image = snapshot.images[layer.id]?.image else {
@@ -205,6 +193,7 @@ actor ProjectStore {
                 images[record.imageFile] = FileWrapper(regularFileWithContents: try pngData(asset.image))
             }
         }
+        for (name, data) in try encode(layerFiles) { images[name] = FileWrapper(regularFileWithContents: data) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let metadata = try encoder.encode(snapshot.manifest)
@@ -230,6 +219,78 @@ actor ProjectStore {
             } catch { writeError = error }
         }
         if let error = coordinationError ?? writeError as NSError? { throw error }
+    }
+
+    /// A layer's image or mask to be saved.
+    private struct LayerFile {
+        let name: String
+        let asset: ImportedImage
+        let isMask: Bool
+        var pixels: Int { asset.image.width * asset.image.height }
+    }
+
+    /// A layer's file as last saved, and the pixels it was made from. They're held weakly, so this keeps no layer's
+    /// pixels alive; and as an image never changes, the same one means the same file.
+    private struct SavedFile {
+        weak var image: CGImage?
+        weak var deep: CGImage?
+        weak var raster: RasterSnapshot?
+        let isDeep: Bool, isRaster: Bool
+        let data: Data
+
+        init(_ asset: ImportedImage, data: Data) {
+            image = asset.image
+            deep = asset.deep
+            raster = asset.raster
+            isDeep = asset.deep != nil
+            isRaster = asset.raster != nil
+            self.data = data
+        }
+        func matches(_ asset: ImportedImage) -> Bool {
+            image === asset.image && deep === asset.deep && raster === asset.raster
+                && isDeep == (asset.deep != nil) && isRaster == (asset.raster != nil)
+        }
+    }
+    /// Most saves follow a change to a layer or two: the others' files go out again as they were, not compressed anew.
+    private var savedFiles: [String: SavedFile] = [:]
+    /// The most those files may take up: 256 MB on a Mac with 16 GB.
+    private static let savedFilesLimit = Int(ProcessInfo.processInfo.physicalMemory / 64)
+
+    /// The files' contents by name, the layers changed since they were last saved compressed several at once.
+    private func encode(_ files: [LayerFile]) throws -> [String: Data] {
+        var result: [String: Data] = [:]
+        var changed: [LayerFile] = []
+        for file in files {
+            if let saved = savedFiles[file.name], saved.matches(file.asset) { result[file.name] = saved.data }
+            else { changed.append(file) }
+        }
+        let made = try ParallelWork.map(changed, pixels: changed.map(\.pixels).max() ?? 0) { file in
+            let data = NSMutableData()
+            // An HDR layer saves as OpenEXR, which keeps light brighter than white (`ImportedImage.file(for:)`).
+            let type = !file.isMask && file.name.hasSuffix(".exr") ? UTType.openEXR : .png
+            guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+                throw ProjectError.encode
+            }
+            // A 16-bit or HDR layer saves its full pixels; `image` is only their dithered copy.
+            let image = file.isMask ? file.asset.image : try DeepLayer.flattened(file.asset) ?? file.asset.image
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw ProjectError.encode }
+            guard data.length <= 512 * 1024 * 1024 else { throw ProjectError.tooLarge }
+            return data as Data
+        }
+        for (file, data) in zip(changed, made) { result[file.name] = data }
+        // This project's files first; then others', while there's room and their pixels are still in use.
+        var kept: [String: SavedFile] = [:]
+        var bytes = 0
+        func keep(_ name: String, _ file: SavedFile) {
+            guard kept[name] == nil, bytes + file.data.count <= Self.savedFilesLimit else { return }
+            kept[name] = file
+            bytes += file.data.count
+        }
+        for file in files { if let data = result[file.name] { keep(file.name, SavedFile(file.asset, data: data)) } }
+        for (name, file) in savedFiles where file.image != nil { keep(name, file) }
+        savedFiles = kept
+        return result
     }
 
     func load(from url: URL) throws -> ProjectSnapshot {
@@ -262,51 +323,33 @@ actor ProjectStore {
         var animations: [UUID: GIFAnimation] = [:]
         var pixels = 0, maskPixels = 0
         var gifBytes = 0, thumbnailPixels = 0
+        var layerFiles: [StoredFile] = []
         for layer in manifest.layers {
           for isMask in [false, true] {
             guard let filename = isMask ? layer.maskFile : layer.imageFile else { continue }
             let file = url.appendingPathComponent("images").appendingPathComponent(filename)
             try checkFile(file, inside: url, maximumBytes: 512 * 1024 * 1024)
-            let asset = try autoreleasepool {
-                // Decoded from the file's bytes in memory, not from the file: an image made from a file source stays tied
-                // to it, and the next save replaces that file (ImageIO: "mmapped file changed"), so an image kept for undo
-                // could later read someone else's pixels.
-                let bytes = try Data(contentsOf: file)
-                // An HDR layer's EXR from version 13; masks are always PNG.
-                let exr = !isMask && filename.hasSuffix(".exr")
-                guard !exr || manifest.version >= 13,
-                      let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-                      CGImageSourceGetType(source) as String? == (exr ? UTType.openEXR : .png).identifier,
-                      CGImageSourceGetCount(source) == 1,
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      // 16-bit layer images from version 12; masks stay 8-bit.
-                      case let depth = properties[kCGImagePropertyDepth] as? Int ?? 8,
-                      exr || depth <= 8 || (depth == 16 && !isMask && manifest.version >= 12) else { throw ProjectError.missingImage }
-                if isMask { try checkSize(width: width, height: height, used: &maskPixels) }
-                else { try checkSize(width: width, height: height, used: &pixels) }
-                guard let image = CGImageSourceCreateImageAtIndex(source, 0,
-                    [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
-                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 96,
-                        kCGImageSourceShouldCacheImmediately: true
-                      ] as CFDictionary) else { throw ProjectError.missingImage }
-                if isMask, !LayerMask.isValid(image) { throw ProjectError.invalid }
-                if exr { return try DeepLayer.wideAsset(image, name: layer.name) }
-                if depth == 16 { return try DeepLayer.asset(image, name: layer.name) }
-                if isMask { return ImportedImage(image: image, thumbnail: thumbnail, name: layer.name) }
-                // A PNG decodes with straight alpha, or none; the brush and the canvas work in premultiplied pixels, and
-                // converting each tile a stroke touched made painting on an opened project's layers chug. Converted
-                // once here, into the layout an imported image or a new layer has.
-                guard let standard = try BrushRaster.copy(image).makeImage() else { throw ProjectError.missingImage }
-                return ImportedImage(image: standard, thumbnail: thumbnail, name: layer.name)
+            // Only what the file says of itself, to add up the sizes before any pixels are decoded.
+            let exr = !isMask && filename.hasSuffix(".exr")
+            guard !exr || manifest.version >= 13, let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let (width, height, _) = Self.header(of: source, isMask: isMask, isEXR: exr, version: manifest.version) else {
+                throw ProjectError.missingImage
             }
-            if layer.gif != nil, !isMask, asset.deep != nil { throw ProjectError.invalid }
-            if isMask { masks[layer.id] = asset } else { images[layer.id] = asset }
+            if isMask { try checkSize(width: width, height: height, used: &maskPixels) }
+            else { try checkSize(width: width, height: height, used: &pixels) }
+            layerFiles.append(StoredFile(layer: layer.id, name: layer.name, url: file, width: width, height: height, isMask: isMask, isEXR: exr))
           }
+        }
+        let version = manifest.version
+        let assets = try ParallelWork.map(layerFiles, pixels: layerFiles.map { $0.width * $0.height }.max() ?? 0) {
+            try Self.read($0, version: version)
+        }
+        for (file, asset) in zip(layerFiles, assets) {
+            if file.isMask { masks[file.layer] = asset } else { images[file.layer] = asset }
+        }
+        for layer in manifest.layers {
             guard let gif = layer.gif else { continue }
+            if images[layer.id]?.deep != nil { throw ProjectError.invalid }
             let file = url.appendingPathComponent("images").appendingPathComponent(gif.sourceFile)
             let byteCount = try checkFile(file, inside: url, maximumBytes: GIFSource.byteLimit)
             guard byteCount <= GIFSource.totalByteLimit - gifBytes else { throw ProjectError.tooLarge }
@@ -330,6 +373,55 @@ actor ProjectStore {
             animations[layer.id] = animation
         }
         return ProjectSnapshot(manifest: manifest, images: images, masks: masks, animations: animations)
+    }
+
+    /// A layer's image or mask in a package being opened.
+    private struct StoredFile {
+        let layer: UUID
+        let name: String
+        let url: URL
+        let width: Int, height: Int
+        let isMask: Bool, isEXR: Bool
+    }
+
+    /// The size and bits a channel of a layer's file, nil when it isn't one this format version holds.
+    private static func header(of source: CGImageSource, isMask: Bool, isEXR: Bool, version: Int) -> (width: Int, height: Int, depth: Int)? {
+        guard CGImageSourceGetType(source) as String? == (isEXR ? UTType.openEXR : .png).identifier,
+              CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              // 16-bit layer images from version 12; masks stay 8-bit.
+              case let depth = properties[kCGImagePropertyDepth] as? Int ?? 8,
+              isEXR || depth <= 8 || (depth == 16 && !isMask && version >= 12) else { return nil }
+        return (width, height, depth)
+    }
+
+    private static func read(_ file: StoredFile, version: Int) throws -> ImportedImage {
+        // Decoded from the file's bytes in memory, not from the file: an image made from a file source stays tied
+        // to it, and the next save replaces that file (ImageIO: "mmapped file changed"), so an image kept for undo
+        // could later read someone else's pixels.
+        let bytes = try Data(contentsOf: file.url)
+        // Its size is still the one that was counted, should something have replaced the file since.
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let (width, height, depth) = header(of: source, isMask: file.isMask, isEXR: file.isEXR, version: version),
+              width == file.width, height == file.height,
+              let image = CGImageSourceCreateImageAtIndex(source, 0,
+                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 96,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { throw ProjectError.missingImage }
+        if file.isMask, !LayerMask.isValid(image) { throw ProjectError.invalid }
+        if file.isEXR { return try DeepLayer.wideAsset(image, name: file.name) }
+        if depth == 16 { return try DeepLayer.asset(image, name: file.name) }
+        if file.isMask { return ImportedImage(image: image, thumbnail: thumbnail, name: file.name) }
+        // A PNG decodes with straight alpha, or none; the brush and the canvas work in premultiplied pixels, and
+        // converting each tile a stroke touched made painting on an opened project's layers chug. Converted
+        // once here, into the layout an imported image or a new layer has.
+        guard let standard = try BrushRaster.copy(image).makeImage() else { throw ProjectError.missingImage }
+        return ImportedImage(image: standard, thumbnail: thumbnail, name: file.name)
     }
 
     private func validate(_ manifest: ProjectManifest) throws {

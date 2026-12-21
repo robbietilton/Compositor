@@ -99,11 +99,20 @@ nonisolated enum PSDReader {
             guard fitsBudget(raw, remainingPixels: remainingPixels) else { throw ImageImportError.tooLarge }
         }
         var usedPixels = 0
-        for index in raw.indices {
-            try decodeChannels(&cursor, layer: &raw[index], remainingPixels: remainingPixels - usedPixels, isPSB: isPSB,
-                               cmyk: cmykProfile, bytesPerSample: bytesPerSample)
-            if let image = raw[index].image { usedPixels += image.width * image.height }
+        // Each layer's channels follow the last one's, so where they start is known before any are unpacked.
+        var starts: [(layer: RawLayer, cursor: PSDCursor)] = []
+        for layer in raw {
+            starts.append((layer, cursor))
+            for channel in layer.channels { cursor.offset += max(0, channel.length) }
         }
+        let largest = raw.map { max(0, $0.right - $0.left) * max(0, $0.bottom - $0.top) }.max() ?? 0
+        raw = try ParallelWork.map(starts, pixels: largest * bytesPerSample) { start in
+            var layer = start.layer, cursor = start.cursor
+            try decodeChannels(&cursor, layer: &layer, remainingPixels: remainingPixels, isPSB: isPSB,
+                               cmyk: cmykProfile, bytesPerSample: bytesPerSample)
+            return layer
+        }
+        for layer in raw { if let image = layer.image { usedPixels += image.width * image.height } }
         cursor.offset = layerSectionEnd
         return PSDDocument(width: canvasWidth, height: canvasHeight, resolution: resolution, cmykProfile: cmykProfile,
                            layers: try assemble(raw, canvas: CGSize(width: canvasWidth, height: canvasHeight),

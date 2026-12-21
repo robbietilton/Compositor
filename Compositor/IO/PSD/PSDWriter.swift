@@ -122,6 +122,7 @@ nonisolated enum PSDWriter {
         let layers = snapshot.manifest.layers
         let children = Dictionary(grouping: layers, by: \.parentID)
         var records: [Record] = []
+        var drawn: [(index: Int, layer: ProjectLayerRecord)] = []
         // Photoshop's order is bottom to top; a group is its divider, its contents, then the group itself.
         func visit(_ parent: UUID?, depth: Int) throws {
             guard depth <= 64 else { return }
@@ -142,12 +143,19 @@ nonisolated enum PSDWriter {
                     try addFolderMask(layer, snapshot: snapshot, to: &group, sixteenBit: sixteenBit)
                     records.append(group)
                 } else if layer.adjustment == nil {
-                    // What drawing the layer leaves for later goes with it.
-                    records.append(try autoreleasepool { try record(for: layer, snapshot: snapshot, sixteenBit: sixteenBit) })
+                    // Its place, filled in below.
+                    drawn.append((records.count, layer))
+                    records.append(Record(name: layer.name))
                 }
             }
         }
         try visit(nil, depth: 0)
+        // Each layer's surface is no larger than the canvas.
+        let made = try ParallelWork.map(drawn, pixels: snapshot.manifest.width * snapshot.manifest.height * (sixteenBit ? 2 : 1),
+                                        cancels: true) {
+            try record(for: $0.layer, snapshot: snapshot, sixteenBit: sixteenBit)
+        }
+        for (place, record) in zip(drawn, made) { records[place.index] = record }
         return records
     }
 

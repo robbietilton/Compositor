@@ -32,6 +32,26 @@ struct ToolRailTests {
         #expect(size(1).width == 56)
         #expect(size(2).width == 92)
         #expect(size(2).height < size(1).height * 0.75)
+        // The rail chooses its columns by these, without measuring.
+        #expect(size(1).height == ToolRailLayout.height(tools: tools.count, columns: 1))
+        #expect(size(2).height == ToolRailLayout.height(tools: tools.count, columns: 2))
+    }
+
+    @Test func theRailTakesASecondColumnOnlyWhenOneDoesNotFit() {
+        let needed = ToolRailLayout.height(tools: tools.count, columns: 1)
+        let host = NSHostingView(rootView: HStack(spacing: 0) { ToolRail(session: EditorSession()); Color.clear })
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: needed), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        func scrolls(at height: CGFloat) -> Bool {
+            window.setContentSize(CGSize(width: 300, height: height))
+            for _ in 0..<5 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            func find(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: find) }
+            return find(host)
+        }
+        #expect(!scrolls(at: needed))
+        #expect(scrolls(at: needed - 1), "two columns, in their scroll view")
+        #expect(!scrolls(at: needed + 50), "and back to one")
     }
 
     /// One column while the window is tall enough for it; two, scrolling in an AppKit scroll view that has to give

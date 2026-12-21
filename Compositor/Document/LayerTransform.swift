@@ -124,6 +124,21 @@ struct TransformEdit {
     var mesh: WarpMesh? = nil
 }
 
+/// The parts of a transform in progress that stay the same from one step of a drag to the next.
+struct TransformPhase: Equatable {
+    let isActive: Bool
+    /// Waits for Apply or Cancel.
+    let isPersistent: Bool
+    /// Has corners moved freely (see `TransformEdit.corners`).
+    let isDistorted: Bool
+
+    init(_ edit: TransformEdit?) {
+        isActive = edit != nil
+        isPersistent = edit?.persistent == true
+        isDistorted = edit?.corners != nil
+    }
+}
+
 struct TransformDrag {
     enum Mode { case move, resize(Int), rotate, distort(Int) }
     let original: LayerTransform

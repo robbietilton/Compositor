@@ -33,19 +33,19 @@ struct TransformInspector: View {
             HStack(spacing: 12) {
                 field("X", value: value.origin.x) { $0.origin.x = $1 }.fixedSize()
                 field("Y", value: value.origin.y) { $0.origin.y = $1 }.fixedSize()
-                TransformValueField(label: "W", fieldWidth: Self.longField, value: value.size.width, range: 1...30_000, finish: finish, returned: releaseFocus) { resize($0, width: true) }.fixedSize()
-                TransformValueField(label: "H", fieldWidth: Self.longField, value: value.size.height, range: 1...30_000, finish: finish, returned: releaseFocus) { resize($0, width: false) }.fixedSize()
+                TransformValueField(layerID: session.activeLayerID, label: "W", fieldWidth: Self.longField, value: value.size.width, range: 1...30_000, finish: finish, returned: releaseFocus) { resize($0, width: true) }.fixedSize()
+                TransformValueField(layerID: session.activeLayerID, label: "H", fieldWidth: Self.longField, value: value.size.height, range: 1...30_000, finish: finish, returned: releaseFocus) { resize($0, width: false) }.fixedSize()
                 // Shift flips the lock while dragging a handle, and the button shows it flipped.
                 Toggle(isOn: Binding(get: { session.locksTransformRatio != held.contains(.shift) },
                                      set: { session.locksTransformRatio = $0 != held.contains(.shift) })) { Image(systemName: "link") }
                     .toggleStyle(.button).help("Lock aspect ratio. Hold Shift while dragging a handle to turn it the other way.")
-                TransformValueField(label: "Scale", suffix: "%", fieldWidth: Self.scaleField, value: value.scalePercent(pixelSize: pixelSize), range: 0.1...30_000, finish: finish, returned: releaseFocus) { number in
+                TransformValueField(layerID: session.activeLayerID, label: "Scale", suffix: "%", fieldWidth: Self.scaleField, value: value.scalePercent(pixelSize: pixelSize), range: 0.1...30_000, finish: finish, returned: releaseFocus) { number in
                     change { value in
                         guard number > 0 else { return }
                         value = value.scaled(toPercent: number, pixelSize: pixelSize)
                     }
                 }.fixedSize().help("Scale width and height together, about the center")
-                TransformValueField(label: "°", fieldWidth: Self.shortField, value: value.rotation, range: -360...360, finish: finish, returned: releaseFocus) { number in
+                TransformValueField(layerID: session.activeLayerID, label: "°", fieldWidth: Self.shortField, value: value.rotation, range: -360...360, finish: finish, returned: releaseFocus) { number in
                     change { $0.rotation = number.truncatingRemainder(dividingBy: 360) }
                 }.fixedSize()
                 Picker("Sampling", selection: Binding(get: { value.sampling }, set: { sampling in
@@ -109,7 +109,7 @@ struct TransformInspector: View {
 
     private func field(_ label: String, value: CGFloat, range: ClosedRange<CGFloat> = -30_000...30_000,
                        set: @escaping (inout LayerTransform, CGFloat) -> Void) -> some View {
-        TransformValueField(label: label, fieldWidth: Self.longField, value: value, range: range, finish: finish, returned: releaseFocus) { number in change { set(&$0, number) } }
+        TransformValueField(layerID: session.activeLayerID, label: label, fieldWidth: Self.longField, value: value, range: range, finish: finish, returned: releaseFocus) { number in change { set(&$0, number) } }
     }
     /// A value typed, stepped or dragged shows on the canvas as it changes, and is applied without Cancel or Apply —
     /// a transform never resamples the layer's pixels, so there is nothing to confirm — as one undo step once the
@@ -147,6 +147,9 @@ struct TransformInspector: View {
 }
 
 struct TransformValueField: View {
+    /// Whose value it is. The field outlives a change of layer (making the bar's controls again took most of the time
+    /// selecting one did), so what's being typed for one layer is dropped when another is selected.
+    var layerID: UUID? = nil
     let label: String
     var suffix: String? = nil
     /// The text box's own width, when it's narrower than the space it's given: Scale and rotation take four digits.
@@ -174,6 +177,7 @@ struct TransformValueField: View {
                 .accessibilityIdentifier("transform\(label)")
                 .onAppear { sync() }
                 .onChange(of: value) { if !focused { sync() } }
+                .onChange(of: layerID) { focused = false; sync() }
                 .onChange(of: focused) { if !focused { finish(); sync() } }
                 // Return applies the value and leaves the field, whichever of it and the bar's Apply takes the key.
                 .onSubmit { focused = false; returned() }
@@ -207,6 +211,7 @@ private struct AlignButton: View {
     var body: some View {
         Button("Align") { showing.toggle() }
             .disabled(!session.canAlignLayers)
+            .onChange(of: session.activeLayerID) { showing = false }
             .help("Line layers up with each other, the selection, or the canvas when one is selected")
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 // Horizontal on the top row, vertical below: align three ways, then distribute two.

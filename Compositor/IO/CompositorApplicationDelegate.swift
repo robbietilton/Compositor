@@ -116,6 +116,8 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { Self.removeIfSystemExtra(at: index, in: menu) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            // Ready for the first canvas, without the window having waited for it.
+            _ = GPUCanvasRenderer.shared
             // Not while tests host the app: an update out since this build would come up as a modal alert and stop them.
             guard !Self.runsTests else { return }
             do { try self?.updater.start() } catch { NSLog("Sparkle didn't start: \(error)") }

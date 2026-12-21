@@ -36,6 +36,8 @@ struct ColorPaletteControls: View {
     private var pickerPanel: ColorPickerPanelController { .shared }
     private let swatchSize = CGSize(width: 24, height: 24)
     private let swatchOffset = CGSize(width: 12, height: 12)
+    /// The swatches, the two small buttons and the gap between them (see `ToolRailLayout.height`).
+    static let height: CGFloat = 36 + 4 + 20
     var body: some View {
         // The buttons' click areas reach well past their small icons, so the gaps here are tight to make up for it.
         VStack(spacing: 4) {

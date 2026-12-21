@@ -119,7 +119,11 @@ private struct GIFLayerTimelineState {
 @Observable
 final class EditorSession {
     var skipsInitialClipboardCanvasSize = false
-    var document: CanvasDocument?
+    var document: CanvasDocument? {
+        didSet { if hasDocument != (document != nil) { hasDocument = document != nil } }
+    }
+    /// Whether a canvas is open, for views that need only that: one reading `document` is updated by every edit to it.
+    private(set) var hasDocument = false
     /// Runtime animation data keyed by the imported layer, so switching layers restores that GIF's timeline.
     private var gifTimelinesByLayerID: [UUID: GIFLayerTimelineState] = [:]
     private func gifTimeline(for layer: ImageLayer) -> GIFLayerTimelineState? {
@@ -331,8 +335,15 @@ final class EditorSession {
     var cropError: String?
     @ObservationIgnored var meshCache: MeshCache?
     var transformEdit: TransformEdit? {
-        didSet { if transformEdit?.mesh == nil { meshCache = nil } }
+        didSet {
+            if transformEdit?.mesh == nil { meshCache = nil }
+            let phase = TransformPhase(transformEdit)
+            if transformPhase != phase { transformPhase = phase }
+        }
     }
+    /// What the menus and panels need to know of `transformEdit`: they'd be brought up to date at every step of a drag
+    /// if they read that, whose draft changes with each.
+    private(set) var transformPhase = TransformPhase(nil)
     @ObservationIgnored var distortPreviewCache: [UUID: DistortPreviewCache] = [:]
     @ObservationIgnored var distortEffectsCache: [UUID: DistortEffectsCache] = [:]
     /// Document positions a move has just snapped to, drawn as guides while it lasts.
@@ -882,7 +893,7 @@ final class EditorSession {
     var isModified: Bool { history.isModified }
     var canUseHistory: Bool {
         _ = showsBusy
-        return selectionAmountOperation == nil && colorRange == nil && textDraft == nil && !isProjectBusy && !isImporting && brushStroke == nil && warpStroke == nil && levels == nil && !showsNewDocument && !showsImporter && renamingLayerID == nil && importError == nil && transformEdit == nil && !showsConversionSheet
+        return selectionAmountOperation == nil && colorRange == nil && textDraft == nil && !isProjectBusy && !isImporting && brushStroke == nil && warpStroke == nil && levels == nil && !showsNewDocument && !showsImporter && renamingLayerID == nil && importError == nil && !transformPhase.isActive && !showsConversionSheet
     }
     var canUndo: Bool { canUseHistory && (history.canUndo || gradientEdit != nil) }
     var canRedo: Bool { canUseHistory && history.canRedo }
@@ -933,17 +944,17 @@ final class EditorSession {
     /// pixels) or for a moment's work, which flashed the whole panel gray for a frame. `canEditLayers` still blocks
     /// layer changes through all of them; the panel's actions check it themselves.
     var layersLookEditable: Bool {
-        selectionAmountOperation == nil && colorRange == nil && textDraft == nil && document != nil && !showsBusy
+        selectionAmountOperation == nil && colorRange == nil && textDraft == nil && hasDocument && !showsBusy
             && !isImporting && !showsNewDocument && !showsImporter && renamingLayerID == nil
-            && transformEdit?.persistent != true && cropRect == nil && gradientEdit == nil
+            && !transformPhase.isPersistent && cropRect == nil && gradientEdit == nil
             && hueSaturation == nil && levels == nil && filterEdit == nil && adjustmentEditingID == nil
     }
-    var canEditLayers: Bool { transformEdit == nil && canEditLayersOnceTransformCommitted }
+    var canEditLayers: Bool { !transformPhase.isActive && canEditLayersOnceTransformCommitted }
     /// As `canEditLayers`, but for a command that commits a pending transform first, so a move in progress doesn't
     /// stop it.
     var canEditLayersOnceTransformCommitted: Bool {
         _ = showsBusy
-        return selectionAmountOperation == nil && colorRange == nil && textDraft == nil && document != nil && brushStroke == nil && warpStroke == nil && !isProjectBusy && !isImporting && !showsNewDocument && !showsImporter && renamingLayerID == nil && cropRect == nil && gradientEdit == nil && pixelMove == nil && hueSaturation == nil && levels == nil && filterEdit == nil && adjustmentEditingID == nil
+        return selectionAmountOperation == nil && colorRange == nil && textDraft == nil && hasDocument && brushStroke == nil && warpStroke == nil && !isProjectBusy && !isImporting && !showsNewDocument && !showsImporter && renamingLayerID == nil && cropRect == nil && gradientEdit == nil && pixelMove == nil && hueSaturation == nil && levels == nil && filterEdit == nil && adjustmentEditingID == nil
     }
 
     /// Where a new layer goes in `layers`: just above the active layer, or with a folder selected, at the top of the
