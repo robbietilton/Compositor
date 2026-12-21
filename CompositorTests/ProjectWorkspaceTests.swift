@@ -103,14 +103,16 @@ import Testing
     }
     private func origins(_ tab: ProjectTab) -> [CGPoint] { tab.session.document?.layers.map(\.transform.origin) ?? [] }
 
-    @Test(arguments: [CGSize(width: 1000, height: 800), CGSize(width: 3000, height: 2000), CGSize(width: 130, height: 150)])
-    func aLayerDraggedToAnotherTabKeepsItsPosition(_ size: CGSize) async throws {
-        // On the smallest canvas, only part of it shows: still where it was.
+    /// From 1000 × 800: the same place on a canvas that size, and as far from the middle on any other, also when only part
+    /// of it shows there.
+    @Test(arguments: [(CGSize(width: 1000, height: 800), CGPoint(x: 100, y: 120)), (CGSize(width: 3000, height: 2000), CGPoint(x: 1100, y: 720)),
+                      (CGSize(width: 780, height: 540), CGPoint(x: -10, y: -10))])
+    func aLayerDraggedToAnotherTabKeepsItsPosition(_ size: CGSize, _ expected: CGPoint) async throws {
         let (workspace, ids, target) = try twoProjects([CGPoint(x: 100, y: 120)], size: size)
         let provider = NSItemProvider(item: Data(ids[0].uuidString.utf8) as NSData, typeIdentifier: ProjectWorkspace.layerType)
         await workspace.receiveProviders([provider], into: target.id)
         #expect(workspace.current === target)
-        #expect(origins(target) == [CGPoint(x: 100, y: 120)])
+        #expect(origins(target) == [expected])
         target.session.undo()
         #expect(origins(target).isEmpty)
     }
@@ -141,6 +143,13 @@ import Testing
         #expect(made.session.selectedLayerIDs.count == 3)
     }
 
+    @Test func anArrangementInTheMiddleIsInTheMiddleOfALargerCanvas() async throws {
+        let triangle = [CGPoint(x: 480, y: 280), CGPoint(x: 380, y: 480), CGPoint(x: 580, y: 480)]
+        let (workspace, ids, target) = try twoProjects(triangle, size: CGSize(width: 5000, height: 4000))
+        await workspace.receiveProviders(providers(ids), into: target.id)
+        #expect(origins(target) == triangle.map { CGPoint(x: $0.x + 2000, y: $0.y + 1600) })
+    }
+
     @Test func layersDraggedTogetherToATabArriveInOneStep() async throws {
         let triangle = [CGPoint(x: 400, y: 100), CGPoint(x: 300, y: 260), CGPoint(x: 500, y: 260)]
         let (workspace, ids, target) = try twoProjects(triangle, size: CGSize(width: 1000, height: 800))
@@ -157,11 +166,10 @@ import Testing
         #expect(origins(target) == [CGPoint(x: 50, y: 120), CGPoint(x: 110, y: 140)])
     }
 
-    @Test func layersOfWhichOneShowsAreLeftWhereTheyWere() async throws {
-        let places = [CGPoint(x: 20, y: 30), CGPoint(x: 700, y: 600)]
-        let (workspace, ids, target) = try twoProjects(places, size: CGSize(width: 200, height: 300))
+    @Test func layersOfWhichOneShowsAreNotMovedIntoView() async throws {
+        let (workspace, ids, target) = try twoProjects([CGPoint(x: 480, y: 380), CGPoint(x: 700, y: 600)], size: CGSize(width: 200, height: 300))
         await workspace.copyLayers(ids, into: target.id)
-        #expect(origins(target) == places)
+        #expect(origins(target) == [CGPoint(x: 80, y: 130), CGPoint(x: 300, y: 350)])
     }
 
     /// The only tab, still blank, doesn't close: it would only be replaced. New tabs take the lowest free Untitled
@@ -214,7 +222,7 @@ import Testing
         await workspace.copyLayer(original, into: second.id)
         let copied = try #require(second.session.document?.layers.first)
         #expect(copied.id != original)
-        #expect(copied.transform == first.session.activeLayer?.transform, "where it was, on a canvas of another size")
+        #expect(copied.transform.center == CGPoint(x: 100, y: 100), "in the middle there, in the middle here")
         #expect(first.session.document?.layers.count == 1)
         second.session.undo()
         #expect(second.session.document?.layers.isEmpty == true)

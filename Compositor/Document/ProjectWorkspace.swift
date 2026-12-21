@@ -249,9 +249,10 @@ final class ProjectWorkspace {
         await copyLayers([id], into: destination)
     }
     /// Copies layers (folders with all they hold) into another project, or a new one, as one undo step there. They
-    /// keep their position, measured from the top left, whatever the other canvas's size: it was chosen, and a logo or
-    /// background carried between versions of a design belongs where it was. Only when none of them would show on that
-    /// canvas are they centered on it, together.
+    /// keep their position, measured from the canvas's center: it was chosen, and a logo or background carried between
+    /// versions of a design belongs where it was. On a canvas of the same size that's the very same place; on a larger
+    /// one, as far from the middle, not up in its corner. Only when none of them would show on that canvas are they
+    /// centered on it, together.
     func copyLayers(_ ids: [UUID], into destination: UUID?) async {
         guard let id = ids.first, canSwitch, let sourceTab = tabs.first(where: { $0.session.document?.layers.contains(where: { $0.id == id }) == true }),
               sourceTab.session.canEditLayers, let snapshot = sourceTab.session.projectSnapshot(),
@@ -317,12 +318,15 @@ final class ProjectWorkspace {
             } ?? sourceDocument.size
             // A new project is fitted around the layers, so they're moved to fill it.
             let whole = drawn.dropFirst().reduce(drawn.first) { $0?.union($1) }
+            // Whole pixels, so the layers aren't resampled.
+            let kept = CGSize(width: ((size.width - sourceDocument.size.width) / 2).rounded(),
+                              height: ((size.height - sourceDocument.size.height) / 2).rounded())
+            let canvas = CGRect(origin: .zero, size: size)
             let offset: CGSize = if let fitted {
                 CGSize(width: size.width / 2 - fitted.midX, height: size.height / 2 - fitted.midY)
-            } else if let whole, !drawn.contains(where: { $0.intersects(CGRect(origin: .zero, size: size)) }) {
-                // Whole pixels, so the layers aren't resampled.
+            } else if let whole, !drawn.contains(where: { $0.offsetBy(dx: kept.width, dy: kept.height).intersects(canvas) }) {
                 CGSize(width: (size.width / 2 - whole.midX).rounded(), height: (size.height / 2 - whole.midY).rounded())
-            } else { .zero }
+            } else { kept }
             let layers = copied.map { layer -> ImageLayer in
                 var transform = layer.transform
                 transform.origin.x += offset.width; transform.origin.y += offset.height
