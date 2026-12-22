@@ -70,6 +70,7 @@ actor ImageExporter {
             }
             live.sixteenBit = sixteenBit
             live.hdr = hdr
+            live.adjustmentDocument = CGSize(width: width, height: height)
             live.adjustment = { records[$0]?.adjustment }
             live.adjustmentOpacity = { records[$0]?.effectiveOpacity(in: records) ?? 1 }
             live.adjustmentClip = { id, ctx in

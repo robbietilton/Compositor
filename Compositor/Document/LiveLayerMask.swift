@@ -200,6 +200,7 @@ extension EditorSession {
         live.sixteenBit = sixteenBit
         live.hdr = hdr
         live.adjustment = { records[$0]?.adjustment }
+        live.adjustmentDocument = document.size
         live.adjustmentOpacity = { records[$0]?.effectiveOpacity(in: records) ?? 1 }
         live.adjustmentClip = { id, ctx in
             if let layer = records[id], let image = layer.mask?.enabledImage {

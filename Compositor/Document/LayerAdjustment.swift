@@ -211,6 +211,29 @@ nonisolated struct LayerAdjustment: Codable, Equatable, Sendable {
         return try DeepLayer.run(image) { try apply($0, region: region, scale: scale, document: document) }
     }
 
+    /// Has a blur carry the canvas's edge pixels on past it, as the filter does for a layer reaching that far: there's
+    /// nothing clear beyond the canvas to blur in, so a picture filling it keeps solid edges. `region` is the part of the
+    /// document the job's image shows; where that stops short of the canvas's edge, the image is left as it is.
+    private static func carryEdges(of job: inout FilterJob, region: CGRect?, document: CGSize?) {
+        guard let document else { return }
+        let width = CGFloat(job.image.width), height = CGFloat(job.image.height)
+        let region = region ?? CGRect(origin: .zero, size: document)
+        guard region.width > 0, region.height > 0 else { return }
+        let x = width / region.width, y = height / region.height
+        // Whole pixels, and only ones the canvas covers in full: a half-covered one carried on would thin the whole edge.
+        let left = max(0, (-region.minX * x - 0.01).rounded(.up)), top = max(0, (-region.minY * y - 0.01).rounded(.up))
+        let right = min(width, ((document.width - region.minX) * x + 0.01).rounded(.down))
+        let bottom = min(height, ((document.height - region.minY) * y + 0.01).rounded(.down))
+        guard right > left, bottom > top else { return }
+        // Within a pixel, so a side the region only just reaches still counts.
+        if region.minX * x <= 0.5 { job.canvasSides.insert(.left) }
+        if region.minY * y <= 0.5 { job.canvasSides.insert(.top) }
+        if (region.maxX - document.width) * x >= -0.5 { job.canvasSides.insert(.right) }
+        if (region.maxY - document.height) * y >= -0.5 { job.canvasSides.insert(.bottom) }
+        let part = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        if part.size != CGSize(width: width, height: height) { job.canvasPart = part }
+    }
+
     /// `sixteenBit`: the blurs render at the image's own depth (`FilterJob.sixteenBit`). `document`: the document's size,
     /// which Lens Effects measures itself by when `image` is only part of it.
     func apply(_ image: CGImage, region: CGRect? = nil, scale: CGFloat = 1, sixteenBit: Bool = false,
@@ -249,6 +272,7 @@ nonisolated struct LayerAdjustment: Codable, Equatable, Sendable {
                                 noiseOrigin: region.map { CGPoint(x: $0.minX * CGFloat(image.width) / max(1, $0.width),
                                                                   y: $0.minY * CGFloat(image.height) / max(1, $0.height)) } ?? .zero)
             job.sixteenBit = sixteenBit && filterKind != .addNoise
+            Self.carryEdges(of: &job, region: region, document: document)
             return try PixelFilter.run(job)
         case .progressiveBlur, .bloomGlow, .rgbSplit, .vignette, .lensEffects, .tonalContrast, .sharpen, .reduceNoise:
             // The positions are the document's: `region` places this image in it.
@@ -260,6 +284,7 @@ nonisolated struct LayerAdjustment: Codable, Equatable, Sendable {
             job.sixteenBit = sixteenBit && kind != .rgbSplit && kind != .vignette && kind != .tonalContrast && kind != .reduceNoise
             // The document's longer side in this image's pixels.
             job.lensSide = document.map { max($0.width, $0.height) * CGFloat(image.width) / max(1, region.width) }
+            Self.carryEdges(of: &job, region: region, document: document)
             return try PixelFilter.run(job)
         case .invert:
             return try PixelInvert.run(PixelInvert.Job(image: image, isMask: false,

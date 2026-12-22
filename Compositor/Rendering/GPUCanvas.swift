@@ -603,14 +603,15 @@ nonisolated enum GPUAdjustment {
             guard let cube = cube(for: adjustment) else { return nil }
             return image.applyingFilter("CIColorCube", parameters: ["inputCubeDimension": dimension, "inputCubeData": cube])
         case .gaussianBlur:
-            // Not clamped, as on the Core Graphics canvas: the blur spreads past the pixels' edges.
-            return image.applyingGaussianBlur(sigma: adjustment.gaussianRadius * scale)
+            return onCanvas(image, document, mapping) { $0.applyingGaussianBlur(sigma: adjustment.gaussianRadius * scale) }
         case .motionBlur:
             // Core Image's angle turns counterclockwise with y up; the frame's y points down.
-            return image.applyingFilter("CIMotionBlur", parameters: [
-                kCIInputRadiusKey: adjustment.resolvedMotionDistance * scale * PixelFilter.motionRadiusPerPixel,
-                kCIInputAngleKey: -adjustment.resolvedMotionAngle * .pi / 180,
-            ])
+            return onCanvas(image, document, mapping) {
+                $0.applyingFilter("CIMotionBlur", parameters: [
+                    kCIInputRadiusKey: adjustment.resolvedMotionDistance * scale * PixelFilter.motionRadiusPerPixel,
+                    kCIInputAngleKey: -adjustment.resolvedMotionAngle * .pi / 180,
+                ])
+            }
         case .addNoise:
             return GPUNoise.addNoise(to: image, mapping: mapping, amount: Float(min(400, max(0.1, adjustment.resolvedNoiseAmount))),
                                      gaussian: adjustment.resolvedNoiseGaussian,
@@ -622,7 +623,9 @@ nonisolated enum GPUAdjustment {
             return PixelFilter.bloom(image, radius: settings.bloomRadius * scale, amount: settings.bloomAmount,
                                      threshold: settings.bloomThreshold ?? 0)
         case .progressiveBlur:
-            return progressivelyBlurred(image, adjustment.filterLayer, scale: scale, mapping: mapping)
+            return onCanvas(image, document, mapping) {
+                progressivelyBlurred($0, extent: image.extent, adjustment.filterLayer, scale: scale, mapping: mapping)
+            }
         case .vignette:
             let canvas = document.map { CGRect(origin: .zero, size: $0).applying(mapping) } ?? image.extent
             return MetalFinishing.vignette(image, canvas: canvas, adjustment.filterLayer.resolvedVignette)
@@ -668,11 +671,25 @@ nonisolated enum GPUAdjustment {
         }
     }
 
+    /// `blur` of what's on the canvas, its edge pixels carried on past it, as the filters and the export have it
+    /// (`LayerAdjustment.carryEdges`): there's nothing clear out there to blur in. A layer that ends short of the canvas's
+    /// edge still softens into the clear pixels around it.
+    private static func onCanvas(_ image: CIImage, _ document: CGSize?, _ mapping: CGAffineTransform, _ blur: (CIImage) -> CIImage) -> CIImage {
+        guard let document else { return blur(image) }
+        let page = CGRect(origin: .zero, size: document).applying(mapping)
+        // The pixels the canvas covers in full: a half-covered one carried on would thin the whole edge.
+        let left = (page.minX - 0.01).rounded(.up), top = (page.minY - 0.01).rounded(.up)
+        let whole = CGRect(x: left, y: top, width: (page.maxX + 0.01).rounded(.down) - left, height: (page.maxY + 0.01).rounded(.down) - top)
+        guard whole.width >= 1, whole.height >= 1 else { return blur(image) }
+        // Over the whole canvas even where there are no pixels, so what's carried on is the canvas's edge, not the layer's.
+        let filled = image.cropped(to: whole).composited(over: CIImage(color: .clear).cropped(to: whole))
+        return blur(filled.clampedToExtent()).cropped(to: page.integral)
+    }
+
     /// Progressive Blur, as `PixelFilter.progressivelyBlurred` makes it, in frame pixels: its line placed through
     /// `mapping`, the frame's y pointing down as the document's does.
-    private static func progressivelyBlurred(_ image: CIImage, _ settings: FilterLayerSettings, scale: CGFloat,
+    private static func progressivelyBlurred(_ image: CIImage, extent: CGRect, _ settings: FilterLayerSettings, scale: CGFloat,
                                              mapping: CGAffineTransform) -> CIImage {
-        let extent = image.extent
         let start = settings.progressiveStart.map { $0.applying(mapping) } ?? CGPoint(x: extent.midX, y: extent.minY)
         var end = settings.progressiveEnd.map { $0.applying(mapping) } ?? CGPoint(x: extent.midX, y: extent.maxY)
         if hypot(end.x - start.x, end.y - start.y) < 1 { end = CGPoint(x: start.x, y: start.y + 1) }
