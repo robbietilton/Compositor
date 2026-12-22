@@ -233,4 +233,62 @@ struct MoviePlaybackTests {
         await workspace.copyLayer(layer.id, into: made.id)
         #expect(made.session.document?.layers.compactMap(\.movie) == [link, link])
     }
+
+    /// Cropping, trimming and resizing the canvas move a movie layer; they don't touch its frames, so it's still a movie.
+    @Test func aMovieLayerStaysAMovieWhenTheCanvasChanges() async throws {
+        let url = try await Self.clip(seconds: 1, width: 320, height: 180)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = EditorSession()
+        session.createDocument(width: 1000, height: 800)
+        await session.importImages([url])
+        let layer = try #require(session.activeLayer), link = try #require(layer.movie), frame = try #require(layer.asset?.image)
+        #expect(layer.transform.origin == CGPoint(x: 340, y: 310))
+
+        session.selectTool(.crop)
+        session.cropRect = CGRect(x: 400, y: 350, width: 200, height: 100)
+        await session.commitCrop()
+        let cropped = try #require(session.document?.layers.first { $0.id == layer.id })
+        #expect(session.document?.size == CGSize(width: 200, height: 100) && session.cropError == nil)
+        #expect(cropped.movie == link && cropped.asset?.image === frame, "cut off by the canvas, not in its pixels")
+        #expect(cropped.transform.origin == CGPoint(x: -60, y: -40) && cropped.transform.size == CGSize(width: 320, height: 180))
+        // Kept through a save, and by undo.
+        let saved = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".comp")
+        defer { try? FileManager.default.removeItem(at: saved) }
+        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: saved)
+        #expect(try await ProjectStore.shared.load(from: saved).documentLayers.first { $0.id == layer.id }?.movie == link)
+        session.undo()
+        #expect(session.document?.size == CGSize(width: 1000, height: 800))
+        #expect(session.document?.layers.first { $0.id == layer.id }?.movie == link)
+
+        let larger = try await CanvasResizer.shared.resize(try #require(session.projectSnapshot()), to: CanvasSizeOptions(width: 1200, height: 900))
+        #expect(larger.documentLayers.first { $0.id == layer.id }?.movie == link)
+        #expect(try await session.trim())
+        #expect(session.document?.size == CGSize(width: 320, height: 180))
+        #expect(session.document?.layers.first { $0.id == layer.id }?.movie == link)
+    }
+
+    @Test func imageSizeScalesAMovieLayersBoxAndNotItsFrames() async throws {
+        let url = try await Self.clip(seconds: 1, width: 320, height: 180)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = EditorSession()
+        session.createDocument(width: 1000, height: 800)
+        await session.importImages([url])
+        let index = try #require(session.document?.layers.indices.last), link = try #require(session.activeLayer?.movie)
+        func resized(_ width: Int, _ height: Int) async throws -> ImageLayer {
+            let result = try await ImageResizer.shared.resize(try #require(session.projectSnapshot()),
+                to: ImageSizeOptions(width: width, height: height, resolution: 72))
+            return try #require(result.documentLayers.last)
+        }
+        let half = try await resized(500, 400)
+        #expect(half.movie == link && half.asset?.image.width == 320)
+        #expect(half.transform.origin == CGPoint(x: 170, y: 155) && half.transform.size == CGSize(width: 160, height: 90))
+        // Stretched, and turned but in proportion: a box still holds it.
+        let wide = try await resized(2000, 800)
+        #expect(wide.movie == link && wide.transform.size == CGSize(width: 640, height: 180))
+        session.document?.layers[index].transform.rotation = 30
+        let turned = try await resized(500, 400)
+        #expect(turned.movie == link && turned.transform.rotation == 30)
+        // Turned and stretched it shears, so it's drawn as it looks: a still.
+        #expect(try await resized(2000, 800).movie == nil)
+    }
 }

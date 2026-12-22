@@ -36,6 +36,18 @@ actor ImageResizer {
         var usedPixels = 0, usedMaskPixels = 0
         for layer in old.layers {
             try Task.checkCancellation()
+            if layer.movie != nil, let kept = try resizedMovie(layer, in: snapshot, scaleX: sx, scaleY: sy, sampling: options.sampling) {
+                let pixels = kept.image.image.width * kept.image.image.height
+                guard pixels <= DocumentLimits.documentPixelBudget - usedPixels else { throw ProjectError.tooLarge }
+                usedPixels += pixels
+                images[layer.id] = kept.image
+                if let mask = snapshot.masks[layer.id] {
+                    usedMaskPixels += mask.image.width * mask.image.height
+                    masks[layer.id] = mask
+                }
+                manifest.layers.append(kept.record)
+                continue
+            }
             // Rasterize each transformed layer independently. Nonuniform scaling of a
             // rotated rectangle can introduce shear, which width/height/angle cannot represent.
             let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]
@@ -76,6 +88,29 @@ actor ImageResizer {
                 maskLinked: layer.maskLinked, effects: layer.effects?.scaled(by: effectScale), gif: gif))
         }
         return ProjectSnapshot(manifest: manifest, images: images, masks: masks, animations: animations)
+    }
+
+    /// A movie layer at the new size, still a movie: its frames keep the movie's own pixels, as every other frame it shows
+    /// will have, and only the box they're drawn in is scaled. Nil for one that would shear, turned and then stretched
+    /// more one way than the other, which no box can hold: that becomes a still of its frame.
+    private func resizedMovie(_ layer: ProjectLayerRecord, in snapshot: ProjectSnapshot, scaleX: CGFloat, scaleY: CGFloat,
+                              sampling: LayerSampling) throws -> (record: ProjectLayerRecord, image: ImportedImage)? {
+        // The canvas is whole pixels, so even one scaled in proportion is a hair off; under half a pixel, it doesn't show.
+        let longest = max(layer.transform.size.width, layer.transform.size.height)
+        guard layer.transform.rotation.truncatingRemainder(dividingBy: 180) == 0 || abs(scaleX - scaleY) * longest < 0.5,
+              let image = snapshot.images[layer.id] else { return nil }
+        var transform = layer.transform
+        transform.size = CGSize(width: transform.size.width * scaleX, height: transform.size.height * scaleY)
+        transform.origin = CGPoint(x: layer.transform.center.x * scaleX - transform.size.width / 2,
+                                   y: layer.transform.center.y * scaleY - transform.size.height / 2)
+        transform.sampling = sampling
+        guard transform.isValid else { throw ProjectError.tooLarge }
+        let effectScale = (scaleX * scaleY).squareRoot()
+        return (ProjectLayerRecord(id: layer.id, name: layer.name, isVisible: layer.isVisible, transform: transform,
+            imageFile: layer.imageFile, parentID: layer.parentID, isGroup: layer.isGroup, opacity: layer.opacity,
+            blendMode: layer.blendMode, maskFile: layer.maskFile, maskEnabled: layer.maskEnabled, maskSourceID: layer.maskSourceID,
+            maskPlacement: layer.maskPlacement.map { $0.placing($0.unitToDocument.concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))) },
+            maskLinked: layer.maskLinked, effects: layer.effects?.scaled(by: effectScale), movie: layer.movie), image)
     }
 
     private func resizedImage(_ source: ImportedImage, from original: LayerTransform, to transform: LayerTransform,
