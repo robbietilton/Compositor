@@ -3,18 +3,15 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 2.1</title>
-      <pubDate>Tue, 22 Dec 2026 01:26:22 +0000</pubDate>
-      <sparkle:version>93</sparkle:version>
-      <sparkle:shortVersionString>2.1</sparkle:shortVersionString>
+      <title>Version 2.1.1</title>
+      <pubDate>Tue, 22 Dec 2026 02:11:10 +0000</pubDate>
+      <sparkle:version>94</sparkle:version>
+      <sparkle:shortVersionString>2.1.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.1</link>
-      <changes><![CDATA[Much faster editing, saving, opening, and PSD import and export.
-Camera Raw applies up to 17× faster on RAW photos.
-Many more undo steps on large photos.
-Dropped images land centered, and layers keep their place between projects.
-Movie layers start playing faster and stay playable when copied.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.1/Compositor.dmg" sparkle:edSignature="pzoC18lZ4Mz4PUPghgxZZ1w+m5zjR4oR2d6ZndnCtXFIRiYmcCpMB7U6zFdXc9XTzL8eB59yuYO0hqUEftaICg==" length="9552069" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.1.1</link>
+      <changes><![CDATA[Movie layers stay playable when you crop, trim, or resize the canvas.
+Gaussian, Motion, and Progressive Blur adjustment layers now keep solid edges at the canvas border, matching the filters.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.1.1/Compositor.dmg" sparkle:edSignature="aHHyHVmNpHUNxD1TYbvn5Qef/vtmo3NhatcTNCx+nDdhFI4ajVrDpL7PxXZuLVBmKG6UZaCffvmAsvk0wSQyBQ==" length="9556589" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
