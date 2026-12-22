@@ -58,15 +58,19 @@ nonisolated enum CameraRawShadows {
         return (0..<count).map { i in (lower?[i] ?? 0) * (1 - t) + (upper?[i] ?? 0) * t }
     }
 
-    /// Runs Shadows at `amount` over 8-bit premultiplied RGBA. `scale` is pixels here per layer pixel, so a preview
+    /// Runs Shadows at `amount` over premultiplied RGBA, 8 bits a channel or 16 (`pixels` its first byte).
+    /// `shown`: a 16-bit picture's 8-bit copy, through the same stages before this one, `width` × 4 bytes a row. `scale` is pixels here per layer pixel, so a preview
     /// picks the set its layer would. Does nothing when the tables are missing.
-    static func apply(_ amount: Double, pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride: Int, scale: Double) {
+    static func apply(_ amount: Double, pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride: Int, scale: Double,
+                      sixteenBit: Bool = false, shown: UnsafePointer<UInt8>? = nil) {
         guard amount != 0, let tables else { return }
         let longSide = Double(max(width, height)) / (scale > 0 ? scale : 1)
         let coefficients = coefficients(for: amount, set: longSide >= tables.normalFrom ? 1 : 0, in: tables)
         coefficients.withUnsafeBufferPointer {
-            adjust_camera_raw_shadows(pixels, width, height, stride, $0.baseAddress, Int32(tables.xCount), tables.xLow, tables.xStep,
-                                      Int32(tables.kCount), tables.kLow, tables.kStep)
+            (sixteenBit ? adjust_camera_raw_shadows_16 : adjust_camera_raw_shadows)(
+                                      pixels, width, height, stride, $0.baseAddress, Int32(tables.xCount), tables.xLow, tables.xStep,
+                                      Int32(tables.kCount), tables.kLow, tables.kStep,
+                                      shown ?? UnsafePointer(pixels), shown == nil ? stride : width * 4)
         }
     }
 }

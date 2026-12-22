@@ -127,3 +127,32 @@ TEST_RUNNER_CAMERA_RAW_GPU_BENCHMARK=1 xcodebuild \
 ```
 
 The benchmark writes `/tmp/compositor-camera-raw-gpu.json`. Ordinary unit runs do no timing work unless the benchmark environment variable is set. Exact parity tests are in `CameraRawGPUTests`; they are enabled when a Metal device exists, and still fail if the shader cannot compile on that device.
+
+# Applying to a 16-bit layer
+
+Measured December 21, 2026 on an Apple M5 Pro, Release build, from clicking OK to the layer being done, on a 20-megapixel Canon RAW (a 16-bit layer). The better of two runs each.
+
+| Edit | Before | After |
+| --- | ---: | ---: |
+| Light and color | 830 ms | 116 ms |
+| With Shadows | 2093 ms | 241 ms |
+| With Clarity | 1350 ms | 148 ms |
+| With Texture, Clarity and Dehaze | 2326 ms | 186 ms |
+| With Shadows and Clarity | 2913 ms | 298 ms |
+| With Vignette and Grain | 3460 ms | 204 ms |
+
+A 16-bit layer used to go through the 8-bit code ten times, the 16-bit result read off between the runs (`DeepLayer.run`). The kernels work in floating point whatever the pixels hold, so they're now compiled for both depths (`CameraRawKernels.h`) and a 16-bit layer goes through once. Only Geometry, drawn at 8 bits, still takes the longer way.
+
+The result is also smoother: over a gradient the old one stepped back and forth some 500 to 1,200 times in 3,800 pixels, the new one never. The tuning is untouched: tables, curves, coefficients and formulas are the ones fitted to Photoshop's.
+
+What OK puts on the layer also matches the preview, which is what that tuning was judged by, more closely. Compared over 8 × 8 squares of the photo, a strong Shadows (+80) used to come out as much as 9 levels of 255 from its preview, and midtones 2.6 darker on average; now 99.9% is within 0.6. Shadows takes its reference from the picture's textured areas, so for a 16-bit layer those are told from the same 8-bit copy the preview is made from.
+
+Grain, Dehaze and the blurs behind Texture, Clarity and noise reduction also use every core now, which quickens the preview; its pixels are unchanged, byte for byte, over 19 combinations of settings.
+
+To repeat the timings on a RAW of your own:
+
+```sh
+TEST_RUNNER_RAW_FILE=/path/to/photo.CR3 TEST_RUNNER_RAW_LOG=/tmp/camera-raw.txt xcodebuild -project Compositor.xcodeproj -scheme Compositor \
+  -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES \
+  -enableCodeCoverage NO -only-testing:CompositorTests/CameraRawApplyTests test
+```

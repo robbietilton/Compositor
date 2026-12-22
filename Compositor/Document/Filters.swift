@@ -41,8 +41,8 @@ nonisolated enum FilterKind: String, CaseIterable, Sendable {
         self == .gaussianBlur || self == .motionBlur || self == .progressiveBlur || self == .bloomGlow || self == .lensEffects
             || self == .sharpen || self == .rimLight || self == .volumetricLight
     }
-    /// Filters whose output channels each depend on all three input channels (Camera Raw's color, and the ones that work
-    /// from brightness), which a 16-bit layer runs the slower, channel-by-channel way (`DeepLayer.run`).
+    /// Filters whose output channels each depend on all three input channels (Camera Raw with Geometry, and the ones that
+    /// work from brightness), which a 16-bit layer runs the slower, channel-by-channel way (`DeepLayer.run`).
     var mixesChannels: Bool {
         self == .cameraRaw || self == .tonalContrast || self == .scanlines || self == .retroPrint || self == .reduceNoise
     }
@@ -427,7 +427,8 @@ nonisolated enum PixelFilter {
         case .colorBalance: image = try settings.colorBalance.apply(job.image)
         case .cameraRaw: image = try settings.cameraRaw.apply(job.image, clipping: job.cameraRawClipping, scale: job.scale, seed: job.seed,
                                                                 visualizePointColor: job.visualizesPointColor, sharpenMask: job.showsSharpenMask,
-                                                                brightness: job.cameraRawBrightness, usesGPU: job.cameraRawUsesGPU)
+                                                                brightness: job.cameraRawBrightness, usesGPU: job.cameraRawUsesGPU,
+                                                                sixteenBit: job.sixteenBit)
         // Grain sits in layer pixels; the job's seed gives each application its own pattern.
         case .grain: image = try settings.grain.apply(job.image, unitsPerPixel: 1 / job.scale, seed: job.seed)
         case .dither: image = try settings.dither.apply(job.image)
@@ -1274,7 +1275,7 @@ extension EditorSession {
                 if let deep {
                     let input = try deepGrid.map { try DeepLayer.padded(deep, to: $0.size, inside: $0.inside) } ?? deep
                     var result: CGImage
-                    if job.kind.runsAtSixteenBits {
+                    if job.kind.runsAtSixteenBits || (job.kind == .cameraRaw && job.settings.cameraRaw.runsAtSixteenBits) {
                         var run = job
                         run.image = input
                         run.sixteenBit = true

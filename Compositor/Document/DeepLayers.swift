@@ -28,6 +28,16 @@ nonisolated enum DeepLayer {
         return context
     }
 
+    /// A copy of `image` in the 16-bit layout, worked on in place, as `ImageAdjustmentPixels.run` works on an 8-bit one. The
+    /// body is given the pixels' first byte, the size, and a row's length in bytes.
+    static func adjusting(_ image: CGImage, _ body: (UnsafeMutablePointer<UInt8>, Int, Int, Int) -> Void) throws -> CGImage {
+        let context = try canonical(image)
+        guard let data = context.data else { throw ExportError.render }
+        withExtendedLifetime(context) { body(data.assumingMemoryBound(to: UInt8.self), image.width, image.height, context.bytesPerRow) }
+        guard let result = context.makeImage() else { throw ExportError.render }
+        return result
+    }
+
     /// `image` at 16 bits in the standard layout, as a layer keeps it.
     static func image(_ image: CGImage) throws -> CGImage {
         guard let result = try canonical(image).makeImage() else { throw ExportError.render }

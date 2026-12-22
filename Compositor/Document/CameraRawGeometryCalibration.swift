@@ -242,13 +242,13 @@ nonisolated struct CameraRawCalibrationSettings: Equatable, Sendable {
 }
 
 nonisolated extension CameraRawSettings {
-    func applyCalibration(pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride: Int) {
+    func applyCalibration(pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride: Int, sixteenBit: Bool = false) {
         let calibration = calibration.normalized
         guard calibration.adjusts else { return }
         // The primaries' hue and saturation come from Photoshop's measured tables, with Light and Color; this draws
         // Shadows Tint alone.
         guard calibration.shadowTint != 0 else { return }
-        adjust_camera_raw_calibration(pixels, width, height, stride, calibration.shadowTint, 0, 0, 0, 0, 0, 0,
-                                      calibration.process.kernelValue)
+        (sixteenBit ? adjust_camera_raw_calibration_16 : adjust_camera_raw_calibration)(
+            pixels, width, height, stride, calibration.shadowTint, 0, 0, 0, 0, 0, 0, calibration.process.kernelValue)
     }
 }

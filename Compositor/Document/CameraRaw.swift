@@ -201,12 +201,23 @@ nonisolated struct CameraRawSettings: Equatable, Sendable {
     /// Camera Raw's 0…100 size, in the pixel scale `adjust_grain` already uses.
     var grainKernelSize: Double { 0.5 + (grainSize / 100) * 19.5 }
 
+    /// Whether a 16-bit layer's pixels go through `apply` as they are.
+    var runsAtSixteenBits: Bool { !normalized.adjustsGeometry }
+
     /// `clipping` draws the Option-drag overlay instead of the grade. Nil renders the image.
     /// `scale` is preview pixels per layer pixel. Grain uses `seed` so the pattern stays put while the panel is open.
     /// `brightness` is what the adaptive sliders read from the picture, when it's known already (a preview's source,
     /// measured once for the session); nil measures it here.
+    /// `sixteenBit`: `image` is a 16-bit layer's pixels, and so is the result. Not with `clipping` or `sharpenMask`, the
+    /// preview's own views, nor Geometry, which is drawn at 8 bits (`runsAtSixteenBits`).
     func apply(_ image: CGImage, clipping: CameraRawClipping? = nil, scale: CGFloat = 1, seed: UInt32 = 0, visualizePointColor: Int = -1,
-               sharpenMask: Bool = false, brightness known: CameraRawTables.Brightness? = nil, usesGPU: Bool = false) throws -> CGImage {
+               sharpenMask: Bool = false, brightness known: CameraRawTables.Brightness? = nil, usesGPU: Bool = false,
+               sixteenBit: Bool = false) throws -> CGImage {
+        if sixteenBit, DeepLayer.isHDR(image) {
+            return try DeepLayer.normalizing(image) {
+                try apply($0, scale: scale, seed: seed, visualizePointColor: visualizePointColor, brightness: known, sixteenBit: true)
+            }
+        }
         let settings = normalized
         if settings.isIdentity && clipping == nil && visualizePointColor < 0 && !sharpenMask { return image }
         guard settings.isValid else { throw ProjectError.invalid }
@@ -225,26 +236,34 @@ nonisolated struct CameraRawSettings: Equatable, Sendable {
             source = try settings.geometry.apply(source)
         }
         func applyTable(_ table: [Float]?, pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride: Int, clipping: Int32) {
-            if usesGPU, clipping == 0, let table,
+            if usesGPU, !sixteenBit, clipping == 0, let table,
                MetalCameraRawLookup.shared?.apply(pixels, width: width, height: height, rowBytes: stride,
                                                  table: table, grid: CameraRawTables.grid) == true { return }
-            adjust_camera_raw(pixels, width, height, stride, table, Int32(CameraRawTables.grid), clipping)
+            (sixteenBit ? adjust_camera_raw_16 : adjust_camera_raw)(pixels, width, height, stride, table, Int32(CameraRawTables.grid), clipping)
         }
-        return try ImageAdjustmentPixels.run(source) { pixels, width, height, stride in
+        // Shadows tells smooth areas from textured on the 8-bit picture, as the preview does (see `adjust_camera_raw_shadows`).
+        let shown = sixteenBit && settings.shadows != 0 ? try BrushRaster.copy(try DeepLayer.dithered(source)) : nil
+        return try (sixteenBit ? DeepLayer.adjusting : ImageAdjustmentPixels.run)(source) { pixels, width, height, stride in
             let adaptive = settings.contrast != 0 || settings.highlights != 0
             let brightness = adaptive
-                ? known ?? CameraRawTables.brightness(pixels, width: width, height: height, stride: stride) : CameraRawTables.Brightness()
-            if clipping == nil && !sharpenMask && settings.adjustsCalibration {
-                settings.applyCalibration(pixels: pixels, width: width, height: height, stride: stride)
-            }
+                ? known ?? CameraRawTables.brightness(pixels, width: width, height: height, stride: stride, sixteenBit: sixteenBit) : CameraRawTables.Brightness()
             // Shadows adapts region by region, so it can't join the color table: the stages before it run, then it,
             // then the rest.
             let shadows = settings.shadows != 0 && CameraRawShadows.tables != nil
+            let before = shadows
+                ? CameraRawTables.compose(CameraRawTables.stages(for: settings, brightness: brightness, part: .beforeShadows)) : nil
+            let shownPixels = shown?.data?.assumingMemoryBound(to: UInt8.self)
+            if let shownPixels, shadows {
+                if settings.adjustsCalibration { settings.applyCalibration(pixels: shownPixels, width: width, height: height, stride: width * 4) }
+                if let before { adjust_camera_raw(shownPixels, width, height, width * 4, before, Int32(CameraRawTables.grid), 0) }
+            }
+            if clipping == nil && !sharpenMask && settings.adjustsCalibration {
+                settings.applyCalibration(pixels: pixels, width: width, height: height, stride: stride, sixteenBit: sixteenBit)
+            }
             if shadows {
-                if let before = CameraRawTables.compose(CameraRawTables.stages(for: settings, brightness: brightness, part: .beforeShadows)) {
-                    applyTable(before, pixels: pixels, width: width, height: height, stride: stride, clipping: 0)
-                }
-                CameraRawShadows.apply(settings.shadows, pixels: pixels, width: width, height: height, stride: stride, scale: pixelScale)
+                if let before { applyTable(before, pixels: pixels, width: width, height: height, stride: stride, clipping: 0) }
+                CameraRawShadows.apply(settings.shadows, pixels: pixels, width: width, height: height, stride: stride, scale: pixelScale,
+                                       sixteenBit: sixteenBit, shown: shownPixels.map { UnsafePointer($0) })
             }
             var table = CameraRawTables.compose(CameraRawTables.stages(for: settings, brightness: brightness,
                                                                        part: shadows ? .afterShadows : nil))
@@ -252,10 +271,12 @@ nonisolated struct CameraRawSettings: Equatable, Sendable {
             if table != nil || clipping != nil {
                 applyTable(table, pixels: pixels, width: width, height: height, stride: stride, clipping: Int32(mode))
             }
-            if paintColor { settings.applyCurveColor(pixels, width: width, height: height, stride: stride, visualize: visualizePointColor) }
+            if paintColor { settings.applyCurveColor(pixels, width: width, height: height, stride: stride, visualize: visualizePointColor,
+                                                       sixteenBit: sixteenBit) }
             if paintEffects {
                 if settings.texture != 0 || settings.clarity != 0 || settings.dehaze != 0 || settings.glow != 0 || settings.vignetteAmount != 0 {
-                    adjust_camera_raw_effects(pixels, width, height, stride,
+                    (sixteenBit ? adjust_camera_raw_effects_16 : adjust_camera_raw_effects)(
+                                              pixels, width, height, stride,
                                               settings.texture, settings.clarity, settings.dehaze,
                                               settings.glow, settings.glowStyle.kernelValue, settings.glowRange,
                                               settings.glowSpread, settings.glowWarmth,
@@ -264,13 +285,13 @@ nonisolated struct CameraRawSettings: Equatable, Sendable {
                                               pixelScale)
                 }
                 if settings.grainAmount > 0 {
-                    adjust_grain(pixels, width, height, stride, settings.grainAmount, settings.grainKernelSize,
+                    (sixteenBit ? adjust_grain_16 : adjust_grain)(pixels, width, height, stride, settings.grainAmount, settings.grainKernelSize,
                                  settings.grainRoughness, seed, 0, 0, 1 / pixelScale)
                 }
             }
             if paintDetailOptics {
                 settings.applyDetailOptics(pixels: pixels, width: width, height: height, stride: stride, scale: pixelScale,
-                                           profileStrength: PixelFilter.lensStrength, sharpenMask: sharpenMask)
+                                           profileStrength: PixelFilter.lensStrength, sharpenMask: sharpenMask, sixteenBit: sixteenBit)
             }
         }
     }

@@ -9,4 +9,6 @@
 // pushes them outward (straightens pincushion distortion, corners turn transparent). Pixels
 // outside the source are transparent. k = 0 copies the source exactly.
 void lens_distort(const uint8_t *source, uint8_t *destination, size_t width, size_t height, size_t stride, double k);
+// The same for 16-bit pixels, `source` and `destination` their first bytes and `stride` in bytes.
+void lens_distort_16(const uint8_t *source, uint8_t *destination, size_t width, size_t height, size_t stride, double k);
 #endif

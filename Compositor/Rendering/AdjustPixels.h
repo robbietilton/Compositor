@@ -72,9 +72,10 @@ void camera_raw_repair_lookup(uint8_t *result, const uint8_t *source, const uint
 // the radii match a full-size render. Grain is applied separately. Alpha is kept.
 // Blue over clipped shadows and red over clipped highlights, on top of the grade. Preview only.
 // Camera Raw's Shadows, adapting to the picture region by region as Photoshop's does. `coefficients` are three planes
-// (lift, gain above, gain below) of `kCount` rows by `xCount` columns; see AdjustPixels.c.
+// (lift, gain above, gain below) of `kCount` rows by `xCount` columns, and `shown` the picture at 8 bits (`rgba` itself, for 8-bit pixels); see CameraRawKernels.h.
 void adjust_camera_raw_shadows(uint8_t *rgba, size_t width, size_t height, size_t stride, const float *coefficients,
-                               int xCount, float xLow, float xStep, int kCount, float kLow, float kStep);
+                               int xCount, float xLow, float xStep, int kCount, float kLow, float kStep,
+                               const uint8_t *shown, size_t shownStride);
 void adjust_camera_raw_clip_overlay(uint8_t *rgba, size_t width, size_t height, size_t stride, int shadows, int highlights);
 // Curve, Color Mixer, and Color Grading after the basic grade. `toneLut` and the channel LUTs are 256
 // entries. `mixer` is 24 floats: hue, saturation, luminance for eight families, −1…1. Each point color is
@@ -130,4 +131,39 @@ void adjust_camera_raw_calibration(uint8_t *rgba, size_t width, size_t height, s
                                    double shadowTint, double redHue, double redSaturation,
                                    double greenHue, double greenSaturation, double blueHue, double blueSaturation,
                                    int processVersion);
+// Camera Raw's kernels for a 16-bit layer's pixels: `rgba` is their first byte, `stride` in bytes as ever, and alpha 65535
+// is opaque. Each does what the one it's named for does (see CameraRawKernels.h).
+void camera_raw_statistics_16(const uint8_t *rgba, size_t width, size_t height, size_t stride, double *out);
+void adjust_camera_raw_16(uint8_t *rgba, size_t width, size_t height, size_t stride, const float *table, int grid,
+                          int clipping);
+void adjust_camera_raw_shadows_16(uint8_t *rgba, size_t width, size_t height, size_t stride, const float *coefficients,
+                                  int xCount, float xLow, float xStep, int kCount, float kLow, float kStep,
+                               const uint8_t *shown, size_t shownStride);
+void adjust_camera_raw_effects_16(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                                  double texture, double clarity, double dehaze,
+                                  double glow, int glowStyle, double glowRange, double glowSpread, double glowWarmth,
+                                  double vignetteAmount, double vignetteMidpoint, double vignetteRoundness,
+                                  double vignetteFeather, double vignetteHighlights, int vignetteStyle,
+                                  double scale);
+void adjust_grain_16(uint8_t *rgba, size_t width, size_t height, size_t stride, double amount, double size,
+                     double roughness, uint32_t seed, double originX, double originY, double unitsPerPixel);
+void adjust_camera_raw_curve_color_16(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                                      const float *toneLut, const float *redLut, const float *greenLut, const float *blueLut,
+                                      double refineSaturation, const float *mixer, int pointCount, const float *points,
+                                      const float *grade, double blending, double balance, int visualize,
+                                      const float *mixerTable, const float *gradeTable, int grid);
+void adjust_camera_raw_detail_16(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                                 double sharpenAmount, double sharpenRadius, double sharpenDetail, double sharpenMasking,
+                                 double noiseLuminance, double noiseLuminanceDetail, double noiseLuminanceContrast,
+                                 double noiseColor, double noiseColorDetail, double noiseColorSmoothness, double scale);
+void adjust_camera_raw_optics_16(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                                 int removeChromatic, int lensProfile, double profileDistortion, double profileVignetting,
+                                 double distortionK, double purpleAmount, double purpleHueLow, double purpleHueHigh,
+                                 double greenAmount, double greenHueLow, double greenHueHigh,
+                                 double vignetteAmount, double vignetteMidpoint, double scale,
+                                 const uint8_t *exposureTables, int tableSize);
+void adjust_camera_raw_calibration_16(uint8_t *rgba, size_t width, size_t height, size_t stride,
+                                      double shadowTint, double redHue, double redSaturation,
+                                      double greenHue, double greenSaturation, double blueHue, double blueSaturation,
+                                      int processVersion);
 #endif
