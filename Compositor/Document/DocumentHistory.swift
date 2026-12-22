@@ -25,7 +25,11 @@ final class DocumentHistory {
     let entryLimit: Int
     let retainedByteLimit: Int
 
-    init(entryLimit: Int = 100, retainedByteLimit: Int = 256 * 1024 * 1024) {
+    /// An eighth of the Mac's memory: 2 GB of 16. One Blur or Smudge stroke on a 20-megapixel RAW keeps some 230 MB, as
+    /// much as every step together was once allowed, so there was never more than one to undo.
+    static let defaultByteLimit = max(512 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory / 8))
+
+    init(entryLimit: Int = 100, retainedByteLimit: Int = DocumentHistory.defaultByteLimit) {
         self.entryLimit = max(0, entryLimit)
         self.retainedByteLimit = max(0, retainedByteLimit)
         savedRevision = revision
@@ -99,9 +103,22 @@ final class DocumentHistory {
         return entry.after
     }
 
-    /// Every image an asset holds: a 16-bit layer's 16-bit pixels too, twice the size of its 8-bit copy.
-    private static func images(of asset: ImportedImage) -> [CGImage] {
-        [asset.image, asset.thumbnail] + (asset.deep.map { [$0] } ?? [])
+    /// Counts what an asset holds that isn't in `seen` yet, and adds it there. A 16-bit layer has its 16-bit pixels too,
+    /// twice the size of its 8-bit copy. A painted layer's image is only its tiles over the image it was painted on, both
+    /// shared with the steps around it (`RasterSnapshot`), unless something has had it drawn out whole.
+    private static func count(_ asset: ImportedImage, seen: inout Set<ObjectIdentifier>) -> Int {
+        var bytes = 0
+        func add(_ image: CGImage) {
+            if seen.insert(ObjectIdentifier(image)).inserted { bytes += image.bytesPerRow * image.height }
+        }
+        add(asset.thumbnail)
+        if let deep = asset.deep { add(deep) }
+        guard let raster = asset.raster else { add(asset.image); return bytes }
+        guard seen.insert(ObjectIdentifier(raster)).inserted else { return bytes }
+        if let base = raster.base { add(base) }
+        for patch in raster.patches { add(patch.image) }
+        if raster.hasMaterializedPixels { bytes += asset.image.bytesPerRow * asset.image.height }
+        return bytes
     }
 
     private static func assets(of layer: ImageLayer) -> [ImportedImage] {
@@ -113,9 +130,7 @@ final class DocumentHistory {
         var seen = Set<ObjectIdentifier>()
         var seenSources = Set<ObjectIdentifier>()
         for layer in current?.layers ?? [] {
-            for asset in Self.assets(of: layer) {
-                for image in Self.images(of: asset) { seen.insert(ObjectIdentifier(image)) }
-            }
+            for asset in Self.assets(of: layer) { _ = Self.count(asset, seen: &seen) }
             if let source = layer.gifAnimation?.source {
                 seenSources.insert(ObjectIdentifier(source))
                 for frame in source.frames { seen.insert(ObjectIdentifier(frame.thumbnail)) }
@@ -125,11 +140,7 @@ final class DocumentHistory {
         for entry in past + future {
             for snapshot in [entry.before, entry.after] {
                 for layer in snapshot.document?.layers ?? [] {
-                    for asset in Self.assets(of: layer) {
-                        for image in Self.images(of: asset) where seen.insert(ObjectIdentifier(image)).inserted {
-                            bytes += image.bytesPerRow * image.height
-                        }
-                    }
+                    for asset in Self.assets(of: layer) { bytes += Self.count(asset, seen: &seen) }
                     if let source = layer.gifAnimation?.source {
                         if seenSources.insert(ObjectIdentifier(source)).inserted { bytes += source.data.count }
                         for frame in source.frames where seen.insert(ObjectIdentifier(frame.thumbnail)).inserted {
