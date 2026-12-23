@@ -3,15 +3,15 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 2.1.1</title>
-      <pubDate>Tue, 22 Dec 2026 02:11:10 +0000</pubDate>
-      <sparkle:version>94</sparkle:version>
-      <sparkle:shortVersionString>2.1.1</sparkle:shortVersionString>
+      <title>Version 2.2</title>
+      <pubDate>Wed, 23 Dec 2026 23:06:55 +0000</pubDate>
+      <sparkle:version>95</sparkle:version>
+      <sparkle:shortVersionString>2.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.1.1</link>
-      <changes><![CDATA[Movie layers stay playable when you crop, trim, or resize the canvas.
-Gaussian, Motion, and Progressive Blur adjustment layers now keep solid edges at the canvas border, matching the filters.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.1.1/Compositor.dmg" sparkle:edSignature="aHHyHVmNpHUNxD1TYbvn5Qef/vtmo3NhatcTNCx+nDdhFI4ajVrDpL7PxXZuLVBmKG6UZaCffvmAsvk0wSQyBQ==" length="9556589" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.2</link>
+      <changes><![CDATA[Export movies: with a movie layer in your document, Export As can now save a MOV with your adjustments, layers, and sound.
+Choose High, Medium, or Low quality, and see the estimated file size before you export.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.2/Compositor.dmg" sparkle:edSignature="AMcC/rrgZHcZd7ifMqxyRBhQtPoWII665nKaT2q/lXvomovce7QOQY41SXg3sDej+1P1v5KWD0CVvaL4z5OFBw==" length="9591166" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
