@@ -268,7 +268,8 @@ struct ExportAsSheet: View {
                 }
                 // JPEG has no transparency, and a PDF's page shows through it, so both fill it with a color.
                 if format == .jpeg || format == .pdf || format == .mov || (format == .tiff && cmyk) || (format == .gif && !gifOptions.keepsTransparency) {
-                    GridRow {
+                    // The swatch has no text to line up by.
+                    GridRow(alignment: .center) {
                         Text("Background")
                         DialogColorSwatch(title: "Export Background", color: format == .gif ? gifMatte : matte, session: session)
                             .help("Color that fills transparent areas")
