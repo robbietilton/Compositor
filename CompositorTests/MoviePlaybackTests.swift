@@ -9,8 +9,9 @@ import Testing
 @MainActor @Suite(.serialized)
 struct MoviePlaybackTests {
     /// A 4K HEVC movie, a bar crossing it, with a silent soundtrack and four seconds between key frames, as cameras and
-    /// phones record: `seconds` long at 30 frames a second.
-    static func clip(seconds: Int = 6, width: Int = 3840, height: Int = 2160, hdr: Bool = false) async throws -> URL {
+    /// phones record: `seconds` long at 30 frames a second. `detailed`: a texture passing by instead, as
+    /// busy footage does.
+    static func clip(seconds: Int = 6, width: Int = 3840, height: Int = 2160, hdr: Bool = false, detailed: Bool = false) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(url: url, fileType: .mov)
         var compression: [String: Any] = [AVVideoMaxKeyFrameIntervalKey: 120, AVVideoAverageBitRateKey: 40_000_000]
@@ -39,6 +40,13 @@ struct MoviePlaybackTests {
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &layout, layoutSize: 0, layout: nil, magicCookieSize: 0,
                                        magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
         let soundFormat = try #require(format)
+        var grain: CGImage?
+        if detailed {
+            let small = try BrushRaster.context(width: width / 4, height: height / 4, mask: false), bytes = try #require(small.data)
+            arc4random_buf(bytes, small.bytesPerRow * small.height)
+            for y in 0..<small.height { for x in 0..<small.width { bytes.storeBytes(of: 255, toByteOffset: y * small.bytesPerRow + x * 4 + 3, as: UInt8.self) } }
+            grain = small.makeImage()
+        }
         // Fed apart: the writer holds one back until the other has caught up.
         async let heard: Void = Self.silence(in: sound, format: soundFormat, frames: seconds * 30)
         for frame in 0..<(seconds * 30) {
@@ -65,6 +73,9 @@ struct MoviePlaybackTests {
                 context.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 context.setFillColor(CGColor(srgbRed: 1, green: 0.8, blue: 0.2, alpha: 1))
                 context.fill(CGRect(x: left, y: 0, width: bar, height: height))
+                if let grain {
+                    context.draw(grain, in: CGRect(x: -frame * 3 - 1, y: -frame * 2 - 1, width: width * 2, height: height * 2))
+                }
             }
             CVPixelBufferUnlockBaseAddress(pixels, [])
             frames.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))

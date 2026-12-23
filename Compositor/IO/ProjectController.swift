@@ -163,7 +163,12 @@ final class ProjectController {
                 sheet.titleVisibility = .hidden
                 sheet.contentViewController = NSHostingController(rootView: ExportAsSheet(
                     raster: raster, deepRaster: deepRaster, hdrRaster: hdrRaster, snapshot: snapshot, session: session,
-                    format: exportedFormat ?? Self.startingFormat(source: session.sourceImageURL, projectURL: session.projectURL)) { chosen in
+                    format: exportedFormat ?? Self.startingFormat(source: session.sourceImageURL, projectURL: session.projectURL),
+                    movieFile: { [weak self] in
+                        guard let self else { return nil }
+                        exportedFormat = .mov
+                        return await savePanel(for: .mov, over: sheet)
+                    }) { chosen in
                     window.endSheet(sheet)
                     sheet.orderOut(nil)
                     // Release the hosted view and its closure after dismissal.
@@ -204,7 +209,7 @@ final class ProjectController {
     }
 
     /// Where an export goes: named after the project or the image it began as, and for an image, in its folder.
-    private func savePanel(for format: ExportFormat) async -> URL? {
+    private func savePanel(for format: ExportFormat, over sheet: NSWindow? = nil) async -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.type]
         panel.canCreateDirectories = true
@@ -215,7 +220,7 @@ final class ProjectController {
             panel.directoryURL = source.deletingLastPathComponent()
         }
         let response: NSApplication.ModalResponse
-        if let window { response = await panel.beginSheetModal(for: window) }
+        if let window = sheet ?? window { response = await panel.beginSheetModal(for: window) }
         else { response = await panel.begin() }
         return response == .OK ? panel.url : nil
     }
@@ -547,8 +552,8 @@ final class ProjectController {
 
 /// What File › Export As… writes.
 enum ExportFormat: String, CaseIterable {
-    // In the order Export As lists them: GIF after PDF, as fewer need it.
-    case png = "PNG", jpeg = "JPEG", webp = "WebP", tiff = "TIFF", pdf = "PDF", gif = "GIF", exr = "EXR"
+    // In the order Export As lists them: GIF after PDF, as fewer need it, then MOV, only with a movie layer.
+    case png = "PNG", jpeg = "JPEG", webp = "WebP", tiff = "TIFF", pdf = "PDF", gif = "GIF", mov = "MOV", exr = "EXR"
     /// Layers packed into a PNG's red, green, blue and alpha, for game textures (see `ChannelPack`).
     case channelPack = "Channel Pack"
     /// The layers, for Photoshop and After Effects (see `PSDWriter`). Last, as an interchange format.
@@ -559,6 +564,7 @@ enum ExportFormat: String, CaseIterable {
         case .jpeg: .jpeg
         case .webp: .webP
         case .gif: .gif
+        case .mov: .quickTimeMovie
         case .tiff: .tiff
         case .pdf: .pdf
         case .exr: .openEXR

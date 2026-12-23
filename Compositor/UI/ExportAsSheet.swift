@@ -12,9 +12,13 @@ struct ExportAsSheet: View {
     /// The document's layers, which Channel Pack and GIF read; without it, neither is offered.
     let snapshot: ProjectSnapshot?
     private var formats: [ExportFormat] {
-        ExportFormat.allCases.filter { ($0 != .exr || hdrRaster != nil) && (($0 != .channelPack && $0 != .gif && $0 != .psd) || snapshot != nil) }
+        ExportFormat.allCases.filter { ($0 != .exr || hdrRaster != nil) && (($0 != .channelPack && $0 != .gif && $0 != .psd) || snapshot != nil)
+            && ($0 != .mov || hasMovie) }
     }
+    private var hasMovie: Bool { snapshot?.movieLayers.isEmpty == false }
     let session: EditorSession
+    /// Asks where a movie goes. It's written from here, as it takes a while, rather than handed to `finish`.
+    let movieFile: () async -> URL?
     let finish: ((data: Data, format: ExportFormat)?) -> Void
     @State private var format: ExportFormat
     @State private var options: JPEGOptions
@@ -29,7 +33,8 @@ struct ExportAsSheet: View {
     private static let qualityKey = "jpegExportQuality"
 
     init(raster: ExportRaster, deepRaster: ExportRaster? = nil, hdrRaster: ExportRaster? = nil, snapshot: ProjectSnapshot? = nil,
-         session: EditorSession, format: ExportFormat, finish: @escaping ((data: Data, format: ExportFormat)?) -> Void) {
+         session: EditorSession, format: ExportFormat, movieFile: @escaping () async -> URL? = { nil },
+         finish: @escaping ((data: Data, format: ExportFormat)?) -> Void) {
         self.raster = raster
         self.snapshot = snapshot
         self.deepRaster = deepRaster
@@ -40,6 +45,7 @@ struct ExportAsSheet: View {
         _channels = State(initialValue: remembered?.count == 4 ? remembered!
                           : ChannelPack.Channel.allCases.map { ChannelPack.defaultSource(for: $0, in: layers) })
         self.session = session
+        self.movieFile = movieFile
         self.finish = finish
         var start = JPEGOptions()
         if let saved = UserDefaults.standard.object(forKey: Self.qualityKey) as? Double, saved.isFinite {
@@ -47,7 +53,8 @@ struct ExportAsSheet: View {
         }
         _options = State(initialValue: start)
         _gifOptions = State(initialValue: GIFExportOptions())
-        _format = State(initialValue: (format == .exr && hdrRaster == nil) || ((format == .channelPack || format == .psd) && snapshot == nil) ? .png : format)
+        _format = State(initialValue: (format == .exr && hdrRaster == nil) || ((format == .channelPack || format == .psd) && snapshot == nil)
+                         || (format == .mov && snapshot?.movieLayers.isEmpty != false) ? .png : format)
         _width = State(initialValue: raster.image.width)
         _height = State(initialValue: raster.image.height)
     }
@@ -90,6 +97,12 @@ struct ExportAsSheet: View {
     @State private var gifPreviewImage: CGImage?
     @State private var gifPreviewIndex = 0
     @State private var isGIFPreviewPlaying = true
+    @State private var movieQuality = MovieQuality.high
+    /// About how many bytes the movie takes at High.
+    @State private var movieSize: Int64 = 0
+    @State private var movieJob: Task<Void, Never>?
+    /// Nil until the movie has a place to go.
+    @State private var movieProgress: Double?
     private var isReady: Bool { result?.settings == settings && error == nil }
     /// The preview's zoom, 1 being 100%; nil fits the whole image.
     @State private var zoom: Double?
@@ -187,6 +200,16 @@ struct ExportAsSheet: View {
                         .help(format == .webp ? "At 100%, WebP is lossless: every pixel is kept, as in a PNG." : "")
                     }
                 }
+                if format == .mov {
+                    GridRow {
+                        Text("Quality")
+                        Picker("Quality", selection: $movieQuality) {
+                            ForEach(MovieQuality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .labelsHidden().fixedSize()
+                        .help("Medium and Low make a smaller file at the same size in pixels")
+                    }
+                }
                 if format == .png, deepRaster != nil {
                     GridRow {
                         Text("Depth")
@@ -244,7 +267,7 @@ struct ExportAsSheet: View {
                     }
                 }
                 // JPEG has no transparency, and a PDF's page shows through it, so both fill it with a color.
-                if format == .jpeg || format == .pdf || (format == .tiff && cmyk) || (format == .gif && !gifOptions.keepsTransparency) {
+                if format == .jpeg || format == .pdf || format == .mov || (format == .tiff && cmyk) || (format == .gif && !gifOptions.keepsTransparency) {
                     GridRow {
                         Text("Background")
                         DialogColorSwatch(title: "Export Background", color: format == .gif ? gifMatte : matte, session: session)
@@ -255,26 +278,37 @@ struct ExportAsSheet: View {
             HStack(spacing: 12) {
                 Text(format == .psd ? "Layers, folders and masks kept · sRGB"
                      : format == .channelPack ? "Each channel from a layer, read as grayscale · PNG"
-                     : format == .gif ? "Up to 256 colors · sRGB" : format == .exr ? "Brighter than white kept · Transparency kept"
+                     : format == .gif ? "Up to 256 colors · sRGB" : format == .mov ? "Plays the longest movie layer, with its sound" : format == .exr ? "Brighter than white kept · Transparency kept"
                      : takesCMYK && cmyk ? "CMYK – \(profile?.name ?? "No profile")"
                      : format == .png || format == .tiff ? "Transparency kept · sRGB" : "sRGB")
                     .foregroundStyle(.secondary)
                 Spacer()
-                if isReady, let result {
+                if let movieProgress {
+                    ProgressView(value: movieProgress).frame(width: 140)
+                } else if isReady, format == .mov {
+                    if movieSize > 0 {
+                        Text("About " + ByteCountFormatter.string(fromByteCount: Int64(Double(movieSize) * movieQuality.share), countStyle: .file))
+                            .monospacedDigit().help("An estimate: plain footage takes less, busy footage can take more")
+                    }
+                } else if isReady, let result {
                     Text(ByteCountFormatter.string(fromByteCount: Int64(result.data.count), countStyle: .file)).monospacedDigit()
                 } else if error == nil {
                     Text(format == .gif ? gifProgress.map { "Encoding frame \(min($0.completed + 1, $0.total)) of \($0.total)…" } ?? "Updating…" : "Updating…")
                         .foregroundStyle(.secondary).monospacedDigit()
                 }
-                Button("Cancel") { DialogColorSwatch.closePicker(session); finish(nil) }.configuredNativeShortcut(.escape)
+                Button("Cancel") {
+                    if let movieJob { return movieJob.cancel() }
+                    DialogColorSwatch.closePicker(session); finish(nil)
+                }.configuredNativeShortcut(.escape)
                 Button("Export…") {
                     DialogColorSwatch.closePicker(session)
                     if format == .jpeg || format == .webp { UserDefaults.standard.set(options.quality, forKey: Self.qualityKey) }
                     if format == .channelPack, let snapshot { Self.channelChoices[snapshot.manifest.documentID] = channels }
+                    if format == .mov { return exportMovie() }
                     if let result { finish((result.data, result.settings.format)) }
                 }
                     .configuredNativeShortcut(.return)
-                    .disabled(!isReady)
+                    .disabled(!isReady || movieJob != nil)
             }
             if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).frame(maxWidth: JPEGPreview.frame.width, alignment: .leading) }
         }
@@ -339,6 +373,14 @@ struct ExportAsSheet: View {
                 case .png, .channelPack: (data, preview) = (try await ImageExporter.shared.pngData(sized), sized.image)
                 // Shown as everything is, brighter than white as white.
                 case .exr: (data, preview) = (try await ImageExporter.shared.exrData(sized), try DeepLayer.dithered(sized.image))
+                // The frame the document is on; the movie is written once it has a place to go.
+                case .mov:
+                    let background = CGColor(srgbRed: requested.options.red, green: requested.options.green,
+                                             blue: requested.options.blue, alpha: 1)
+                    let size = try await MovieExporter.estimatedSize(snapshot ?? { throw ExportError.render }(), width: requested.width, height: requested.height)
+                    try Task.checkCancellation()
+                    movieSize = size
+                    (data, preview) = (Data(), try await ImageExporter.shared.flattened(sized, over: background))
                 case .pdf:
                     let background = CGColor(srgbRed: requested.options.red, green: requested.options.green,
                                              blue: requested.options.blue, alpha: 1)
@@ -375,6 +417,27 @@ struct ExportAsSheet: View {
                 // A setting changed, playback paused, or the dialog closed.
             } catch {
                 self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportMovie() {
+        guard let snapshot else { return }
+        let requested = settings, quality = movieQuality
+        error = nil
+        movieJob = Task {
+            defer { (movieJob, movieProgress) = (nil, nil) }
+            guard let url = await movieFile() else { return }
+            movieProgress = 0
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                try await MovieExporter.export(snapshot, width: requested.width, height: requested.height, quality: quality,
+                    over: CGColor(srgbRed: requested.options.red, green: requested.options.green, blue: requested.options.blue, alpha: 1),
+                    to: url) { done in await MainActor.run { if movieProgress != nil { movieProgress = done } } }
+                finish(nil)
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
     }

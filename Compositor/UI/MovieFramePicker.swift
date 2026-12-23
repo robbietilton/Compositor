@@ -37,7 +37,7 @@ enum MovieFramePicker {
         return ImportedImage(image: image, thumbnail: try PixelAdjust.thumbnail(of: image), name: name)
     }
 
-    static func frameGenerator(for asset: AVAsset) -> AVAssetImageGenerator {
+    nonisolated static func frameGenerator(for asset: AVAsset) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
@@ -45,7 +45,7 @@ enum MovieFramePicker {
         return generator
     }
 
-    static func frameTime(_ time: CMTime, in range: CMTimeRange) -> CMTime {
+    nonisolated static func frameTime(_ time: CMTime, in range: CMTimeRange) -> CMTime {
         // The end of the track is exclusive. Scrubbing all the way right selects its last frame.
         let last = range.end - CMTime(value: 1, timescale: max(range.end.timescale, 60000))
         return max(range.start, min(time.isNumeric ? time : range.start, last))
