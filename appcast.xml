@@ -3,15 +3,16 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 2.2</title>
-      <pubDate>Wed, 23 Dec 2026 23:06:55 +0000</pubDate>
-      <sparkle:version>95</sparkle:version>
-      <sparkle:shortVersionString>2.2</sparkle:shortVersionString>
+      <title>Version 2.2.1</title>
+      <pubDate>Fri, 25 Dec 2026 07:32:28 +0000</pubDate>
+      <sparkle:version>96</sparkle:version>
+      <sparkle:shortVersionString>2.2.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.2</link>
-      <changes><![CDATA[Export movies: with a movie layer in your document, Export As can now save a MOV with your adjustments, layers, and sound.
-Choose High, Medium, or Low quality, and see the estimated file size before you export.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.2/Compositor.dmg" sparkle:edSignature="AMcC/rrgZHcZd7ifMqxyRBhQtPoWII665nKaT2q/lXvomovce7QOQY41SXg3sDej+1P1v5KWD0CVvaL4z5OFBw==" length="9591166" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.2.1</link>
+      <changes><![CDATA[Save and reuse your favorite Camera Raw looks with presets.
+Tabs and buttons stay put when you resize the window.
+Fixes and improvements to Camera Raw and AI app control.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.2.1/Compositor.dmg" sparkle:edSignature="8gWSdJST1fGIi3zIRgAs1cJM1H0WU5l7+cu1i70pC7aonqr7RX3RE+8mGBnRKnsMhGd6p6IgOO+eFii5Gs3bAQ==" length="9642303" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
