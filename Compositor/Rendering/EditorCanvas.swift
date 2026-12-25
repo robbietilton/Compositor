@@ -472,6 +472,8 @@ final class CanvasView: NSView {
     private var displayedCropCorners: [CGRect] = []
     private var displayedTransformGeometry: TransformOverlayGeometry?
     private var hoverTrackingArea: NSTrackingArea?
+    private lazy var readoutTracker = ReadoutTracker(canvas: self)
+    private var readoutTrackingArea: NSTrackingArea?
     /// The rotate pointer: a curved double arrow wrapped around the corner it's beside, turned to face out from the
     /// box through that corner (`angle`, y up), in sixteen steps, made once each.
     private static var rotationCursors: [Int: NSCursor] = [:]
@@ -703,6 +705,7 @@ final class CanvasView: NSView {
             updateTrackingAreas()
             window?.invalidateCursorRects(for: self)
         }
+        if (session.filterEdit?.kind == .cameraRaw) != (readoutTrackingArea != nil) { updateTrackingAreas() }
         if displayedTool != session.tool {
             displayedTool = session.tool
             updateTrackingAreas()
@@ -1687,7 +1690,16 @@ final class CanvasView: NSView {
         super.updateTrackingAreas()
         if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
         hoverTrackingArea = nil
+        if let readoutTrackingArea { removeTrackingArea(readoutTrackingArea) }
+        readoutTrackingArea = nil
         guard session.document != nil else { return }
+        if session.filterEdit?.kind == .cameraRaw {
+            // Camera Raw's panel is key while it's open, and any tool may be chosen.
+            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                      owner: readoutTracker)
+            addTrackingArea(area)
+            readoutTrackingArea = area
+        }
         // Every tool hears the mouse leave, so its cursor never follows it out of the canvas;
         // only tools whose cursor depends on where the pointer is also track movement.
         // The picker panel stays key, so sampling must track while this window is not.
@@ -1782,9 +1794,23 @@ final class CanvasView: NSView {
         clonePreviewCache = (key, image)
         return image
     }
+    /// Reads the color under the pointer for Camera Raw's panel, apart from the canvas's own tracking so the tool's
+    /// cursor still waits for the canvas's window to be key.
+    private final class ReadoutTracker: NSResponder {
+        private weak var canvas: CanvasView?
+        init(canvas: CanvasView) { self.canvas = canvas; super.init() }
+        required init?(coder: NSCoder) { nil }
+        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+        override func mouseMoved(with event: NSEvent) {
+            guard let canvas, let document = canvas.session.document else { return }
+            let point = canvas.convert(event.locationInWindow, from: nil)
+            canvas.session.updateCameraRawReadout(at: canvas.session.viewport.documentPoint(from: point, documentSize: document.size))
+        }
+        override func mouseExited(with event: NSEvent) { canvas?.session.filterEdit?.cameraRawReadout = nil }
+    }
+
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) {
-        session.filterEdit?.cameraRawReadout = nil
         if transformDrag == nil, !session.distanceLines.isEmpty { session.distanceLines = []; transformOverlay.needsDisplay = true }
         brushPointer = nil
         updateBrushCursor()
@@ -1797,10 +1823,6 @@ final class CanvasView: NSView {
     }
     override func mouseMoved(with event: NSEvent) {
         guard session.document != nil else { return }
-        if session.filterEdit?.kind == .cameraRaw, let document = session.document {
-            let point = convert(event.locationInWindow, from: nil)
-            session.updateCameraRawReadout(at: session.viewport.documentPoint(from: point, documentSize: document.size))
-        }
         optionHeld = event.modifierFlags.contains(.option)
         // Space held: the hand stays put as the pointer moves, rather than the tool putting its own cursor back.
         if spaceHeld {

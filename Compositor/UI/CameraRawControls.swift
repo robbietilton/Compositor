@@ -54,15 +54,16 @@ struct CameraRawControls: View {
             .help(mode == .histogram
                   ? "Tones from black on the left to white on the right: blacks, shadows, midtones, highlights, whites. Control-click to show the vectorscope."
                   : "Hue around the wheel, saturation outward from the center. Control-click to show the histogram.")
-            Text(readout)
+            // Blank off the photo, its line kept so nothing below moves.
+            Text(readout ?? " ")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .help("Red, green, and blue of the pixel under the pointer.")
         }
     }
 
-    private var readout: String {
-        guard let value = session.filterEdit?.cameraRawReadout else { return "R —   G —   B —" }
+    private var readout: String? {
+        guard let value = session.filterEdit?.cameraRawReadout else { return nil }
         return "R \(value.red)   G \(value.green)   B \(value.blue)"
     }
 
