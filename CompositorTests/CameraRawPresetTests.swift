@@ -96,12 +96,47 @@ struct CameraRawPresetTests {
         #expect(reopened.preset(named: "WARM PORTRAIT")?.settings == edited())
     }
 
-    @Test func aNameDifferingOnlyInCaseReplaces() throws {
+    @Test func aNameInUseIsRefusedWhateverItsCase() throws {
         let store = CameraRawPresetStore(url: try storeURL())
-        try store.save(CameraRawSettings(), as: "Portrait")
-        try store.save(edited(), as: "portrait")
-        #expect(store.presets.map(\.name) == ["portrait"])
-        #expect(store.presets.first?.settings == edited())
+        try store.save(CameraRawSettings(), as: "preset 1")
+        #expect(throws: CameraRawPresetError.nameTaken("preset 1")) { try store.save(edited(), as: "Preset 1") }
+        #expect(store.presets.map(\.settings) == [CameraRawSettings()], "the one there is untouched")
+    }
+
+    /// The button names the look in use, until a slider moves; Auto's balance is each image's own.
+    @Test func theSettingsInUseNameTheirPreset() throws {
+        let store = CameraRawPresetStore(url: try storeURL())
+        var auto = CameraRawSettings()
+        auto.whiteBalance = .auto; auto.temperature = 30; auto.contrast = 20
+        try store.save(edited(), as: "A")
+        try store.save(edited(), as: "B")
+        try store.save(auto, as: "Auto")
+        #expect(store.preset(matching: edited(), picked: "B")?.name == "B")
+        #expect(store.preset(matching: edited(), picked: nil)?.name == "A")
+        auto.temperature = -12
+        #expect(store.preset(matching: auto, picked: nil)?.name == "Auto")
+        auto.contrast = 21
+        #expect(store.preset(matching: auto, picked: "Auto") == nil)
+    }
+
+    /// Picking a preset is one step in the panel's undo, with the balance Auto then finds.
+    @Test func oneUndoTakesBackAPreset() async throws {
+        for balance in [CameraRawWhiteBalance.custom, .auto] {
+            let session = try session()
+            session.beginFilter(.cameraRaw)
+            let edit = try #require(session.filterEdit)
+            let before = edit.settings
+            var look = edited()
+            look.whiteBalance = balance
+            await session.applyCameraRawPreset(CameraRawPreset(name: "Look", settings: look))
+            let applied = edit.settings
+            #expect(applied != before)
+            session.undoFilterChange()
+            #expect(edit.settings == before)
+            #expect(!session.canUndoFilterChange)
+            session.redoFilterChange()
+            #expect(edit.settings == applied)
+        }
     }
 
     @Test func renameAndDelete() throws {
@@ -198,14 +233,6 @@ struct CameraRawPresetTests {
         #expect(applied.temperature < 0, "this warm image's own balance, not the saved one: \(applied.temperature)")
     }
 
-    @Test func savingAsksBeforeReplacing() throws {
-        let store = CameraRawPresetStore(url: try storeURL())
-        try store.save(CameraRawSettings(), as: "Film")
-        #expect(CameraRawPresetMenu.saveStep(for: "  ", in: store) == .invalidName)
-        #expect(CameraRawPresetMenu.saveStep(for: " Matte ", in: store) == .save("Matte"))
-        #expect(CameraRawPresetMenu.saveStep(for: "FILM", in: store) == .confirmReplace(existing: "Film", name: "FILM"))
-    }
-
     @Test func menuFitsThePanel() throws {
         let session = try session()
         session.beginFilter(.cameraRaw)
@@ -214,6 +241,6 @@ struct CameraRawPresetTests {
         #expect(empty.fittingSize.width > 0 && empty.fittingSize.width < FloatingPanelController.dockedWidth)
         try store.save(CameraRawSettings(), as: String(repeating: "Long name ", count: 6))
         let full = NSHostingView(rootView: CameraRawPresetMenu(session: session, store: store))
-        #expect(full.fittingSize.width < FloatingPanelController.dockedWidth, "a long name stays in the menu, not the button")
+        #expect(full.fittingSize.width < FloatingPanelController.dockedWidth, "a long name in use is cut short")
     }
 }

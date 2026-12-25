@@ -2,6 +2,8 @@ import SwiftUI
 
 struct LevelsSheet: View {
     @Bindable var session: EditorSession
+    @Environment(\.colorScheme) private var colorScheme
+    private var light: Bool { colorScheme == .light }
     private var edit: LevelsEdit? { session.levels }
     private var settings: LevelsSettings { edit?.settings ?? LevelsSettings() }
     private var current: LevelRange { settings.current }
@@ -16,11 +18,16 @@ struct LevelsSheet: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Channel", selection: Binding(get: { settings.channel }, set: { channel in update { $0.channel = channel } })) {
-                ForEach(LevelsChannel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.frame(width: 180)
+            // The channel at the histogram's left edge, Reset across from it.
+            HStack {
+                Picker("Channel", selection: Binding(get: { settings.channel }, set: { channel in update { $0.channel = channel } })) {
+                    ForEach(LevelsChannel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.fixedSize()
+                Spacer()
+                Button("Reset") { edit?.sampleMode = nil; update { $0 = LevelsSettings() } }
+            }
             VStack(spacing: 0) {
-                histogram.frame(height: 150).background(.black.opacity(0.25))
+                histogram.frame(height: 150).background(.black.opacity(light ? 0.06 : 0.25))
                     .overlay(alignment: .topLeading) {
                         if edit?.histogramReady != true { Text("Loading histogram…").font(.caption).padding(8) }
                     }
@@ -35,6 +42,7 @@ struct LevelsSheet: View {
             }
             VStack(spacing: 0) {
                 LinearGradient(colors: [.black, .white], startPoint: .leading, endPoint: .trailing).frame(height: 14)
+                    .overlay { if light { Rectangle().strokeBorder(.black.opacity(0.14), lineWidth: 0.5) } }
                 handles(output: true).frame(height: 20)
             }
             HStack {
@@ -65,12 +73,11 @@ struct LevelsSheet: View {
                     }
                 }.disabled(edit?.histogramReady != true)
             }
-            HStack {
+            // Not for an adjustment layer: its eye in the layers panel shows the picture without it.
+            if session.adjustmentOriginal == nil {
                 Toggle("Preview", isOn: Binding(get: { edit?.preview ?? true }, set: {
                     session.updateLevels(settings, preview: $0)
                 })).configuredNativeShortcut("p", modifiers: .option)
-                Spacer()
-                Button("Reset") { edit?.sampleMode = nil; update { $0 = LevelsSettings() } }
             }
             Text(session.adjustmentOriginal != nil ? "Underlying pixels · alpha-weighted histogram" : session.selection == nil ? "Original pixels · alpha-weighted histogram" : "Original pixels · selection and alpha-weighted histogram")
                 .font(.caption).foregroundStyle(.secondary)
@@ -93,6 +100,10 @@ struct LevelsSheet: View {
                 .scrubbable(sensitivity: decimals == 0 ? 1 : 0.01, value: binding, range: range)
             TextField(name, value: binding, format: .number.precision(.fractionLength(decimals)))
                 .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 80)
+                .arrowSteps(ArrowStep.step(in: range), value: { binding.wrappedValue }, change: { stepped in
+                    let step = pow(10, Double(decimals))
+                    binding.wrappedValue = min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step))
+                })
                 .accessibilityIdentifier("levels\(name.replacingOccurrences(of: " ", with: ""))")
         }
     }
@@ -107,7 +118,7 @@ struct LevelsSheet: View {
                 path.addRect(CGRect(x: CGFloat(index) * size.width / 256, y: size.height - height,
                                     width: size.width / 256 + 0.1, height: height))
             }
-            let color: Color = switch settings.channel { case .rgb: .gray; case .red: .red; case .green: .green; case .blue: .blue }
+            let color: Color = switch settings.channel { case .rgb: light ? Color(white: 0.4) : .gray; case .red: .red; case .green: .green; case .blue: .blue }
             context.fill(path, with: .color(color))
         }.accessibilityLabel("Original \(settings.channel.rawValue) histogram")
         .help("Linear histogram with automatic vertical scaling. Tall spikes may extend beyond the graph; all tones from 0 to 255 remain included.")
@@ -121,6 +132,12 @@ struct LevelsSheet: View {
                 Image(systemName: "triangle.fill").font(.system(size: 12))
                     .foregroundStyle(index == 0 ? Color.black : index == positions.count - 1 ? .white : .gray)
                     .shadow(color: .gray, radius: 0.5)
+                    // In Light, the white one outlined, as it would otherwise be lost against the panel.
+                    .overlay {
+                        if light, index == positions.count - 1 {
+                            Image(systemName: "triangle").font(.system(size: 12)).foregroundStyle(Color(white: 0.55))
+                        }
+                    }
                     .frame(width: 22, height: 20).contentShape(Rectangle())
                     .position(x: positions[index] / 255 * geometry.size.width, y: 9)
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(output ? "levelsOutput" : "levelsInput"))

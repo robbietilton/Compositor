@@ -52,6 +52,40 @@ struct CursorTests {
         checkEmptyCanvas()
     }
 
+    /// Camera Raw's R, G and B follow the pointer while its panel is the key window, whatever tool is chosen.
+    @Test func cameraRawReadsTheColorUnderThePointerWithoutTheCanvasBeingKey() throws {
+        let context = try BrushRaster.context(width: 40, height: 30, mask: false)
+        context.setFillColor(CGColor(srgbRed: 200 / 255, green: 100 / 255, blue: 50 / 255, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        let image = try #require(context.makeImage())
+        let session = EditorSession()
+        session.createDocument(width: 40, height: 30)
+        session.insert(ImportedImage(image: image, thumbnail: image, name: "Photo"))
+        let view = CanvasView(session: session)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        defer { NSCursor.arrow.set() }
+        func area() -> NSTrackingArea? { view.trackingAreas.first { $0.options.contains(.activeInActiveApp) } }
+        session.selectTool(.hand)
+        view.synchronizeDisplay()
+        #expect(area() == nil)
+        session.beginFilter(.cameraRaw)
+        view.synchronizeDisplay()
+        let tracking = try #require(area())
+        #expect(tracking.options.contains(.mouseMoved))
+        let owner = try #require(tracking.owner as? NSResponder)
+        let center = session.viewport.viewPoint(from: CGPoint(x: 20, y: 15), documentSize: CGSize(width: 40, height: 30))
+        owner.mouseMoved(with: mouse(at: view.convert(center, to: nil), in: window))
+        let readout = try #require(session.filterEdit?.cameraRawReadout)
+        #expect(abs(readout.red - 200) <= 1 && abs(readout.green - 100) <= 1 && abs(readout.blue - 50) <= 1)
+        owner.mouseExited(with: mouse(at: NSPoint(x: -5, y: 150), in: window))
+        #expect(session.filterEdit?.cameraRawReadout == nil)
+        session.cancelFilter()
+        view.synchronizeDisplay()
+        #expect(area() == nil)
+    }
+
     @Test func leavingTheCanvasRestoresTheArrowWithEveryTool() {
         let session = EditorSession()
         session.createDocument(width: 400, height: 300)
@@ -86,6 +120,45 @@ struct CursorTests {
         #expect(NSCursor.current === NSCursor.closedHand)
         view.mouseUp(with: click(.leftMouseUp, at: NSPoint(x: -20, y: 150)))
         #expect(NSCursor.current === NSCursor.arrow)
+    }
+
+    @Test(arguments: [false, true])
+    func zoomToolCursorFollowsDragDirectionAndRestoresOnRelease(_ optionOnRelease: Bool) throws {
+        let session = EditorSession()
+        session.createDocument(width: 400, height: 300)
+        session.selectTool(.zoom)
+        let view = CanvasView(session: session)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.orderOut(nil) }
+        func event(_ type: NSEvent.EventType, x: CGFloat, option: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 150),
+                modifierFlags: option ? .option : [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, x: 200))
+        let plus = NSCursor.current
+        let initial = session.viewport.zoom
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 300))
+        #expect(abs(session.viewport.zoom - initial * 2) < 0.01)
+        #expect(NSCursor.current === plus)
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 280))
+        let minus = NSCursor.current
+        #expect(minus !== plus, "reversing switches before crossing the starting point")
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 280))
+        #expect(NSCursor.current === minus)
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 290))
+        #expect(NSCursor.current === plus)
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 270))
+        #expect(NSCursor.current === minus)
+        view.mouseUp(with: try event(.leftMouseUp, x: 270, option: optionOnRelease))
+        #expect(NSCursor.current === (optionOnRelease ? minus : plus))
+        // A click still doubles or halves zoom according to Option.
+        let beforeClick = session.viewport.zoom
+        view.mouseDown(with: try event(.leftMouseDown, x: 200, option: optionOnRelease))
+        view.mouseUp(with: try event(.leftMouseUp, x: 200, option: optionOnRelease))
+        #expect(abs(session.viewport.zoom - beforeClick * (optionOnRelease ? 0.5 : 2)) < 0.01)
     }
 
     @Test func theLayerListShowsTheArrowUnlessAModifierCursorApplies() throws {

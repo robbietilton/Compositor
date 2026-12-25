@@ -122,6 +122,16 @@ nonisolated struct InnerGlowEffect: Codable, Equatable, Sendable {
     }
 }
 
+/// How much of the layer's own pixels show, leaving its other effects as they are: at 0% only a stroke, a shadow,
+/// a glow or an overlay is left, as Photoshop's Fill opacity does.
+nonisolated struct FillEffect: Codable, Equatable, Sendable {
+    var enabled: Bool? = nil
+    var isEnabled: Bool { enabled ?? true }
+    /// Added to fade the pixels, so it starts with them gone.
+    var opacity: Double = 0
+    var isValid: Bool { opacity.isFinite && (0...1).contains(opacity) }
+}
+
 /// What a layer draws around itself. Kept with the layer, so it follows every edit and can be changed or removed
 /// at any time; the pixels themselves are never touched.
 nonisolated struct LayerEffects: Codable, Equatable, Sendable {
@@ -131,11 +141,30 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
     var innerShadow: InnerShadowEffect? = nil
     var outerGlow: OuterGlowEffect? = nil
     var innerGlow: InnerGlowEffect? = nil
-    var isEmpty: Bool { stroke == nil && shadow == nil && colorOverlay == nil && innerShadow == nil && outerGlow == nil && innerGlow == nil }
+    var fill: FillEffect? = nil
+    var isEmpty: Bool {
+        stroke == nil && shadow == nil && colorOverlay == nil && innerShadow == nil && outerGlow == nil && innerGlow == nil && fill == nil
+    }
     var isValid: Bool {
         (stroke?.isValid ?? true) && (shadow?.isValid ?? true)
             && (colorOverlay?.isValid ?? true) && (innerShadow?.isValid ?? true)
-            && (outerGlow?.isValid ?? true) && (innerGlow?.isValid ?? true)
+            && (outerGlow?.isValid ?? true) && (innerGlow?.isValid ?? true) && (fill?.isValid ?? true)
+    }
+    /// How much of the layer's own pixels show: 1 unless a visible Fill fades them.
+    var fillOpacity: Double { fill.flatMap { $0.isEnabled ? $0.opacity : nil } ?? 1 }
+    /// The effects for an image resampled by `factor`: every size, distance and blur in pixels scaled with it, held to
+    /// the ranges `isValid` accepts.
+    func scaled(by factor: CGFloat) -> LayerEffects {
+        func scale(_ value: CGFloat?, upTo limit: CGFloat) -> CGFloat { min(limit, (value ?? 0) * factor) }
+        var result = self
+        result.stroke?.size = scale(stroke?.size, upTo: 500)
+        result.shadow?.distance = scale(shadow?.distance, upTo: 5000)
+        result.shadow?.blur = scale(shadow?.blur, upTo: 500)
+        result.innerShadow?.distance = scale(innerShadow?.distance, upTo: 5000)
+        result.innerShadow?.blur = scale(innerShadow?.blur, upTo: 500)
+        result.outerGlow?.size = scale(outerGlow?.size, upTo: 500)
+        result.innerGlow?.size = scale(innerGlow?.size, upTo: 500)
+        return result
     }
     var kinds: [LayerEffectKind] { LayerEffectKind.allCases.filter { contains($0) } }
     func contains(_ kind: LayerEffectKind) -> Bool {
@@ -146,6 +175,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: return innerShadow != nil
         case .outerGlow: return outerGlow != nil
         case .innerGlow: return innerGlow != nil
+        case .fill: return fill != nil
         }
     }
     func isEnabled(_ kind: LayerEffectKind) -> Bool {
@@ -156,6 +186,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: return innerShadow?.isEnabled == true
         case .outerGlow: return outerGlow?.isEnabled == true
         case .innerGlow: return innerGlow?.isEnabled == true
+        case .fill: return fill?.isEnabled == true
         }
     }
     /// The effect's own color, and a way to put a new one back.
@@ -167,6 +198,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: return innerShadow?.color
         case .outerGlow: return outerGlow?.color
         case .innerGlow: return innerGlow?.color
+        case .fill: return nil
         }
     }
     mutating func setColor(_ color: PaletteColor, for kind: LayerEffectKind) {
@@ -177,6 +209,19 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: innerShadow?.red = color.red; innerShadow?.green = color.green; innerShadow?.blue = color.blue
         case .outerGlow: outerGlow?.red = color.red; outerGlow?.green = color.green; outerGlow?.blue = color.blue
         case .innerGlow: innerGlow?.red = color.red; innerGlow?.green = color.green; innerGlow?.blue = color.blue
+        case .fill: break
+        }
+    }
+    /// `other`'s effect of `kind` in place of this one's, or none when it has none.
+    mutating func take(_ kind: LayerEffectKind, from other: LayerEffects) {
+        switch kind {
+        case .stroke: stroke = other.stroke
+        case .shadow: shadow = other.shadow
+        case .colorOverlay: colorOverlay = other.colorOverlay
+        case .innerShadow: innerShadow = other.innerShadow
+        case .outerGlow: outerGlow = other.outerGlow
+        case .innerGlow: innerGlow = other.innerGlow
+        case .fill: fill = other.fill
         }
     }
     mutating func remove(_ kind: LayerEffectKind) {
@@ -187,6 +232,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: innerShadow = nil
         case .outerGlow: outerGlow = nil
         case .innerGlow: innerGlow = nil
+        case .fill: fill = nil
         }
     }
     mutating func setEnabled(_ enabled: Bool, for kind: LayerEffectKind) {
@@ -197,6 +243,7 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
         case .innerShadow: innerShadow?.enabled = enabled
         case .outerGlow: outerGlow?.enabled = enabled
         case .innerGlow: innerGlow?.enabled = enabled
+        case .fill: fill?.enabled = enabled
         }
     }
     var visible: LayerEffects {
@@ -205,11 +252,13 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
                      colorOverlay: colorOverlay?.isEnabled == true ? colorOverlay : nil,
                      innerShadow: innerShadow?.isEnabled == true ? innerShadow : nil,
                      outerGlow: outerGlow?.isEnabled == true ? outerGlow : nil,
-                     innerGlow: innerGlow?.isEnabled == true ? innerGlow : nil)
+                     innerGlow: innerGlow?.isEnabled == true ? innerGlow : nil,
+                     fill: fill?.isEnabled == true ? fill : nil)
     }
 }
 
 nonisolated enum LayerEffectKind: String, CaseIterable, Sendable {
+    case fill = "Fill"
     case stroke = "Stroke", shadow = "Drop Shadow", colorOverlay = "Color Overlay", innerShadow = "Inner Shadow", outerGlow = "Outer Glow", innerGlow = "Inner Glow"
 }
 
@@ -254,9 +303,12 @@ extension EditorSession {
             effects.outerGlow = OuterGlowEffect()
         case .innerGlow where effects.innerGlow == nil:
             effects.innerGlow = InnerGlowEffect()
+        case .fill where effects.fill == nil:
+            effects.fill = FillEffect()
         default: break
         }
-        setEffects(effects, on: id, name: "Add " + kind.rawValue)
+        // Shown at once, but kept out of the history until OK, which makes the whole panel one step.
+        showEffects(effects, on: id)
         selectEffect(kind, on: id, editing: true)
         effectsEditingOriginal = original
     }
@@ -276,26 +328,35 @@ extension EditorSession {
         }
     }
 
-    /// Cancel restores only this panel's effect, preserving edits to other effects or layers.
-    /// For a newly added effect the original value is absent, so Cancel removes it again.
+    /// The panel's changes are shown as they're made but kept out of the history: OK records them as one step, from
+    /// the effect as the panel found it (Add for one it added), and Cancel puts it back with nothing recorded. A step
+    /// per change took a dragged slider back one pixel per undo. Only this panel's effect is touched, preserving
+    /// edits to other effects or layers made meanwhile.
     func finishEffectsEditing(commit: Bool) {
         guard let editing = effectsEditing else { return }
         if let picker = colorPicker, case .effect = picker.target { closeColorPicker(commit: commit) }
-        if !commit, let original = effectsEditingOriginal,
-           var effects = document?.layers.first(where: { $0.id == editing.layerID })?.effects {
-            switch editing.kind {
-            case .stroke: effects.stroke = original.stroke
-            case .shadow: effects.shadow = original.shadow
-            case .colorOverlay: effects.colorOverlay = original.colorOverlay
-            case .innerShadow: effects.innerShadow = original.innerShadow
-            case .outerGlow: effects.outerGlow = original.outerGlow
-            case .innerGlow: effects.innerGlow = original.innerGlow
+        if let original = effectsEditingOriginal,
+           let edited = document?.layers.first(where: { $0.id == editing.layerID })?.effects {
+            var before = edited
+            before.take(editing.kind, from: original)
+            showEffects(before, on: editing.layerID)
+            if commit {
+                setEffects(edited, on: editing.layerID,
+                           name: (original.contains(editing.kind) ? "Edit " : "Add ") + editing.kind.rawValue)
             }
-            setEffects(effects, on: editing.layerID, name: "Cancel " + editing.kind.rawValue)
         }
         effectsEditing = nil
         effectsEditingOriginal = nil
         if selectedEffect == nil { effectSelection = nil }
+    }
+
+    /// Puts effects on a layer without recording a step: the panel's changes while it is open (see
+    /// `finishEffectsEditing`).
+    private func showEffects(_ effects: LayerEffects, on id: UUID) {
+        guard effects.isValid, let index = document?.layers.firstIndex(where: { $0.id == id }),
+              document?.layers[index].isGroup == false, document?.layers[index].asset != nil,
+              document?.layers[index].effects != (effects.isEmpty ? nil : effects) else { return }
+        document?.layers[index].effects = effects.isEmpty ? nil : effects
     }
 
     func setEffects(_ effects: LayerEffects, on id: UUID? = nil, name: String = "Layer Effects") {
@@ -316,7 +377,7 @@ extension EditorSession {
               layer.effects?.contains(editing.kind) == true else { return }
         var effects = layer.effects ?? LayerEffects()
         change(&effects)
-        setEffects(effects, on: layer.id, name: "Edit " + editing.kind.rawValue)
+        showEffects(effects, on: layer.id)
     }
 
     func canCopyEffect(_ kind: LayerEffectKind, from source: UUID, to target: UUID) -> Bool {
@@ -335,14 +396,7 @@ extension EditorSession {
             finishEffectsEditing(commit: true)
         }
         var effects = document?.layers.first(where: { $0.id == target })?.effects ?? LayerEffects()
-        switch kind {
-        case .stroke: effects.stroke = original.stroke
-        case .shadow: effects.shadow = original.shadow
-        case .colorOverlay: effects.colorOverlay = original.colorOverlay
-        case .innerShadow: effects.innerShadow = original.innerShadow
-        case .outerGlow: effects.outerGlow = original.outerGlow
-        case .innerGlow: effects.innerGlow = original.innerGlow
-        }
+        effects.take(kind, from: original)
         setEffects(effects, on: target, name: "Copy " + kind.rawValue)
         selectEffect(kind, on: target)
     }
@@ -355,13 +409,11 @@ extension EditorSession {
     }
 
     func removeSelectedEffect() {
-        guard let selectedEffect, canEditLayers,
-              var effects = document?.layers.first(where: { $0.id == selectedEffect.layerID })?.effects else { return }
-        if effectsEditing == selectedEffect {
-            if let picker = colorPicker, case .effect = picker.target { closeColorPicker(commit: false) }
-            effectsEditing = nil
-            effectsEditingOriginal = nil
-        }
+        guard let selectedEffect, canEditLayers else { return }
+        // Its panel's unrecorded changes go first, so undoing the removal brings back the effect as it last was.
+        if effectsEditing == selectedEffect { finishEffectsEditing(commit: false) }
+        guard var effects = document?.layers.first(where: { $0.id == selectedEffect.layerID })?.effects,
+              effects.contains(selectedEffect.kind) else { effectSelection = nil; return }
         effects.remove(selectedEffect.kind)
         setEffects(effects, on: selectedEffect.layerID, name: "Remove " + selectedEffect.kind.rawValue)
         effectSelection = nil
@@ -471,38 +523,92 @@ nonisolated enum LayerEffectsRenderer {
         if let stroke, !stroke.inside { try drawStroke(stroke) }
         // Source-over preserves effects beneath transparent pixels. BrushRaster.draw uses .copy,
         // which would erase the stroke/shadow everywhere inside the source's rectangular bounds.
-        context.saveGState()
-        context.translateBy(x: placed.minX, y: placed.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.setBlendMode(.normal)
-        context.draw(shown, in: CGRect(origin: .zero, size: placed.size))
-        context.restoreGState()
-        // Over the pixels: a flat color, then a shadow inside the layer's own edges.
-        if let overlay = effects.colorOverlay, overlay.isEnabled, overlay.opacity > 0,
-           let shape = try? coverage(shown, in: placed, size: CGSize(width: width, height: height), blur: 0) {
-            fill(overlay.color, alpha: overlay.opacity, coverage: shape, in: full, context: context)
+        // The layer's own pixels, recolored by a color overlay, then an inner glow and an inner shadow, each keeping
+        // the pixels' alpha as Photoshop's do, so a translucent pixel takes them fully and the effects beneath stay
+        // untinted.
+        let layer = try BrushRaster.context(width: width, height: height, mask: false)
+        BrushRaster.draw(shown, in: placed, mask: false, context: layer)
+        if let overlay = effects.colorOverlay, overlay.isEnabled, overlay.opacity > 0 {
+            recolor(layer, overlay.color, alpha: overlay.opacity, amount: nil, in: full)
         }
         if let innerGlow = effects.innerGlow, innerGlow.isEnabled, innerGlow.opacity > 0,
            let insideGlow = try? innerGlowCoverage(shown, placed: placed, size: CGSize(width: width, height: height), glow: innerGlow) {
-            fill(innerGlow.color, alpha: innerGlow.opacity, coverage: insideGlow, in: full, context: context)
+            recolor(layer, innerGlow.color, alpha: innerGlow.opacity, amount: insideGlow, in: full)
         }
         if let inner = effects.innerShadow, inner.isEnabled, inner.opacity > 0,
            let inside = try? innerCoverage(shown, placed: placed, size: CGSize(width: width, height: height), shadow: inner) {
-            fill(inner.color, alpha: inner.opacity, coverage: inside, in: full, context: context)
+            recolor(layer, inner.color, alpha: inner.opacity, amount: inside, in: full)
         }
+        guard var styled = layer.makeImage() else { throw ExportError.render }
+        if effects.fillOpacity < 1 {
+            styled = try faded(styled, shown: shown, in: placed, size: full.size, by: effects.fillOpacity, interior: effects)
+        }
+        draw(styled, in: full, context: context)
         if let stroke, stroke.inside { try drawStroke(stroke) }
         guard let result = context.makeImage() else { throw ExportError.render }
         return (result, inset)
     }
 
-    /// An inner glow's coverage: the source shape softened inward, kept to the layer's own shape.
+    /// `styled` — the layer's pixels with its interior effects (color overlay, inner glow, inner shadow) laid on —
+    /// with the pixels faded to `amount` and those effects left as they are, as Photoshop's Fill opacity does. The
+    /// effects alone, kept to the pixels' shape, are what `styled` is with nothing beneath them, so the result is
+    /// the two mixed by `amount`: it is `styled` at 1, and only the effects at 0. `shown` is the pixels, at `placed`
+    /// in an image of `size`, which `styled` is too.
+    static func faded(_ styled: CGImage, shown: CGImage, in placed: CGRect, size: CGSize, by amount: Double,
+                      interior: LayerEffects) throws -> CGImage {
+        let full = CGRect(origin: .zero, size: size)
+        let result = try BrushRaster.context(width: Int(size.width), height: Int(size.height), mask: false)
+        let overlay = interior.colorOverlay.flatMap { $0.isEnabled && $0.opacity > 0 ? $0 : nil }
+        let innerGlow = interior.innerGlow.flatMap { $0.isEnabled && $0.size > 0 && $0.opacity > 0 ? $0 : nil }
+        let innerShadow = interior.innerShadow.flatMap { $0.isEnabled && $0.opacity > 0 ? $0 : nil }
+        if overlay != nil || innerGlow != nil || innerShadow != nil {
+            // The effects on their own, each over the one before, as they are laid on the pixels.
+            let alone = try BrushRaster.context(width: Int(size.width), height: Int(size.height), mask: false)
+            if let overlay {
+                alone.setFillColor(CGColor(srgbRed: overlay.color.red, green: overlay.color.green, blue: overlay.color.blue,
+                                           alpha: CGFloat(overlay.opacity)))
+                alone.fill(full)
+            }
+            if let innerGlow {
+                fill(innerGlow.color, alpha: innerGlow.opacity,
+                     coverage: try innerGlowCoverage(shown, placed: placed, size: size, glow: innerGlow), in: full, context: alone)
+            }
+            if let innerShadow {
+                fill(innerShadow.color, alpha: innerShadow.opacity,
+                     coverage: try innerCoverage(shown, placed: placed, size: size, shadow: innerShadow), in: full, context: alone)
+            }
+            // Kept to the pixels' shape, so a half-transparent edge takes them as the pixels do.
+            let shaped = try BrushRaster.context(width: Int(size.width), height: Int(size.height), mask: false)
+            BrushRaster.draw(shown, in: placed, mask: false, context: shaped)
+            guard let effects = alone.makeImage() else { throw ExportError.render }
+            draw(effects, in: full, alpha: 1, blend: .sourceIn, context: shaped)
+            guard let shapedEffects = shaped.makeImage() else { throw ExportError.render }
+            draw(shapedEffects, in: full, alpha: 1 - amount, context: result)
+        }
+        // Added rather than laid over, which would let the effects show through `styled` a second time.
+        draw(styled, in: full, alpha: amount, blend: .plusLighter, context: result)
+        guard let image = result.makeImage() else { throw ExportError.render }
+        return image
+    }
+
+    /// Draws `image` over what the context holds, the right way up in its top-left coordinates. Unlike
+    /// `BrushRaster.draw`, which replaces what is there, it keeps whatever lies beneath transparent pixels.
+    static func draw(_ image: CGImage, in rect: CGRect, alpha: Double = 1, blend: CGBlendMode = .normal, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.setBlendMode(blend)
+        context.setAlpha(CGFloat(alpha))
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        context.restoreGState()
+    }
+
+    /// How strongly an inner glow falls on each pixel: strongest at the layer's edges, fading inward. It's the
+    /// strength before the layer's own alpha, which the glow keeps as it recolors the pixels (see `recolor`).
     static func innerGlowCoverage(_ image: CGImage, placed: CGRect, size: CGSize, glow: InnerGlowEffect) throws -> CGImage {
         let width = Int(size.width), height = Int(size.height)
-        let shape = try coverage(image, in: placed, size: size, blur: 0)
         let blurred = try coverage(image, in: placed, size: size, blur: glow.size)
-        var inside = try GuidedMatte.levels(of: shape, width: width, height: height)
-        let outside = try GuidedMatte.levels(of: blurred, width: width, height: height)
-        for i in inside.indices { inside[i] = max(0, min(1, inside[i] * (1 - outside[i]))) }
+        let inside = try GuidedMatte.levels(of: blurred, width: width, height: height).map { max(0, min(1, 1 - $0)) }
         return try GuidedMatte.image(inside, width: width, height: height)
     }
 
@@ -520,21 +626,32 @@ nonisolated enum LayerEffectsRenderer {
         return result
     }
 
+    /// Moves the pixels' color toward `color` by `alpha`, scaled by `amount` where given, keeping their alpha:
+    /// source-atop, so a half-transparent pixel takes the color fully.
+    static func recolor(_ context: CGContext, _ color: PaletteColor, alpha: Double, amount: CGImage?, in rect: CGRect) {
+        context.saveGState()
+        context.setBlendMode(.sourceAtop)
+        if let amount { fill(color, alpha: alpha, coverage: amount, in: rect, context: context) }
+        else {
+            context.setFillColor(CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: CGFloat(alpha)))
+            context.fill(rect)
+        }
+        context.restoreGState()
+    }
+
     /// A shadow's coverage for one piece of a layer: its shape, moved and softened.
     static func shadowCoverage(_ pixels: CGImage, in size: CGSize, offset: CGSize, blur: CGFloat) throws -> CGImage {
         let placed = CGRect(origin: .zero, size: CGSize(width: pixels.width, height: pixels.height))
         return try coverage(pixels, in: placed.offsetBy(dx: offset.width, dy: offset.height), size: size, blur: blur)
     }
 
-    /// An inner shadow's coverage: what lies outside the layer, moved and softened, kept to the layer's own shape.
+    /// How strongly an inner shadow falls on each pixel: what lies outside the layer, moved and softened. Like
+    /// `innerGlowCoverage`, it's the strength before the layer's own alpha.
     static func innerCoverage(_ image: CGImage, placed: CGRect, size: CGSize, shadow: InnerShadowEffect) throws -> CGImage {
         let width = Int(size.width), height = Int(size.height)
-        let shape = try coverage(image, in: placed, size: size, blur: 0)
         let moved = try coverage(image, in: placed.offsetBy(dx: shadow.offset.width, dy: shadow.offset.height),
                                  size: size, blur: shadow.blur)
-        var inside = try GuidedMatte.levels(of: shape, width: width, height: height)
-        let outside = try GuidedMatte.levels(of: moved, width: width, height: height)
-        for i in inside.indices { inside[i] = max(0, min(1, inside[i] * (1 - outside[i]))) }
+        let inside = try GuidedMatte.levels(of: moved, width: width, height: height).map { max(0, min(1, 1 - $0)) }
         return try GuidedMatte.image(inside, width: width, height: height)
     }
 
@@ -568,68 +685,97 @@ nonisolated enum LayerEffectsRenderer {
         return try PixelAdjust.render(soft, width: Int(size.width), height: Int(size.height), isMask: true)
     }
 
-    /// Where a stroke lands: the shape grown (or shrunk) by its size, less the shape itself. A square reach, not a
-    /// round one — a round one eats into the corners of a rectangle, which reads as a wobbly edge.
+    /// Where a stroke lands: the shape grown (or shrunk) by its size, less the shape itself. The reach is round, measured
+    /// as the true distance from the shape's edge, so a circle's stroke is as thick on the diagonals as at the sides and
+    /// an outside stroke rounds a rectangle's corners, as Photoshop's does.
     static func strokeCoverage(_ image: CGImage, placed: CGRect, size: CGSize, stroke: StrokeEffect) throws -> CGImage {
         let width = Int(size.width), height = Int(size.height)
         let shape = try coverage(image, in: placed, size: size, blur: 0)
         var levels = try GuidedMatte.levels(of: shape, width: width, height: height)
-        let reach = max(1, Int(stroke.size.rounded()))
-        let moved = extreme(levels, width: width, height: height, reach: reach, smallest: stroke.inside)
-        // The ring between the two shapes.
+        let reach = Float(stroke.size)
+        let distances = edgeDistances(levels, width: width, height: height, inside: stroke.inside,
+                                      limit: Int(reach.rounded(.up)) + 2)
         for i in levels.indices {
-            levels[i] = stroke.inside ? max(0, levels[i] - moved[i]) : max(0, moved[i] - levels[i])
+            // How much of this pixel the grown (or shrunk) shape covers. A pixel's center sits half a pixel past the
+            // edge of the nearest one counted as the shape, so the edge is at `distance - 0.5` and the reach blends
+            // across the pixel that straddles it.
+            let reached = min(1, max(0, reach + 1 - distances[i]))
+            levels[i] = stroke.inside ? max(0, levels[i] - (1 - reached)) : max(0, reached - levels[i])
         }
         return try GuidedMatte.image(levels, width: width, height: height)
     }
 
-    /// The largest (or smallest) value within `reach` on each side: two sliding-window passes, so the cost doesn't
-    /// grow with the reach. Core Image's own morphology filters stall on a wide stroke.
-    static func extreme(_ source: [Float], width: Int, height: Int, reach: Int, smallest: Bool) -> [Float] {
-        guard width > 0, height > 0, source.count == width * height else { return [] }
-        let radius = max(0, reach)
-        var pass = [Float](repeating: 0, count: source.count)
-        var result = [Float](repeating: 0, count: source.count)
-        // Each index enters and leaves the deque at most once. A head index avoids Array.removeFirst's
-        // shifting cost; one reusable buffer avoids allocating a queue and values array for every line.
-        var queue = [Int](repeating: 0, count: max(width, height))
-        func sweep(_ input: UnsafeBufferPointer<Float>, _ output: UnsafeMutableBufferPointer<Float>,
-                   lines: Int, count: Int, lineStep: Int, elementStep: Int) {
-            for line in 0..<lines {
-                let base = line * lineStep
-                var head = 0, tail = 0, next = 0
-                for center in 0..<count {
-                    while next <= min(count - 1, center + radius) {
-                        let value = input[base + next * elementStep]
-                        while tail > head {
-                            let previous = input[base + queue[tail - 1] * elementStep]
-                            if smallest ? previous < value : previous > value { break }
-                            tail -= 1
-                        }
-                        queue[tail] = next
-                        tail += 1
-                        next += 1
+    /// For each pixel, how far it is from the nearest pixel on the other side of the shape's edge: from the shape for
+    /// an outside stroke, from what's around it for an inside one, where past the image's edge also counts as around
+    /// it. Pixels at least half covered are the shape. Distances beyond `limit` come back as `limit + 1` or more.
+    /// A row pass then a column pass (Felzenszwalb and Huttenlocher's), so the cost doesn't grow with the reach.
+    static func edgeDistances(_ levels: [Float], width: Int, height: Int, inside: Bool, limit: Int) -> [Float] {
+        guard width > 0, height > 0, levels.count == width * height else { return [] }
+        let cap = limit + 1
+        let far = Float(cap * cap)
+        var squared = [Float](repeating: far, count: levels.count)
+        // Along each row: the distance to the nearest pixel on the other side, kept squared for the column pass.
+        levels.withUnsafeBufferPointer { levels in
+            squared.withUnsafeMutableBufferPointer { squared in
+                for row in 0..<height {
+                    let base = row * width
+                    func isTarget(_ x: Int) -> Bool { (levels[base + x] >= 0.5) != inside }
+                    var last = inside ? -1 : Int.min / 2
+                    for x in 0..<width {
+                        if isTarget(x) { last = x }
+                        let gap = min(cap, x - last)
+                        squared[base + x] = Float(gap * gap)
                     }
-                    while head < tail, queue[head] < center - radius { head += 1 }
-                    let outside = center < radius || center + radius >= count
-                    output[base + center * elementStep] = smallest && outside ? 0 : input[base + queue[head] * elementStep]
+                    last = inside ? width : Int.max / 2
+                    for x in stride(from: width - 1, through: 0, by: -1) {
+                        if isTarget(x) { last = x }
+                        let gap = min(cap, last - x)
+                        squared[base + x] = min(squared[base + x], Float(gap * gap))
+                    }
                 }
             }
         }
-        source.withUnsafeBufferPointer { input in
-            pass.withUnsafeMutableBufferPointer { output in
-                sweep(input, output, lines: height, count: width, lineStep: width, elementStep: 1)
+        // Down each column: the lowest of the parabolas the row distances make, which is the distance in two dimensions.
+        var column = [Float](repeating: 0, count: height)
+        var lowest = [Int](repeating: 0, count: height)
+        var bounds = [Float](repeating: 0, count: height + 1)
+        var result = [Float](repeating: 0, count: levels.count)
+        for x in 0..<width {
+            for y in 0..<height { column[y] = squared[y * width + x] }
+            var count = 0
+            lowest[0] = 0
+            bounds[0] = -.infinity
+            bounds[1] = .infinity
+            // Where the parabolas from rows q and p cross, written without squaring the row numbers, which would
+            // lose precision in Float on a tall image.
+            func crossing(_ q: Int, _ p: Int) -> Float {
+                ((column[q] - column[p]) / Float(q - p) + Float(q + p)) / 2
             }
-        }
-        pass.withUnsafeBufferPointer { input in
-            result.withUnsafeMutableBufferPointer { output in
-                sweep(input, output, lines: width, count: height, lineStep: 1, elementStep: width)
+            for q in 1..<max(1, height) {
+                var crossesAt = crossing(q, lowest[count])
+                while crossesAt <= bounds[count] {
+                    count -= 1
+                    crossesAt = crossing(q, lowest[count])
+                }
+                count += 1
+                lowest[count] = q
+                bounds[count] = crossesAt
+                bounds[count + 1] = .infinity
+            }
+            count = 0
+            for y in 0..<height {
+                while bounds[count + 1] < Float(y) { count += 1 }
+                let p = lowest[count]
+                var distance = Float((y - p) * (y - p)) + column[p]
+                // Past the top and bottom edges counts as around the shape.
+                if inside { distance = min(distance, Float((y + 1) * (y + 1)), Float((height - y) * (height - y))) }
+                result[y * width + x] = distance.squareRoot()
             }
         }
         return result
     }
 
-    private static func fill(_ color: PaletteColor, alpha: Double, coverage: CGImage, in rect: CGRect, context: CGContext) {
+    static func fill(_ color: PaletteColor, alpha: Double, coverage: CGImage, in rect: CGRect, context: CGContext) {
         // Coverage is a CGImage: use the same local image flip as the source, so asymmetric marks
         // and their effects line up instead of mirroring the coverage vertically.
         BrushRaster.fill(CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1),

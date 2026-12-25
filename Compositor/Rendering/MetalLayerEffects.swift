@@ -19,7 +19,7 @@ nonisolated final class MetalLayerEffects: Sendable {
     private let inside: MTLComputePipelineState
     private let compose: MTLComputePipelineState
 
-    private struct Spread { var width: UInt32; var height: UInt32; var reach: UInt32; var smallest: UInt32 }
+    private struct Spread { var width: UInt32; var height: UInt32; var reach: UInt32; var smallest: UInt32; var size: Float = 0 }
     private struct Shift { var width: UInt32; var height: UInt32; var dx: Float; var dy: Float }
     private struct Blur { var width: UInt32; var height: UInt32; var sigma: Float; var radius: UInt32 }
     private struct Compose {
@@ -32,6 +32,7 @@ nonisolated final class MetalLayerEffects: Sendable {
         var innerGlowColor: SIMD4<Float>
         var flags: SIMD4<UInt32>        // has stroke, stroke inside, has shadow, has inner shadow
         var more: SIMD4<UInt32>         // has color overlay, has outer glow, has inner glow, unused…
+        var fill: SIMD4<Float>          // how much of the pixels show, unused…
     }
 
     private init() throws {
@@ -89,9 +90,11 @@ nonisolated final class MetalLayerEffects: Sendable {
 
         let stroke = effects.stroke.flatMap { $0.isEnabled && $0.size > 0 && $0.opacity > 0 ? $0 : nil }
         if let stroke {
-            // second: the shape reached out (or pulled in) by the stroke's size; third: the ring between them.
+            // third: each pixel's distance along its row to the other side of the shape's edge; second: the shape
+            // reached out (or pulled in) by the stroke's size, round; third again: the ring between them.
             var spread = Spread(width: UInt32(width), height: UInt32(height),
-                                reach: UInt32(max(1, Int(stroke.size.rounded()))), smallest: stroke.inside ? 1 : 0)
+                                reach: UInt32(Int(stroke.size.rounded(.up)) + 2), smallest: stroke.inside ? 1 : 0,
+                                size: Float(stroke.size))
             run(spreadRows, [(first, 0), (third, 1)], &spread, MemoryLayout<Spread>.stride)
             run(spreadColumns, [(third, 0), (second, 1)], &spread, MemoryLayout<Spread>.stride)
             run(ring, [(first, 0), (second, 1), (third, 2)], &spread, MemoryLayout<Spread>.stride)
@@ -189,7 +192,8 @@ nonisolated final class MetalLayerEffects: Sendable {
                                   Float(innerGlow?.color.blue ?? 0), Float(innerGlow?.opacity ?? 0)),
             flags: SIMD4(stroke != nil ? 1 : 0, stroke?.inside == true ? 1 : 0, shadow != nil ? 1 : 0,
                          innerShadow != nil ? 1 : 0),
-            more: SIMD4(overlay != nil ? 1 : 0, glow != nil ? 1 : 0, innerGlow != nil ? 1 : 0, 0))
+            more: SIMD4(overlay != nil ? 1 : 0, glow != nil ? 1 : 0, innerGlow != nil ? 1 : 0, 0),
+            fill: SIMD4(Float(effects.fillOpacity), 0, 0, 0))
         run(compose, [(input, 0), (third, 1), (second, 2), (output, 3), (inner, 4), (first, 5), (glowOutput, 6), (innerGlowOutput, 7)], &settings, MemoryLayout<Compose>.stride)
         encoder.endEncoding()
         command.commit()
@@ -211,11 +215,11 @@ nonisolated final class MetalLayerEffects: Sendable {
     #include <metal_stdlib>
     using namespace metal;
 
-    struct Spread { uint width; uint height; uint reach; uint smallest; };
+    struct Spread { uint width; uint height; uint reach; uint smallest; float size; };
     struct Shift { uint width; uint height; float dx; float dy; };
     struct Blur { uint width; uint height; float sigma; uint radius; };
     struct Compose { uint width; uint height; float4 strokeColor; float4 shadowColor; float4 overlayColor;
-                     float4 innerColor; float4 glowColor; float4 innerGlowColor; uint4 flags; uint4 more; };
+                     float4 innerColor; float4 glowColor; float4 innerGlowColor; uint4 flags; uint4 more; float4 fill; };
 
     kernel void effects_alpha(device const uchar4* pixels [[buffer(0)]],
                               device float* coverage [[buffer(1)]],
@@ -226,48 +230,66 @@ nonisolated final class MetalLayerEffects: Sendable {
         coverage[index] = float(pixels[index].w) / 255.0;
     }
 
-    // The largest (or smallest) value within reach along a row; past the edge there is nothing.
+    // Along a row, how far each pixel is from the nearest one on the other side of the shape's edge: the shape for an
+    // outside stroke, what's around it for an inside one (where past the edge also counts). Farther than reach comes
+    // back as reach + 1. The search stops at the first one found, so most pixels finish quickly.
     kernel void effects_spread_rows(device const float* source [[buffer(0)]],
                                     device float* result [[buffer(1)]],
                                     constant Spread& size [[buffer(9)]],
                                     uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= size.width || gid.y >= size.height) { return; }
+        bool inside = size.smallest == 1;
         int reach = int(size.reach);
-        int x = int(gid.x);
-        float best = size.smallest == 1 ? 1.0 : 0.0;
-        for (int offset = -reach; offset <= reach; ++offset) {
-            int sample = x + offset;
-            float value = (sample < 0 || sample >= int(size.width)) ? 0.0 : source[gid.y * size.width + uint(sample)];
-            best = size.smallest == 1 ? min(best, value) : max(best, value);
+        int x = int(gid.x), width = int(size.width);
+        uint base = gid.y * size.width;
+        float best = float(reach + 1);
+        if ((source[base + gid.x] >= 0.5) != inside) {
+            best = 0.0;
+        } else {
+            for (int offset = 1; offset <= reach; ++offset) {
+                int left = x - offset, right = x + offset;
+                bool found = (left < 0 ? inside : (source[base + uint(left)] >= 0.5) != inside)
+                          || (right >= width ? inside : (source[base + uint(right)] >= 0.5) != inside);
+                if (found) { best = float(offset); break; }
+            }
         }
-        result[gid.y * size.width + gid.x] = best;
+        result[base + gid.x] = best;
     }
 
+    // Down a column, the true distance from the row distances, turned into how much of the pixel the grown (or
+    // shrunk) shape covers. A pixel's center is half a pixel past the edge of the nearest one counted, so the edge is
+    // at distance - 0.5, and the reach blends across the pixel that straddles it. Rows further than the best found so
+    // far can't beat it, so the search stops there.
     kernel void effects_spread_columns(device const float* source [[buffer(0)]],
                                        device float* result [[buffer(1)]],
                                        constant Spread& size [[buffer(9)]],
                                        uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= size.width || gid.y >= size.height) { return; }
+        bool inside = size.smallest == 1;
         int reach = int(size.reach);
-        int y = int(gid.y);
-        float best = size.smallest == 1 ? 1.0 : 0.0;
-        for (int offset = -reach; offset <= reach; ++offset) {
-            int sample = y + offset;
-            float value = (sample < 0 || sample >= int(size.height)) ? 0.0 : source[uint(sample) * size.width + gid.x];
-            best = size.smallest == 1 ? min(best, value) : max(best, value);
+        int y = int(gid.y), height = int(size.height);
+        float own = source[gid.y * size.width + gid.x];
+        float best = own * own;
+        for (int offset = 1; offset <= reach; ++offset) {
+            float step = float(offset * offset);
+            if (step >= best) { break; }
+            int up = y - offset, down = y + offset;
+            float above = up < 0 ? (inside ? 0.0 : float(reach + 1)) : source[uint(up) * size.width + gid.x];
+            float below = down >= height ? (inside ? 0.0 : float(reach + 1)) : source[uint(down) * size.width + gid.x];
+            best = min(best, step + min(above * above, below * below));
         }
-        result[y * size.width + gid.x] = best;
+        result[gid.y * size.width + gid.x] = clamp(size.size + 1.0 - sqrt(best), 0.0, 1.0);
     }
 
     // What the stroke covers: the difference between the shape and the reached-out (or pulled-in) shape.
     kernel void effects_ring(device const float* shape [[buffer(0)]],
-                             device const float* moved [[buffer(1)]],
+                             device const float* reached [[buffer(1)]],
                              device float* result [[buffer(2)]],
                              constant Spread& size [[buffer(9)]],
                              uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= size.width || gid.y >= size.height) { return; }
         uint index = gid.y * size.width + gid.x;
-        result[index] = clamp(size.smallest == 1 ? shape[index] - moved[index] : moved[index] - shape[index], 0.0, 1.0);
+        result[index] = clamp(size.smallest == 1 ? shape[index] - (1.0 - reached[index]) : reached[index] - shape[index], 0.0, 1.0);
     }
 
     kernel void effects_shift(device const float* source [[buffer(0)]],
@@ -330,11 +352,12 @@ nonisolated final class MetalLayerEffects: Sendable {
                                uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= size.width || gid.y >= size.height) { return; }
         uint index = gid.y * size.width + gid.x;
-        result[index] = clamp(shape[index] * (1.0 - moved[index]), 0.0, 1.0);
+        // How strongly an inner effect falls here, before the layer's own alpha: compose recolors the pixels by it.
+        result[index] = clamp(1.0 - moved[index], 0.0, 1.0);
     }
 
-    // Shadow behind, outer glow over it, outside stroke over that, the layer's pixels over that, then a color overlay,
-    // an inner glow, an inner shadow and an inside stroke on top.
+    // Shadow behind, outer glow over it, outside stroke over that, the layer's pixels (recolored by a color overlay, an
+    // inner glow and an inner shadow) over that, then an inside stroke on top.
     kernel void effects_compose(device const uchar4* pixels [[buffer(0)]],
                                 device const float* ring [[buffer(1)]],
                                 device const float* shadow [[buffer(2)]],
@@ -365,23 +388,35 @@ nonisolated final class MetalLayerEffects: Sendable {
             alpha = strokeCoverage + alpha * (1.0 - strokeCoverage);
         }
         float4 source = float4(pixels[index]) / 255.0;
-        color = source.xyz + color * (1.0 - source.w);
-        alpha = source.w + alpha * (1.0 - source.w);
+        // The pixels, and how much of them each effect laid on below leaves showing, for Fill to fade.
+        float3 pixel = source.xyz;
+        float kept = 1.0;
+        // A color overlay recolors the layer's own pixels and keeps their alpha, so a half-transparent black pixel
+        // under a white overlay turns half-transparent white. Laid over the composite instead, it only covered
+        // as much as the pixel did and let the old color show through.
         if (settings.more.x == 1) {
-            float coverage = clamp(shape[index] * settings.overlayColor.w, 0.0, 1.0);
-            color = settings.overlayColor.xyz * coverage + color * (1.0 - coverage);
-            alpha = coverage + alpha * (1.0 - coverage);
+            source.xyz = mix(source.xyz, settings.overlayColor.xyz * source.w, settings.overlayColor.w);
+            kept *= 1.0 - settings.overlayColor.w;
         }
+        // An inner glow and an inner shadow recolor the pixels the same way, as Photoshop's do. Laid over the
+        // composite, they took only part of a translucent pixel, made it more opaque, and tinted the effects beneath.
         if (settings.more.z == 1) {
-            float coverage = clamp(innerGlow[index] * settings.innerGlowColor.w, 0.0, 1.0);
-            color = settings.innerGlowColor.xyz * coverage + color * (1.0 - coverage);
-            alpha = coverage + alpha * (1.0 - coverage);
+            float amount = clamp(innerGlow[index] * settings.innerGlowColor.w, 0.0, 1.0);
+            source.xyz = mix(source.xyz, settings.innerGlowColor.xyz * source.w, amount);
+            kept *= 1.0 - amount;
         }
         if (settings.flags.w == 1) {
-            float coverage = clamp(inner[index] * settings.innerColor.w, 0.0, 1.0);
-            color = settings.innerColor.xyz * coverage + color * (1.0 - coverage);
-            alpha = coverage + alpha * (1.0 - coverage);
+            float amount = clamp(inner[index] * settings.innerColor.w, 0.0, 1.0);
+            source.xyz = mix(source.xyz, settings.innerColor.xyz * source.w, amount);
+            kept *= 1.0 - amount;
         }
+        // Fill fades only the pixels: the effects laid on them stay, as Photoshop's do, so at 0% they are all
+        // that is left, kept to the layer's shape.
+        float faded = kept * (1.0 - settings.fill.x);
+        source.xyz -= pixel * faded;
+        source.w *= 1.0 - faded;
+        color = source.xyz + color * (1.0 - source.w);
+        alpha = source.w + alpha * (1.0 - source.w);
         if (settings.flags.x == 1 && settings.flags.y == 1) {
             color = settings.strokeColor.xyz * strokeCoverage + color * (1.0 - strokeCoverage);
             alpha = strokeCoverage + alpha * (1.0 - strokeCoverage);

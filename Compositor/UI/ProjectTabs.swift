@@ -7,8 +7,11 @@ struct ProjectWorkspaceView: View {
     let applicationDelegate: CompositorApplicationDelegate
     private var workspace: ProjectWorkspace { applicationDelegate.workspace }
     var body: some View {
-        ContentView(session: workspace.current.session, applicationDelegate: applicationDelegate)
-            .id(workspace.current.id)
+        let tab = workspace.current
+        ContentView(session: tab.session, applicationDelegate: applicationDelegate)
+            .onDisappear { tab.controller.cancelGridSettings() }
+            .onChange(of: tab.session.document?.id) { tab.controller.cancelGridSettings() }
+            .id(tab.id)
             .disabled(workspace.isManaging)
             .psdConversionSheet(workspace.current.session)
             .rawDevelopSheet(workspace.current.session)
@@ -55,6 +58,8 @@ struct ProjectTabStrip: View {
     private let dragTimer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     /// The "New" drop slot's own natural width, measured once it appears.
     @State private var dropSlotWidth: CGFloat = 0
+    /// A drag over the bar is headed for a new project: over the "New" slot or anywhere on the bar that isn't a tab.
+    @State private var newTargeted = false
     /// A tab being reordered by drag, if any.
     @State private var reorder: TabReorderState?
     /// Mirrors the width `GeometryReader` offers `body`, for gesture handlers — they run outside a body
@@ -64,7 +69,9 @@ struct ProjectTabStrip: View {
     @State private var slotWidth: CGFloat = 0
 
     private func widths() -> [UUID: CGFloat] {
-        Dictionary(uniqueKeysWithValues: workspace.tabs.map { ($0.id, projectTabPillWidth($0, active: workspace.selectedID == $0.id)) })
+        Dictionary(uniqueKeysWithValues: workspace.tabs.map {
+            ($0.id, projectTabPillWidth($0, active: workspace.selectedID == $0.id, closable: workspace.canClose($0)))
+        })
     }
     private func overflow(availableWidth: CGFloat) -> ProjectTabOverflow {
         projectTabOverflow(order: workspace.tabs.map(\.id), widths: widths(), selectedID: workspace.selectedID,
@@ -92,6 +99,10 @@ struct ProjectTabStrip: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(height: 34, alignment: .leading)
+            // The whole bar opens a drop in a new project, not just the small "New" slot; a tab, under the pointer,
+            // takes the drop itself.
+            .onDrop(of: [UTType.fileURL.identifier, UTType.image.identifier, ProjectWorkspace.layerType], delegate:
+                ProjectTabDropDelegate(workspace: workspace, destination: nil, targeted: $newTargeted))
             .onAppear { slotWidth = proxy.size.width }
             .onChange(of: proxy.size.width) { _, new in slotWidth = new }
         }
@@ -107,7 +118,7 @@ struct ProjectTabStrip: View {
             }
             ForEach(layout.visible) { slot in tabView(for: slot, contentWidth: contentWidth) }
             if dragging {
-                NewTabDropSlot(workspace: workspace)
+                NewTabDropSlot(workspace: workspace, targeted: $newTargeted)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dropSlotWidth = $0 }
                     .offset(x: layout.contentWidth + projectTabSpacing, y: 3)
             }
@@ -212,9 +223,9 @@ private func projectTabLabelWidth(_ tab: ProjectTab, active: Bool) -> CGFloat {
     return min(155, max(35, ceil(titleWidth) + dotWidth))
 }
 
-private func projectTabPillWidth(_ tab: ProjectTab, active: Bool) -> CGFloat {
-    // 11 px leading, 8 px trailing, 16 px close button, 5 px after close.
-    projectTabLabelWidth(tab, active: active) + 40
+private func projectTabPillWidth(_ tab: ProjectTab, active: Bool, closable: Bool) -> CGFloat {
+    // 11 px leading, 8 px trailing, 16 px close button, 5 px after close; with no close button, 11 px each side.
+    projectTabLabelWidth(tab, active: active) + (closable ? 40 : 22)
 }
 
 /// Sized the same way the tab pills are: text measured at the same weight, plus the chevron and padding.
@@ -235,6 +246,38 @@ final class TitleBarDragView: NSView {
     }
 }
 
+/// Behind a toolbar item's content: has the toolbar stretch the item over whatever room its other items leave. SwiftUI
+/// gives an item its smallest or its ideal width and nothing between.
+struct ToolbarItemStretch: NSViewRepresentable {
+    func makeNSView(context: Context) -> ToolbarItemStretchView { ToolbarItemStretchView() }
+    func updateNSView(_ view: ToolbarItemStretchView, context: Context) { view.stretch() }
+}
+
+final class ToolbarItemStretchView: NSView {
+    private var wide: NSLayoutConstraint?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stretch()
+        // The toolbar may not have taken the item yet.
+        DispatchQueue.main.async { [weak self] in self?.stretch() }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Asks for more width than any window has, weakly, so the item's own smallest width and its neighbors win.
+    func stretch() {
+        guard let item = window?.toolbar?.items.compactMap(\.view).first(where: { isDescendant(of: $0) }),
+              wide?.firstItem !== item else { return }
+        wide?.isActive = false
+        // Otherwise it holds to its content's own width more strongly than it asks for more.
+        item.setContentHuggingPriority(.init(1), for: .horizontal)
+        let constraint = item.widthAnchor.constraint(equalToConstant: 10_000)
+        constraint.priority = .init(200)
+        constraint.isActive = true
+        wide = constraint
+    }
+}
+
 private struct TitleBarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> TitleBarDragView { TitleBarDragView(frame: .zero) }
     func updateNSView(_ view: TitleBarDragView, context: Context) {}
@@ -242,12 +285,13 @@ private struct TitleBarDragArea: NSViewRepresentable {
 
 private struct NewTabDropSlot: View {
     let workspace: ProjectWorkspace
-    @State private var targeted = false
+    /// Shared with the bar around it, which takes the same drop, so the slot lights up wherever on the bar it's headed.
+    @Binding var targeted: Bool
     var body: some View {
         Label("New", systemImage: "plus")
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 14).frame(height: 28)
-            .background(targeted ? Color.accentColor.opacity(0.3) : Color.white.opacity(0.04), in: Capsule())
+            .background(targeted ? Color.accentColor.opacity(0.3) : CompositorAppearance.ink.opacity(0.04), in: Capsule())
             .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : Color.secondary,
                 style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: targeted ? [] : [4, 3])))
             .contentShape(Capsule())
@@ -272,9 +316,9 @@ private struct OverflowTabsPill: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 28)
+        .foregroundStyle(EditorToolbarPillStyle.inactiveTabText)
         .opacity(workspace.canSwitch ? 1 : 0.5)
-        .background(Color.white.opacity(0.035), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(EditorToolbarPillStyle.inactiveTabFill, in: Capsule())
         // A SwiftUI Menu draws its own label, chevron first; this keeps the pill reading "3 more tabs ⌄".
         .overlay(OverflowMenuAnchor(label: label) {
             guard workspace.canSwitch else { return [] }
@@ -325,12 +369,37 @@ private struct OverflowMenuAnchor: NSViewRepresentable {
     }
 }
 
+struct EditorToolbarPillStyle: ButtonStyle {
+    static let fill = CompositorAppearance.gray(dark: 0.19, light: 0.92)
+    static let inactiveTabFill = CompositorAppearance.gray(dark: 45.0 / 255.0, light: 0.96)
+    private static let pressedFill = CompositorAppearance.gray(dark: 0.25, light: 0.87)
+    static let inactiveTabText = Color.secondary.opacity(0.85)
+    var circular = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = configuration.isPressed ? Self.pressedFill : Self.fill
+        return configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .frame(minWidth: circular ? 28 : 42)
+            .frame(height: 28)
+            .foregroundStyle(enabled ? Color.primary : Color.secondary)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
 private struct ProjectTabButton: View {
     let workspace: ProjectWorkspace
     let tab: ProjectTab
     let onReorder: (TabDragPhase) -> Void
     @State private var targeted = false
     private var active: Bool { workspace.selectedID == tab.id }
+    private var inactiveText: Color { EditorToolbarPillStyle.inactiveTabText }
+    private var tabFill: Color {
+        if targeted { return Color.accentColor.opacity(0.3) }
+        return active ? EditorToolbarPillStyle.fill : EditorToolbarPillStyle.inactiveTabFill
+    }
     var body: some View {
         HStack(spacing: 0) {
             Button { workspace.select(tab.id) } label: {
@@ -341,7 +410,7 @@ private struct ProjectTabButton: View {
                     Text(tab.title).font(.system(size: 12, weight: active ? .semibold : .medium)).lineLimit(1)
                 }
                 .frame(width: projectTabLabelWidth(tab, active: active), alignment: .leading)
-                .padding(.leading, 11).padding(.trailing, 8)
+                .padding(.leading, 11).padding(.trailing, workspace.canClose(tab) ? 8 : 11)
                 .frame(height: 28)
                 .contentShape(Rectangle())
             }
@@ -353,17 +422,22 @@ private struct ProjectTabButton: View {
             .simultaneousGesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { onReorder(.changed($0.translation.width)) }
                 .onEnded { onReorder(.ended($0.translation.width)) })
-            Button { Task { await workspace.close(tab.id) } } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                    .frame(width: 16, height: 28)
-                    .padding(.trailing, 5)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Close \(tab.title)").disabled(!workspace.canSwitch)
-                .accessibilityLabel("Close \(tab.title)")
+            // The only tab, still blank, has nothing to close: no button, and the pill closes up around its name.
+            if workspace.canClose(tab) {
+                Button { Task { await workspace.close(tab.id) } } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(active ? Color.secondary : inactiveText)
+                        .frame(width: 16, height: 28)
+                        .padding(.trailing, 5)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Close \(tab.title)").disabled(!workspace.canSwitch)
+                    .accessibilityLabel("Close \(tab.title)")
+            }
         }
         .frame(height: 28)
-        .background(targeted ? Color.accentColor.opacity(0.3) : Color.white.opacity(active ? 0.12 : 0.035), in: Capsule())
-        .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : Color.white.opacity(active ? 0.22 : 0.08), lineWidth: targeted ? 2 : 1))
+        .foregroundStyle(active ? Color.primary : inactiveText)
+        .background(tabFill, in: Capsule())
+        .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : .clear, lineWidth: 2))
         .help(targeted ? "Add to \(tab.title)" : tab.title)
         .onDrop(of: [UTType.fileURL.identifier, UTType.image.identifier, ProjectWorkspace.layerType], delegate:
             ProjectTabDropDelegate(workspace: workspace, destination: tab.id, targeted: $targeted))

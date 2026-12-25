@@ -124,12 +124,23 @@ final class CameraRawPresetStore {
         presets = Self.sorted(read)
     }
 
-    /// Saves `settings` as `name`, replacing a preset of that name (ignoring case).
+    /// The preset `settings` are set to, preferring `picked` when several match. One saved with White Balance > Auto
+    /// matches whatever balance Auto found for this image.
+    func preset(matching settings: CameraRawSettings, picked: String?) -> CameraRawPreset? {
+        let matches = presets.filter { preset in
+            var saved = preset.settings
+            if saved.whiteBalance == .auto { saved.temperature = settings.temperature; saved.tint = settings.tint }
+            return saved == settings
+        }
+        return matches.first { $0.name == picked } ?? matches.first
+    }
+
+    /// Saves `settings` as `name`, which no preset may have already (ignoring case).
     func save(_ settings: CameraRawSettings, as name: String) throws {
         guard let name = Self.validName(name) else { throw CameraRawPresetError.invalidName }
-        var list = presets.filter { $0.name.caseInsensitiveCompare(name) != .orderedSame }
-        list.append(CameraRawPreset(name: name, settings: CameraRawSettings.preset(from: settings.presetObject) ?? settings))
-        try write(list, unreadable: unreadable.filter { !Self.named($0, name) })
+        if let other = preset(named: name) { throw CameraRawPresetError.nameTaken(other.name) }
+        let preset = CameraRawPreset(name: name, settings: CameraRawSettings.preset(from: settings.presetObject) ?? settings)
+        try write(presets + [preset], unreadable: unreadable)
     }
 
     func rename(_ name: String, to newName: String) throws {
@@ -166,10 +177,6 @@ final class CameraRawPresetStore {
     private static func sorted(_ list: [CameraRawPreset]) -> [CameraRawPreset] {
         list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
-
-    private static func named(_ entry: [String: Any], _ name: String) -> Bool {
-        (entry["name"] as? String).flatMap(validName)?.caseInsensitiveCompare(name) == .orderedSame
-    }
 }
 
 extension EditorSession {
@@ -186,6 +193,10 @@ extension EditorSession {
         var settings = edit.settings
         settings.cameraRaw = preset.settings
         updateFilter(settings, preview: edit.preview)
-        if preset.settings.whiteBalance == .auto { await applyCameraRawAutoWhiteBalance() }
+        guard preset.settings.whiteBalance == .auto else { return }
+        let applied = edit.settings, steps = edit.settingsPast.count
+        await applyCameraRawAutoWhiteBalance()
+        // Auto's balance is part of picking the preset: one undo takes back both.
+        if edit.settingsPast.count == steps + 1, edit.settingsPast.last == applied { edit.settingsPast.removeLast() }
     }
 }

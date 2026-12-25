@@ -97,7 +97,7 @@ nonisolated struct CameraRawOpticsSettings: Codable, Equatable, Sendable {
 
 nonisolated extension CameraRawSettings {
     func applyDetailOptics(pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride: Int, scale: Double,
-                           profileStrength: Double, sharpenMask: Bool) {
+                           profileStrength: Double, sharpenMask: Bool, sixteenBit: Bool = false) {
         let detail = detail.normalized
         let optics = optics.normalized
         if sharpenMask {
@@ -106,17 +106,21 @@ nonisolated extension CameraRawSettings {
             return
         }
         if optics.adjusts {
-            adjust_camera_raw_optics(pixels, width, height, stride,
+            (sixteenBit ? adjust_camera_raw_optics_16 : adjust_camera_raw_optics)(
+                                     pixels, width, height, stride,
                                      optics.removeChromaticAberration ? 1 : 0,
                                      optics.enableLensProfile ? 1 : 0,
                                      optics.profileDistortion, optics.profileVignetting,
                                      optics.distortionK(profileStrength: profileStrength),
                                      optics.purpleAmount, optics.purpleHueLow, optics.purpleHueHigh,
                                      optics.greenAmount, optics.greenHueLow, optics.greenHueHigh,
-                                     optics.vignetteAmount, optics.vignetteMidpoint, scale)
+                                     optics.vignetteAmount, optics.vignetteMidpoint, scale,
+                                     CameraRawTables.exposureTables, Int32(CameraRawTables.size))
         }
         if detail.adjusts {
-            adjust_camera_raw_detail(pixels, width, height, stride,
+            _ = MetalNonlocalMeans.installed
+            (sixteenBit ? adjust_camera_raw_detail_16 : adjust_camera_raw_detail)(
+                                     pixels, width, height, stride,
                                      detail.sharpenAmount, detail.sharpenRadius, detail.sharpenDetail, detail.sharpenMasking,
                                      detail.noiseLuminance, detail.noiseLuminanceDetail, detail.noiseLuminanceContrast,
                                      detail.noiseColor, detail.noiseColorDetail, detail.noiseColorSmoothness, scale)

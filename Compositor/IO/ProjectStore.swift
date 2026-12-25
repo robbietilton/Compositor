@@ -7,15 +7,21 @@ extension UTType {
     static let compositorProject = UTType(exportedAs: "com.compositor.project", conformingTo: .package)
     nonisolated static let photoshopImage = UTType(importedAs: "com.adobe.photoshop-image")
     nonisolated static let photoshopLargeImage = UTType(importedAs: "com.adobe.photoshop-large-image")
-    static let importableImages: [UTType] = [.jpeg, .png, .heic, .tiff, .photoshopImage, .photoshopLargeImage, .rawImage, .svg]
+    static let importableImages: [UTType] = [.jpeg, .png, .gif, .heic, .heif, .tiff, .webP, .openEXR, .radianceHDR, .photoshopImage,
+                                             .photoshopLargeImage, .rawImage, .svg, .pdf]
+    /// OpenEXR, the format renders (Blender's among them) keep light brighter than white in.
+    static let openEXR = UTType("com.ilm.openexr-image") ?? .image
+    /// Radiance HDR (.hdr), the usual format for HDRI panoramas.
+    static let radianceHDR = UTType("public.radiance") ?? .image
 }
 
 nonisolated struct ProjectManifest: Codable, Sendable {
     /// The format version new saves write.
-    static let current = 11
-    /// Every version `load` accepts. The package-header check, the manifest check and the error
-    /// message all read this, so they cannot drift apart when `current` is bumped.
-    static let supported = 1...ProjectManifest.current
+    static let current = 25
+    /// Every version `load` accepts: each one a release has written (1 through `current`), and 27 from the
+    /// GIF branch's own builds. Leaving out 15 and 16 once locked out projects saved by 1.5.4 and 1.5.5.
+    /// The package-header and manifest checks both read this, so they can't drift apart when `current` is bumped.
+    static let supported = Set(1...current).union([27])
 
     var format = "com.compositor.project"
     var version = ProjectManifest.current
@@ -53,12 +59,86 @@ nonisolated struct ProjectLayerRecord: Codable, Sendable {
     /// The stroke and drop shadow drawn around the layer.
     var effects: LayerEffects? = nil
     var text: LayerTextStyle? = nil
+    /// The embedded animation and masks scoped to individual frames. Missing before version 27.
+    var gif: ProjectGIFRecord? = nil
+    var movie: MovieLink? = nil
+}
+
+nonisolated struct ProjectGIFRecord: Codable, Sendable {
+    let sourceFile: String
+    let selectedFrameIndex: Int
+    var geometry: GIFFrameGeometry? = nil
+    var framePixels: [ProjectGIFPixelsRecord] = []
+    var deletedFrameIndices: [Int] = []
+    var frameOrder: [GIFFrameReference]? = nil
+    var timing: ProjectGIFTimingRecord? = nil
+
+    init(sourceFile: String, selectedFrameIndex: Int, geometry: GIFFrameGeometry? = nil,
+         framePixels: [ProjectGIFPixelsRecord] = [],
+         deletedFrameIndices: [Int] = [], frameOrder: [GIFFrameReference]? = nil, timing: ProjectGIFTimingRecord? = nil) {
+        self.sourceFile = sourceFile
+        self.selectedFrameIndex = selectedFrameIndex
+        self.geometry = geometry
+        self.framePixels = framePixels
+        self.deletedFrameIndices = deletedFrameIndices
+        self.frameOrder = frameOrder
+        self.timing = timing
+    }
+
+    private enum CodingKeys: String, CodingKey { case sourceFile, selectedFrameIndex, geometry, framePixels, deletedFrameIndices, frameOrder, timing }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        sourceFile = try values.decode(String.self, forKey: .sourceFile)
+        selectedFrameIndex = try values.decode(Int.self, forKey: .selectedFrameIndex)
+        geometry = try values.decodeIfPresent(GIFFrameGeometry.self, forKey: .geometry)
+        framePixels = try values.decodeIfPresent([ProjectGIFPixelsRecord].self, forKey: .framePixels) ?? []
+        deletedFrameIndices = try values.decodeIfPresent([Int].self, forKey: .deletedFrameIndices) ?? []
+        frameOrder = try values.decodeIfPresent([GIFFrameReference].self, forKey: .frameOrder)
+        timing = try values.decodeIfPresent(ProjectGIFTimingRecord.self, forKey: .timing)
+    }
+}
+
+nonisolated struct ProjectGIFTimingRecord: Codable, Sendable {
+    var mode: GIFDelayMode
+    var uniformDelay: TimeInterval
+    var frameDelays: [ProjectGIFDelayRecord]
+
+    init(_ timing: GIFFrameTiming) {
+        mode = timing.mode
+        uniformDelay = timing.uniformDelay
+        frameDelays = timing.frameDelays.keys.sorted().map { ProjectGIFDelayRecord(index: $0, duration: timing.frameDelays[$0]!) }
+    }
+
+    var frameTiming: GIFFrameTiming {
+        var timing = GIFFrameTiming(mode: mode, uniformDelay: uniformDelay)
+        for record in frameDelays { timing.frameDelays[record.index] = record.duration }
+        return timing
+    }
+
+    var isValid: Bool {
+        frameDelays.count <= GIFTimelineLimits.maxFrames && frameTiming.isValid
+            && Set(frameDelays.map(\.index)).count == frameDelays.count
+            && frameDelays.allSatisfy { (0..<GIFTimelineLimits.frameIdentityLimit).contains($0.index) }
+    }
+}
+
+nonisolated struct ProjectGIFDelayRecord: Codable, Sendable {
+    let index: Int
+    let duration: TimeInterval
+}
+
+nonisolated struct ProjectGIFPixelsRecord: Codable, Sendable {
+    let index: Int
+    let imageFile: String
 }
 
 nonisolated struct ProjectSnapshot: @unchecked Sendable {
+    // Snapshot dictionaries are value copies; their CGImages and GIF sources are immutable across actors.
     let manifest: ProjectManifest
     let images: [UUID: ImportedImage]
     var masks: [UUID: ImportedImage] = [:]
+    var animations: [UUID: GIFAnimation] = [:]
 }
 
 nonisolated enum ProjectError: LocalizedError {
@@ -66,7 +146,7 @@ nonisolated enum ProjectError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalid: "This is not a valid Compositor project, or its metadata is damaged."
-        case .version(let version): "This project uses format version \(version). This app supports versions \(ProjectManifest.supported.lowerBound)–\(ProjectManifest.supported.upperBound)."
+        case .version(let version): "This project uses format version \(version). This app supports versions 1–\(ProjectManifest.current) and 27."
         case .missingImage: "An image inside the project is missing or damaged. The current document has not been replaced."
         case .tooLarge: "This project exceeds the supported canvas, layer, file-size, or \(DocumentLimits.documentBudgetMegapixels)-megapixel document limit."
         case .encode: "An image could not be saved. The previous project has not been replaced."
@@ -83,8 +163,12 @@ actor ProjectStore {
 
     func save(_ snapshot: ProjectSnapshot, to url: URL, quickLook: QuickLookImages? = nil) throws {
         try validate(snapshot.manifest)
+        let animatedIDs = Set(snapshot.manifest.layers.filter { $0.gif != nil }.map(\.id))
+        guard Set(snapshot.animations.keys) == animatedIDs else { throw ProjectError.invalid }
         var images: [String: FileWrapper] = [:]
         var pixels = 0, maskPixels = 0
+        var gifBytes = 0, thumbnailPixels = 0
+        var layerFiles: [LayerFile] = []
         for layer in snapshot.manifest.layers {
           for isMask in [false, true] {
             guard let filename = isMask ? layer.maskFile : layer.imageFile else { continue }
@@ -93,18 +177,23 @@ actor ProjectStore {
                 guard LayerMask.isValid(asset.image) else { throw ProjectError.invalid }
                 try checkSize(width: asset.image.width, height: asset.image.height, used: &maskPixels)
             } else { try checkSize(width: asset.image.width, height: asset.image.height, used: &pixels) }
-            let data = try autoreleasepool {
-                let data = NSMutableData()
-                guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
-                    throw ProjectError.encode
-                }
-                CGImageDestinationAddImage(destination, asset.image, nil)
-                guard CGImageDestinationFinalize(destination) else { throw ProjectError.encode }
-                return data as Data
-            }
-            images[filename] = FileWrapper(regularFileWithContents: data)
+            if layer.gif != nil, !isMask, asset.deep != nil { throw ProjectError.invalid }
+            layerFiles.append(LayerFile(name: filename, asset: asset, isMask: isMask))
           }
+            guard let gif = layer.gif else { continue }
+            guard let animation = snapshot.animations[layer.id], let image = snapshot.images[layer.id]?.image else {
+                throw ProjectError.missingImage
+            }
+            try validateAnimation(animation, record: gif, image: image)
+            try checkGIFBudget(animation.source, bytes: &gifBytes, thumbnails: &thumbnailPixels)
+            images[gif.sourceFile] = FileWrapper(regularFileWithContents: animation.source.data)
+            for record in gif.framePixels {
+                guard let asset = animation.framePixels[record.index] else { throw ProjectError.missingImage }
+                try checkSize(width: asset.image.width, height: asset.image.height, used: &pixels)
+                images[record.imageFile] = FileWrapper(regularFileWithContents: try pngData(asset.image))
+            }
         }
+        for (name, data) in try encode(layerFiles) { images[name] = FileWrapper(regularFileWithContents: data) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let metadata = try encoder.encode(snapshot.manifest)
@@ -130,6 +219,78 @@ actor ProjectStore {
             } catch { writeError = error }
         }
         if let error = coordinationError ?? writeError as NSError? { throw error }
+    }
+
+    /// A layer's image or mask to be saved.
+    private struct LayerFile {
+        let name: String
+        let asset: ImportedImage
+        let isMask: Bool
+        var pixels: Int { asset.image.width * asset.image.height }
+    }
+
+    /// A layer's file as last saved, and the pixels it was made from. They're held weakly, so this keeps no layer's
+    /// pixels alive; and as an image never changes, the same one means the same file.
+    private struct SavedFile {
+        weak var image: CGImage?
+        weak var deep: CGImage?
+        weak var raster: RasterSnapshot?
+        let isDeep: Bool, isRaster: Bool
+        let data: Data
+
+        init(_ asset: ImportedImage, data: Data) {
+            image = asset.image
+            deep = asset.deep
+            raster = asset.raster
+            isDeep = asset.deep != nil
+            isRaster = asset.raster != nil
+            self.data = data
+        }
+        func matches(_ asset: ImportedImage) -> Bool {
+            image === asset.image && deep === asset.deep && raster === asset.raster
+                && isDeep == (asset.deep != nil) && isRaster == (asset.raster != nil)
+        }
+    }
+    /// Most saves follow a change to a layer or two: the others' files go out again as they were, not compressed anew.
+    private var savedFiles: [String: SavedFile] = [:]
+    /// The most those files may take up: 256 MB on a Mac with 16 GB.
+    private static let savedFilesLimit = Int(ProcessInfo.processInfo.physicalMemory / 64)
+
+    /// The files' contents by name, the layers changed since they were last saved compressed several at once.
+    private func encode(_ files: [LayerFile]) throws -> [String: Data] {
+        var result: [String: Data] = [:]
+        var changed: [LayerFile] = []
+        for file in files {
+            if let saved = savedFiles[file.name], saved.matches(file.asset) { result[file.name] = saved.data }
+            else { changed.append(file) }
+        }
+        let made = try ParallelWork.map(changed, pixels: changed.map(\.pixels).max() ?? 0) { file in
+            let data = NSMutableData()
+            // An HDR layer saves as OpenEXR, which keeps light brighter than white (`ImportedImage.file(for:)`).
+            let type = !file.isMask && file.name.hasSuffix(".exr") ? UTType.openEXR : .png
+            guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+                throw ProjectError.encode
+            }
+            // A 16-bit or HDR layer saves its full pixels; `image` is only their dithered copy.
+            let image = file.isMask ? file.asset.image : try DeepLayer.flattened(file.asset) ?? file.asset.image
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw ProjectError.encode }
+            guard data.length <= 512 * 1024 * 1024 else { throw ProjectError.tooLarge }
+            return data as Data
+        }
+        for (file, data) in zip(changed, made) { result[file.name] = data }
+        // This project's files first; then others', while there's room and their pixels are still in use.
+        var kept: [String: SavedFile] = [:]
+        var bytes = 0
+        func keep(_ name: String, _ file: SavedFile) {
+            guard kept[name] == nil, bytes + file.data.count <= Self.savedFilesLimit else { return }
+            kept[name] = file
+            bytes += file.data.count
+        }
+        for file in files { if let data = result[file.name] { keep(file.name, SavedFile(file.asset, data: data)) } }
+        for (name, file) in savedFiles where file.image != nil { keep(name, file) }
+        savedFiles = kept
+        return result
     }
 
     func load(from url: URL) throws -> ProjectSnapshot {
@@ -159,40 +320,108 @@ actor ProjectStore {
         try validate(manifest)
         var images: [UUID: ImportedImage] = [:]
         var masks: [UUID: ImportedImage] = [:]
+        var animations: [UUID: GIFAnimation] = [:]
         var pixels = 0, maskPixels = 0
+        var gifBytes = 0, thumbnailPixels = 0
+        var layerFiles: [StoredFile] = []
         for layer in manifest.layers {
           for isMask in [false, true] {
             guard let filename = isMask ? layer.maskFile : layer.imageFile else { continue }
             let file = url.appendingPathComponent("images").appendingPathComponent(filename)
             try checkFile(file, inside: url, maximumBytes: 512 * 1024 * 1024)
-            let asset = try autoreleasepool {
-                // Decoded from the file's bytes in memory, not from the file: an image made from a file source stays tied
-                // to it, and the next save replaces that file (ImageIO: "mmapped file changed"), so an image kept for undo
-                // could later read someone else's pixels.
-                let bytes = try Data(contentsOf: file)
-                guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-                      CGImageSourceGetType(source) as String? == UTType.png.identifier,
-                      CGImageSourceGetCount(source) == 1,
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      (properties[kCGImagePropertyDepth] as? Int ?? 8) <= 8 else { throw ProjectError.missingImage }
-                if isMask { try checkSize(width: width, height: height, used: &maskPixels) }
-                else { try checkSize(width: width, height: height, used: &pixels) }
-                guard let image = CGImageSourceCreateImageAtIndex(source, 0,
-                    [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
-                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 96,
-                        kCGImageSourceShouldCacheImmediately: true
-                      ] as CFDictionary) else { throw ProjectError.missingImage }
-                if isMask, !LayerMask.isValid(image) { throw ProjectError.invalid }
-                return ImportedImage(image: image, thumbnail: thumbnail, name: layer.name)
+            // Only what the file says of itself, to add up the sizes before any pixels are decoded.
+            let exr = !isMask && filename.hasSuffix(".exr")
+            guard !exr || manifest.version >= 13, let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let (width, height, _) = Self.header(of: source, isMask: isMask, isEXR: exr, version: manifest.version) else {
+                throw ProjectError.missingImage
             }
-            if isMask { masks[layer.id] = asset } else { images[layer.id] = asset }
+            if isMask { try checkSize(width: width, height: height, used: &maskPixels) }
+            else { try checkSize(width: width, height: height, used: &pixels) }
+            layerFiles.append(StoredFile(layer: layer.id, name: layer.name, url: file, width: width, height: height, isMask: isMask, isEXR: exr))
           }
         }
-        return ProjectSnapshot(manifest: manifest, images: images, masks: masks)
+        let version = manifest.version
+        let assets = try ParallelWork.map(layerFiles, pixels: layerFiles.map { $0.width * $0.height }.max() ?? 0) {
+            try Self.read($0, version: version)
+        }
+        for (file, asset) in zip(layerFiles, assets) {
+            if file.isMask { masks[file.layer] = asset } else { images[file.layer] = asset }
+        }
+        for layer in manifest.layers {
+            guard let gif = layer.gif else { continue }
+            if images[layer.id]?.deep != nil { throw ProjectError.invalid }
+            let file = url.appendingPathComponent("images").appendingPathComponent(gif.sourceFile)
+            let byteCount = try checkFile(file, inside: url, maximumBytes: GIFSource.byteLimit)
+            guard byteCount <= GIFSource.totalByteLimit - gifBytes else { throw ProjectError.tooLarge }
+            let source: GIFSource
+            do { source = try GIFDecoder.source(Data(contentsOf: file), name: layer.name) }
+            catch ImageImportError.tooLarge { throw ProjectError.tooLarge }
+            catch ImageImportError.tooManyFrames { throw ProjectError.tooLarge }
+            catch { throw ProjectError.missingImage }
+            var animation = GIFAnimation(source: source, selectedFrameIndex: gif.selectedFrameIndex, geometry: gif.geometry)
+            animation.deletedFrameIndices = Set(gif.deletedFrameIndices)
+            animation.frameOrder = gif.frameOrder
+            animation.timing = gif.timing?.frameTiming ?? GIFFrameTiming()
+            guard let image = images[layer.id]?.image else { throw ProjectError.missingImage }
+            for record in gif.framePixels {
+                let pixelsFile = url.appendingPathComponent("images").appendingPathComponent(record.imageFile)
+                try checkFile(pixelsFile, inside: url, maximumBytes: 512 * 1024 * 1024)
+                animation.framePixels[record.index] = try readPNG(pixelsFile, name: layer.name, isMask: false, used: &pixels)
+            }
+            try validateAnimation(animation, record: gif, image: image)
+            try checkGIFBudget(source, bytes: &gifBytes, thumbnails: &thumbnailPixels)
+            animations[layer.id] = animation
+        }
+        return ProjectSnapshot(manifest: manifest, images: images, masks: masks, animations: animations)
+    }
+
+    /// A layer's image or mask in a package being opened.
+    private struct StoredFile {
+        let layer: UUID
+        let name: String
+        let url: URL
+        let width: Int, height: Int
+        let isMask: Bool, isEXR: Bool
+    }
+
+    /// The size and bits a channel of a layer's file, nil when it isn't one this format version holds.
+    private static func header(of source: CGImageSource, isMask: Bool, isEXR: Bool, version: Int) -> (width: Int, height: Int, depth: Int)? {
+        guard CGImageSourceGetType(source) as String? == (isEXR ? UTType.openEXR : .png).identifier,
+              CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              // 16-bit layer images from version 12; masks stay 8-bit.
+              case let depth = properties[kCGImagePropertyDepth] as? Int ?? 8,
+              isEXR || depth <= 8 || (depth == 16 && !isMask && version >= 12) else { return nil }
+        return (width, height, depth)
+    }
+
+    private static func read(_ file: StoredFile, version: Int) throws -> ImportedImage {
+        // Decoded from the file's bytes in memory, not from the file: an image made from a file source stays tied
+        // to it, and the next save replaces that file (ImageIO: "mmapped file changed"), so an image kept for undo
+        // could later read someone else's pixels.
+        let bytes = try Data(contentsOf: file.url)
+        // Its size is still the one that was counted, should something have replaced the file since.
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let (width, height, depth) = header(of: source, isMask: file.isMask, isEXR: file.isEXR, version: version),
+              width == file.width, height == file.height,
+              let image = CGImageSourceCreateImageAtIndex(source, 0,
+                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 96,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { throw ProjectError.missingImage }
+        if file.isMask, !LayerMask.isValid(image) { throw ProjectError.invalid }
+        if file.isEXR { return try DeepLayer.wideAsset(image, name: file.name) }
+        if depth == 16 { return try DeepLayer.asset(image, name: file.name) }
+        if file.isMask { return ImportedImage(image: image, thumbnail: thumbnail, name: file.name) }
+        // A PNG decodes with straight alpha, or none; the brush and the canvas work in premultiplied pixels, and
+        // converting each tile a stroke touched made painting on an opened project's layers chug. Converted
+        // once here, into the layout an imported image or a new layer has.
+        guard let standard = try BrushRaster.copy(image).makeImage() else { throw ProjectError.missingImage }
+        return ImportedImage(image: standard, thumbnail: thumbnail, name: file.name)
     }
 
     private func validate(_ manifest: ProjectManifest) throws {
@@ -205,6 +434,65 @@ actor ProjectStore {
         guard (1...DocumentLimits.maxSide).contains(manifest.width), (1...DocumentLimits.maxSide).contains(manifest.height),
               manifest.layers.count <= 10_000 else { throw ProjectError.tooLarge }
         for layer in manifest.layers {
+            if let movie = layer.movie {
+                guard manifest.version >= 23, layer.imageFile != nil, layer.isGroup != true, layer.gif == nil,
+                      movie.duration.isFinite, movie.duration > 0, (0...movie.duration).contains(movie.seconds) else { throw ProjectError.invalid }
+            }
+            if layer.shape?.smoothing == true {
+                guard manifest.version >= 14 else { throw ProjectError.invalid }
+            }
+            if layer.effects?.fill != nil {
+                guard manifest.version >= 24 else { throw ProjectError.invalid }
+            }
+            if let gif = layer.gif {
+                let identityLimit = manifest.version >= 17 ? GIFTimelineLimits.frameIdentityLimit : GIFTimelineLimits.maxFrames
+                guard manifest.version >= 17, layer.imageFile != nil, layer.isGroup != true,
+                      layer.adjustment == nil, layer.text == nil, layer.shape == nil,
+                      gif.sourceFile == "\(layer.id.uuidString).gif",
+                      (0..<identityLimit).contains(gif.selectedFrameIndex),
+                      gif.geometry.map(\.isValid) ?? true else { throw ProjectError.invalid }
+                var indices = Set<Int>()
+                guard gif.deletedFrameIndices.isEmpty || manifest.version >= 17,
+                      gif.deletedFrameIndices.count <= GIFTimelineLimits.maxFrames else { throw ProjectError.invalid }
+                for index in gif.deletedFrameIndices {
+                    guard (0..<GIFTimelineLimits.maxFrames).contains(index), indices.insert(index).inserted else {
+                        throw ProjectError.invalid
+                    }
+                }
+                indices.removeAll()
+                if let order = gif.frameOrder {
+                    guard manifest.version >= 17, !order.isEmpty, order.count <= GIFTimelineLimits.maxFrames else {
+                        throw ProjectError.invalid
+                    }
+                    for frame in order {
+                        guard (0..<identityLimit).contains(frame.index), indices.insert(frame.index).inserted,
+                              (0..<GIFTimelineLimits.maxFrames).contains(frame.sourceIndex) else { throw ProjectError.invalid }
+                    }
+                    indices.removeAll()
+                }
+                if let timing = gif.timing {
+                    guard manifest.version >= 17, timing.isValid else { throw ProjectError.invalid }
+                }
+                guard gif.framePixels.count <= GIFTimelineLimits.maxFrames else { throw ProjectError.invalid }
+                indices.removeAll()
+                for pixels in gif.framePixels {
+                    guard (0..<identityLimit).contains(pixels.index), indices.insert(pixels.index).inserted,
+                          pixels.imageFile == "\(layer.id.uuidString).frame-\(pixels.index).png" else { throw ProjectError.invalid }
+                }
+            }
+            // A line's dashes and caps arrived in version 15, and only lines have them.
+            if let shape = layer.shape, shape.lineStyle != nil || shape.lineCap != nil {
+                guard manifest.version >= 15, shape.kind == .line else { throw ProjectError.invalid }
+            }
+            // A rectangle or ellipse's inside stroke arrived in version 22, and only those shapes have one.
+            if let shape = layer.shape,
+               shape.strokeWidth != nil || shape.strokeRed != nil || shape.strokeGreen != nil || shape.strokeBlue != nil {
+                guard manifest.version >= 22, shape.kind == .rectangle || shape.kind == .ellipse,
+                      let width = shape.strokeWidth, width.isFinite, width > 0, width <= 5000,
+                      let red = shape.strokeRed, let green = shape.strokeGreen, let blue = shape.strokeBlue,
+                      red.isFinite, green.isFinite, blue.isFinite,
+                      (0...1).contains(red), (0...1).contains(green), (0...1).contains(blue) else { throw ProjectError.invalid }
+            }
             if let text = layer.text {
                 // Per-letter colors arrived in version 10, per-letter faces in version 11.
                 guard text.isValid,
@@ -216,6 +504,27 @@ actor ProjectStore {
                 guard manifest.version >= 7, layer.isGroup != true, layer.imageFile == nil, adjustment.isValid else { throw ProjectError.invalid }
                 if adjustment.kind == .gaussianBlur || adjustment.kind == .motionBlur || adjustment.kind == .addNoise {
                     guard manifest.version >= 9 else { throw ProjectError.invalid }
+                }
+                // Progressive Blur, Bloom / Glow and RGB Split layers arrived in version 16.
+                if [.progressiveBlur, .bloomGlow, .rgbSplit].contains(adjustment.kind) || adjustment.filterLayerSettings != nil {
+                    guard manifest.version >= 16 else { throw ProjectError.invalid }
+                }
+                // Vignette, Lens Effects and Tonal Contrast layers arrived in version 18.
+                let filterLayer = adjustment.filterLayerSettings
+                if [.vignette, .lensEffects, .tonalContrast].contains(adjustment.kind)
+                    || filterLayer?.vignette != nil || filterLayer?.tonal != nil || filterLayer?.lens != nil {
+                    guard manifest.version >= 18 else { throw ProjectError.invalid }
+                }
+                // Sharpen layers arrived in version 19.
+                if adjustment.kind == .sharpen || filterLayer?.sharpen != nil {
+                    guard manifest.version >= 19 else { throw ProjectError.invalid }
+                }
+                // Reduce Noise layers arrived in version 21.
+                if adjustment.kind == .reduceNoise || filterLayer?.reduceNoise != nil {
+                    guard manifest.version >= 21 else { throw ProjectError.invalid }
+                }
+                if filterLayer?.bloomThreshold != nil {
+                    guard manifest.version >= 25 else { throw ProjectError.invalid }
                 }
             }
             // Layer masks arrived in version 4, folder masks in version 6.
@@ -240,7 +549,8 @@ actor ProjectStore {
             guard ids.insert(layer.id).inserted, layer.transform.isValid,
                   !layer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   layer.name.utf8.count <= 16_384,
-                  layer.imageFile == nil || layer.imageFile == "\(layer.id.uuidString).png" else { throw ProjectError.invalid }
+                  layer.imageFile == nil || layer.imageFile == "\(layer.id.uuidString).png"
+                    || (manifest.version >= 13 && layer.imageFile == "\(layer.id.uuidString).exr") else { throw ProjectError.invalid }
         }
         if let id = manifest.activeLayerID, !ids.contains(id) { throw ProjectError.invalid }
         try validateGuides(manifest)
@@ -268,11 +578,99 @@ actor ProjectStore {
         used += width * height
     }
 
-    private func checkFile(_ file: URL, inside package: URL, maximumBytes: Int) throws {
+    private func validateAnimation(_ animation: GIFAnimation, record: ProjectGIFRecord, image: CGImage) throws {
+        let source = animation.source
+        guard animation.selectedFrameIndex == record.selectedFrameIndex, animation.geometry == record.geometry,
+              animation.deletedFrameIndices == Set(record.deletedFrameIndices),
+              animation.frameOrder == record.frameOrder, animation.hasValidFrameOrder,
+              animation.timing == (record.timing?.frameTiming ?? GIFFrameTiming()),
+              animation.timing.isValid(for: Set(animation.frameReferences.map(\.index))),
+              !source.frames.isEmpty, source.frames.count <= GIFTimelineLimits.maxFrames,
+              record.deletedFrameIndices.allSatisfy({ source.frames.indices.contains($0) }),
+              animation.containsFrame(record.selectedFrameIndex),
+              Set(animation.framePixels.keys) == Set(record.framePixels.map(\.index)),
+              animation.framePixels.allSatisfy({ index, asset in
+                  animation.containsFrame(index) && asset.deep == nil && asset.image.bitsPerComponent <= 8
+                      && asset.image.width == (record.geometry?.width ?? source.width)
+                      && asset.image.height == (record.geometry?.height ?? source.height)
+              }),
+              (1...DocumentLimits.maxSide).contains(source.width), (1...DocumentLimits.maxSide).contains(source.height),
+              image.width == (record.geometry?.width ?? source.width),
+              image.height == (record.geometry?.height ?? source.height) else { throw ProjectError.invalid }
+        guard source.data.count <= GIFSource.byteLimit else { throw ProjectError.tooLarge }
+        guard let encoded = CGImageSourceCreateWithData(source.data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetType(encoded) as String? == UTType.gif.identifier,
+              CGImageSourceGetCount(encoded) == source.frames.count else { throw ProjectError.missingImage }
+        for (index, frame) in source.frames.enumerated() {
+            guard frame.index == index, frame.duration.isFinite, frame.duration >= GIFTimelineLimits.minimumFrameDuration,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(encoded, index, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width == source.width, height == source.height else { throw ProjectError.invalid }
+            var pixels = 0
+            try checkSize(width: width, height: height, used: &pixels)
+            guard width * height <= DocumentLimits.maxSurfacePixels else { throw ProjectError.tooLarge }
+        }
+    }
+
+    private func checkGIFBudget(_ source: GIFSource, bytes: inout Int, thumbnails: inout Int) throws {
+        guard source.data.count <= GIFSource.totalByteLimit - bytes else { throw ProjectError.tooLarge }
+        bytes += source.data.count
+        for frame in source.frames {
+            let width = frame.thumbnail.width, height = frame.thumbnail.height
+            guard (1...GIFTimelineLimits.thumbnailSide).contains(width), (1...GIFTimelineLimits.thumbnailSide).contains(height),
+                  width * height <= GIFSource.totalThumbnailPixelBudget - thumbnails else { throw ProjectError.tooLarge }
+            thumbnails += width * height
+        }
+    }
+
+    private func pngData(_ image: CGImage) throws -> Data {
+        try autoreleasepool {
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+                throw ProjectError.encode
+            }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw ProjectError.encode }
+            guard data.length <= 512 * 1024 * 1024 else { throw ProjectError.tooLarge }
+            return data as Data
+        }
+    }
+
+    private func readPNG(_ file: URL, name: String, isMask: Bool, used: inout Int) throws -> ImportedImage {
+        try autoreleasepool {
+            // The bytes own the pixels independently of the file, which an atomic save may replace while undo keeps them.
+            let bytes = try Data(contentsOf: file)
+            guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  CGImageSourceGetType(source) as String? == UTType.png.identifier,
+                  CGImageSourceGetCount(source) == 1,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  (properties[kCGImagePropertyDepth] as? Int ?? 8) <= 8 else { throw ProjectError.missingImage }
+            try checkSize(width: width, height: height, used: &used)
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0,
+                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 96,
+                    kCGImageSourceShouldCacheImmediately: true
+                  ] as CFDictionary) else { throw ProjectError.missingImage }
+            if isMask, !LayerMask.isValid(image) { throw ProjectError.invalid }
+            if isMask { return ImportedImage(image: image, thumbnail: thumbnail, name: name) }
+            // Premultiplied, as a layer's image is (`load`).
+            guard let standard = try BrushRaster.copy(image).makeImage() else { throw ProjectError.missingImage }
+            return ImportedImage(image: standard, thumbnail: thumbnail, name: name)
+        }
+    }
+
+    @discardableResult
+    private func checkFile(_ file: URL, inside package: URL, maximumBytes: Int) throws -> Int {
         let root = package.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         guard file.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root) else { throw ProjectError.invalid }
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let size = values.fileSize, size <= maximumBytes else { throw ProjectError.tooLarge }
+        return size
     }
 }

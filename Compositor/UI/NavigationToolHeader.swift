@@ -13,8 +13,7 @@ struct NavigationToolHeader: View {
             if session.tool == .zoom {
                 TextField("Zoom", text: $zoomText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
-                    .multilineTextAlignment(.trailing)
+                    .frame(width: ToolHeaderStyle.fiveDigits)
                     .focused($editingZoom)
                     .onSubmit { releaseFocus() }
                     .onExitCommand { releaseFocus() }
@@ -24,7 +23,7 @@ struct NavigationToolHeader: View {
                                 change: { step($0) })
                     .accessibilityLabel("Zoom percentage")
                     .help("Zoom percentage (0.1–3200%). Press Return to apply.")
-                    .disabled(session.document == nil || session.showsBusy)
+                    .disabled(!session.hasDocument || session.showsBusy)
                     .unitSuffix("%", scrubValue: Binding<Double>(
                         get: { Double(session.viewport.zoom * 100) }, set: { step($0) }),
                         sensitivity: 1, range: 0.1...3200)

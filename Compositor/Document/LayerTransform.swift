@@ -121,6 +121,22 @@ struct TransformEdit {
     /// Opened by the Move bar's fields, for a value being typed or dragged: applied, one undo step, once they're done
     /// with it — the drag let go, or the field left.
     var fromFields = false
+    var mesh: WarpMesh? = nil
+}
+
+/// The parts of a transform in progress that stay the same from one step of a drag to the next.
+struct TransformPhase: Equatable {
+    let isActive: Bool
+    /// Waits for Apply or Cancel.
+    let isPersistent: Bool
+    /// Has corners moved freely (see `TransformEdit.corners`).
+    let isDistorted: Bool
+
+    init(_ edit: TransformEdit?) {
+        isActive = edit != nil
+        isPersistent = edit?.persistent == true
+        isDistorted = edit?.corners != nil
+    }
 }
 
 struct TransformDrag {
@@ -130,6 +146,7 @@ struct TransformDrag {
     let mode: Mode
     /// The distortion's corners when the drag began; nil for an ordinary transform.
     var originalCorners: [CGPoint]? = nil
+    var meshDrag: (mesh: WarpMesh, target: WarpMesh.DragTarget)? = nil
 
     /// Corners after dragging to `point`: a corner handle moves its corner, an edge handle both of
     /// that edge's corners, and the body the whole shape. Nil when the drag isn't distorting.

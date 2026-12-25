@@ -1,4 +1,6 @@
 #include "HealPixels.h"
+#include "PatchPixels.h"
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,9 +51,28 @@ static double heal_score(const uint8_t *rgba, size_t stride, const uint8_t *role
     return n ? sum / n : INFINITY;
 }
 
-// Solves for smooth values over HOLE pixels, fixed to the RING values around them. A coarser
-// copy is solved first and used as the starting point, so large spots settle in few passes.
-static void heal_solve(float *value, const uint8_t *role, long w, long h, int depth) {
+static void relax_tile(float *value, const uint8_t *role, long w, long h, long x0, long x1, long y0, long y1) {
+    const float omega = 1.8f;
+    for (long y = y0; y < y1; ++y) for (long x = x0; x < x1; ++x) {
+        long p = y * w + x;
+        if (role[p] != HOLE) continue;
+        float sum[4] = {0, 0, 0, 0};
+        int n = 0;
+        long neighbors[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+        for (int k = 0; k < 4; ++k) {
+            long nx = neighbors[k][0], ny = neighbors[k][1];
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            long q = ny * w + nx;
+            if (role[q] == OUTSIDE) continue;
+            for (int c = 0; c < 4; ++c) sum[c] += value[q * 4 + c];
+            ++n;
+        }
+        if (!n) continue;
+        for (int c = 0; c < 4; ++c) value[p * 4 + c] += omega * (sum[c] / n - value[p * 4 + c]);
+    }
+}
+
+void heal_membrane(float *value, const uint8_t *role, long w, long h, int depth) {
     int iterations = 300;
     if (w > 32 && h > 32 && depth < 16) {
         long cw = (w + 1) / 2, ch = (h + 1) / 2;
@@ -76,7 +97,7 @@ static void heal_solve(float *value, const uint8_t *role, long w, long h, int de
                     else if (hole) { coarseRole[q] = HOLE; for (int c = 0; c < 4; ++c) coarse[q * 4 + c] = holeSum[c] / hole; }
                 }
             }
-            heal_solve(coarse, coarseRole, cw, ch, depth + 1);
+            heal_membrane(coarse, coarseRole, cw, ch, depth + 1);
             for (long y = 0; y < h; ++y) {
                 for (long x = 0; x < w; ++x) {
                     long p = y * w + x, q = (y / 2) * cw + x / 2;
@@ -88,27 +109,32 @@ static void heal_solve(float *value, const uint8_t *role, long w, long h, int de
         free(coarse);
         free(coarseRole);
     }
-    const float omega = 1.8f;
-    for (int it = 0; it < iterations; ++it) {
-        for (long y = 0; y < h; ++y) {
-            for (long x = 0; x < w; ++x) {
-                long p = y * w + x;
-                if (role[p] != HOLE) continue;
-                float sum[4] = {0, 0, 0, 0};
-                int n = 0;
-                long neighbors[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
-                for (int k = 0; k < 4; ++k) {
-                    long nx = neighbors[k][0], ny = neighbors[k][1];
-                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-                    long q = ny * w + nx;
-                    if (role[q] == OUTSIDE) continue;
-                    for (int c = 0; c < 4; ++c) sum[c] += value[q * 4 + c];
-                    ++n;
-                }
-                if (!n) continue;
-                for (int c = 0; c < 4; ++c) value[p * 4 + c] += omega * (sum[c] / n - value[p * 4 + c]);
-            }
-        }
+    long x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (long y = 0; y < h; ++y) for (long x = 0; x < w; ++x) {
+        if (role[y * w + x] != HOLE) continue;
+        if (x < x0) x0 = x;
+        if (x >= x1) x1 = x + 1;
+        if (y < y0) y0 = y;
+        if (y >= y1) y1 = y + 1;
+    }
+    if (x0 >= x1) return;
+    enum { tile = 64 };
+    long cols = (x1 - x0 + tile - 1) / tile, rows = (y1 - y0 + tile - 1) / tile;
+    if (cols * rows < 10) {
+        for (int i = 0; i < iterations; ++i) relax_tile(value, role, w, h, x0, x1, y0, y1);
+        return;
+    }
+    // A sweep reads fresh values above and left, previous values below and right.
+    // Tile (x, y) in sweep i therefore runs on diagonal x + y + 2*i: all four
+    // dependencies finished on the preceding diagonal, with no change in arithmetic.
+    for (long wave = 0; wave <= cols + rows - 2 + 2 * (iterations - 1); ++wave) {
+        dispatch_apply((size_t)(rows * cols), DISPATCH_APPLY_AUTO, ^(size_t index) {
+            long tx = (long)index % cols, ty = (long)index / cols;
+            long twice = wave - tx - ty;
+            if (twice < 0 || twice >= 2 * iterations || twice % 2) return;
+            long x = x0 + tx * tile, y = y0 + ty * tile;
+            relax_tile(value, role, w, h, x, x + tile < x1 ? x + tile : x1, y, y + tile < y1 ? y + tile : y1);
+        });
     }
 }
 
@@ -118,6 +144,36 @@ int spot_heal(uint8_t *rgba, const uint8_t *coverage, size_t width, size_t heigh
     long bounds[4];
     heal_coverage_bounds(coverage, width, height, width, bounds);
     if (bounds[2] <= bounds[0]) return 0;
+    // Content-Aware rebuilds the spot pixel by pixel from the image around it (PatchPixels.c), so an edge or a
+    // pattern carries on through it, then lays that in by coverage × opacity. With no image around to rebuild
+    // from, it falls back to a smooth fill.
+    if (mode == 0) {
+        uint8_t *filled = malloc(height * stride);
+        if (!filled) return -1;
+        memcpy(filled, rgba, height * stride);
+        int result = patch_fill(filled, stride, coverage, width, (int)width, (int)height, seed);
+        if (result < 0) { free(filled); return -1; }
+        if (result == 1) {
+            for (size_t y = (size_t)bounds[1]; y < (size_t)bounds[3]; ++y) {
+                for (size_t x = (size_t)bounds[0]; x < (size_t)bounds[2]; ++x) {
+                    double amount = coverage[y * width + x] / 255.0 * opacity;
+                    if (amount <= 0) continue;
+                    uint8_t *t = rgba + y * stride + x * 4;
+                    const uint8_t *f = filled + y * stride + x * 4;
+                    double alpha = t[3] + (f[3] - t[3]) * amount;
+                    t[3] = (uint8_t)lround(alpha);
+                    for (int c = 0; c < 3; ++c) {
+                        double v = t[c] + (f[c] - t[c]) * amount;
+                        t[c] = (uint8_t)lround(v < 0 ? 0 : v > t[3] ? t[3] : v);
+                    }
+                }
+            }
+            free(filled);
+            return 0;
+        }
+        free(filled);
+        mode = 1;
+    }
     long bw = bounds[2] - bounds[0], bh = bounds[3] - bounds[1], size = bw > bh ? bw : bh;
     long ring = size / 8;
     if (ring < 2) ring = 2;
@@ -219,7 +275,7 @@ int spot_heal(uint8_t *rgba, const uint8_t *coverage, size_t width, size_t heigh
     for (int c = 0; c < 4; ++c) mean[c] /= ringCount;
     for (long p = 0; p < wn; ++p)
         if (role[p] == HOLE) for (int c = 0; c < 4; ++c) value[p * 4 + c] = (float)mean[c];
-    heal_solve(value, role, ww, wh, 0);
+    heal_membrane(value, role, ww, wh, 0);
     for (int c = 0; c < 3; ++c) detail[c] = sqrt(detail[c] / ringCount) * 0.9;
 
     for (long y = 0; y < wh; ++y) {

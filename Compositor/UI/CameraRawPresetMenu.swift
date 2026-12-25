@@ -1,104 +1,213 @@
 import SwiftUI
 
-/// The Presets menu at the top of the Camera Raw panel: the person's saved looks, and Save, Rename and Delete.
+/// The Presets button at the top of the Camera Raw panel, named for the look in use, and its list of saved looks.
 struct CameraRawPresetMenu: View {
     @Bindable var session: EditorSession
     var store: CameraRawPresetStore = .shared
+    @State private var showing = false
+    @State private var picked: String?
 
-    /// What saving under a typed name does.
-    enum SaveStep: Equatable {
-        case invalidName
-        case save(String)
-        /// A preset of that name (ignoring case) exists: ask first, then save as `name`.
-        case confirmReplace(existing: String, name: String)
+    private var current: CameraRawPreset? {
+        session.cameraRawPresetSettings.flatMap { store.preset(matching: $0, picked: picked) }
     }
 
-    static func saveStep(for typed: String, in store: CameraRawPresetStore) -> SaveStep {
-        guard let name = CameraRawPresetStore.validName(typed) else { return .invalidName }
-        if let existing = store.preset(named: name) { return .confirmReplace(existing: existing.name, name: name) }
-        return .save(name)
+    /// A long name is cut, so it can't widen the panel.
+    private var title: String {
+        guard let name = current?.name else { return "Presets" }
+        return name.count > 32 ? name.prefix(31).trimmingCharacters(in: .whitespaces) + "…" : name
     }
-
-    private enum Naming: Equatable {
-        case save
-        case rename(String)
-    }
-
-    @State private var naming: Naming?
-    @State private var typed = ""
-    @State private var replacing: (existing: String, name: String)?
-    @State private var deleting: String?
-    @State private var failure: String?
 
     var body: some View {
-        Menu {
-            if store.presets.isEmpty { Text("No presets yet") }
-            ForEach(store.presets) { preset in
-                Button(preset.name) { Task { await session.applyCameraRawPreset(preset) } }
+        Button { showing.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.stack")
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
             }
-            Divider()
-            Button("Save Settings as Preset…") { typed = ""; naming = .save }
-            if !store.presets.isEmpty {
-                Menu("Rename") {
-                    ForEach(store.presets) { preset in Button(preset.name) { typed = preset.name; naming = .rename(preset.name) } }
-                }
-                Menu("Delete") {
-                    ForEach(store.presets) { preset in Button(preset.name) { deleting = preset.name } }
-                }
-            }
-        } label: {
-            Label("Presets", systemImage: "square.stack")
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .buttonStyle(.plain)
         .help("Save these settings under a name, or apply a saved look")
+        .accessibilityLabel("Presets")
+        .accessibilityValue(current?.name ?? "None")
         .disabled(session.filterEdit?.committing != false)
-        .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: $typed)
-            Button(naming == .save ? "Save" : "Rename") { finishNaming() }
-            Button("Cancel", role: .cancel) {}
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            CameraRawPresetList(session: session, store: store, current: current?.name, picked: $picked)
         }
-        .alert("Replace “\(replacing?.existing ?? "")”?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } })) {
-            Button("Replace") { if let replacing { save(as: replacing.name) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("A preset with that name already exists. Replacing it keeps these settings instead.") }
-        .alert("Delete “\(deleting ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Delete", role: .destructive) { if let deleting { run { try store.delete(deleting) } } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("This can't be undone.") }
-        .alert("Couldn't change the presets", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(failure ?? "") }
     }
+}
 
-    private var namingTitle: String {
-        if case .rename(let name) = naming { return "Rename “\(name)”" }
-        return "Save Settings as Preset"
-    }
+/// The saved looks. Clicking one applies it and leaves the list open to try another; pointing at one shows Rename and
+/// Delete, which both happen on its row. The field below them names the panel's settings as a new one.
+struct CameraRawPresetList: View {
+    let session: EditorSession
+    let store: CameraRawPresetStore
+    let current: String?
+    @Binding var picked: String?
 
-    private func finishNaming() {
-        switch naming {
-        case .save:
-            switch Self.saveStep(for: typed, in: store) {
-            case .invalidName: failure = CameraRawPresetError.invalidName.errorDescription
-            case .save(let name): save(as: name)
-            // Shown once the naming alert has gone.
-            case .confirmReplace(let existing, let name): Task { replacing = (existing, name) }
+    private static let rowHeight: CGFloat = 28
+    @State private var renaming: String?
+    @State private var typed = ""
+    @State private var newName = ""
+    @State private var deleting: String?
+    @State private var hovered: String?
+    @State private var failure: String?
+    @FocusState private var nameFocused: Bool
+    @FocusState private var newNameFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if store.presets.isEmpty {
+                Text("No presets yet")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: Self.rowHeight)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) { ForEach(store.presets) { row($0) } }
+                }
+                .frame(height: CGFloat(min(store.presets.count, 10)) * Self.rowHeight)
             }
-        case .rename(let old): run { try store.rename(old, to: typed) }
-        case nil: break
+            if let failure {
+                Text(failure)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
+            Divider().padding(.vertical, 5)
+            HStack(spacing: 6) {
+                TextField("New preset name", text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($newNameFocused)
+                    .onSubmit(save)
+                    .onChange(of: newName) { failure = nil }
+                Button("Save", action: save)
+                    .disabled(CameraRawPresetStore.validName(newName) == nil)
+                    .help("Save these settings as a preset")
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
+        }
+        .padding(6)
+        .frame(width: 250)
+        // A popover gives its first field the keyboard; most openings are to pick a look, not to type.
+        .onAppear { DispatchQueue.main.async { newNameFocused = false } }
+        // Clicking away keeps a name as typed, if it can be used.
+        .onDisappear { finishRenaming() }
+    }
+
+    @ViewBuilder private func row(_ preset: CameraRawPreset) -> some View {
+        let name = preset.name
+        if renaming == name {
+            nameField
+        } else if deleting == name {
+            HStack(spacing: 10) {
+                Text("Delete “\(name)”?").lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Button("Cancel") { deleting = nil }
+                Button("Delete") { delete(name) }.foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .rowShape(highlighted: true)
+        } else {
+            HStack(spacing: 6) {
+                Button { apply(preset) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark").opacity(current == name ? 1 : 0).frame(width: 14)
+                        Text(name).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(current == name ? .isSelected : [])
+                Group {
+                    Button { rename(name) } label: { Image(systemName: "pencil").frame(width: 20, height: 20).contentShape(Rectangle()) }
+                        .help("Rename")
+                        .accessibilityLabel("Rename \(name)")
+                    Button { askToDelete(name) } label: { Image(systemName: "trash").frame(width: 20, height: 20).contentShape(Rectangle()) }
+                        .help("Delete")
+                        .accessibilityLabel("Delete \(name)")
+                }
+                .foregroundStyle(.secondary)
+                .opacity(hovered == name ? 1 : 0)
+            }
+            .buttonStyle(.plain)
+            .rowShape(highlighted: hovered == name)
+            .onHover { inside in
+                if inside { hovered = name } else if hovered == name { hovered = nil }
+            }
         }
     }
 
-    private func save(as name: String) {
-        guard let settings = session.cameraRawPresetSettings else { return }
-        run { try store.save(settings, as: name) }
+    private var nameField: some View {
+        TextField("Name", text: $typed)
+            .textFieldStyle(.roundedBorder)
+            .focused($nameFocused)
+            .onAppear { nameFocused = true }
+            .onSubmit { finishRenaming() }
+            .onExitCommand { renaming = nil; failure = nil }
+            .onChange(of: typed) { failure = nil }
+            .padding(.horizontal, 4)
+            .frame(height: Self.rowHeight)
     }
 
-    private func run(_ change: () throws -> Void) {
-        do { try change() } catch {
-            let message = error.localizedDescription
-            Task { failure = message }
-        }
+    private func apply(_ preset: CameraRawPreset) {
+        guard finishRenaming() else { return }
+        deleting = nil
+        picked = preset.name
+        Task { await session.applyCameraRawPreset(preset) }
+    }
+
+    private func save() {
+        guard CameraRawPresetStore.validName(newName) != nil, finishRenaming(),
+              let settings = session.cameraRawPresetSettings else { return }
+        deleting = nil
+        guard attempt({ try store.save(settings, as: newName) }) else { newNameFocused = true; return }
+        picked = CameraRawPresetStore.validName(newName)
+        newName = ""
+        newNameFocused = false
+    }
+
+    private func rename(_ name: String) {
+        guard finishRenaming() else { return }
+        deleting = nil
+        typed = name
+        renaming = name
+    }
+
+    private func askToDelete(_ name: String) {
+        guard finishRenaming() else { return }
+        deleting = name
+    }
+
+    private func delete(_ name: String) {
+        deleting = nil
+        attempt { try store.delete(name) }
+    }
+
+    /// Takes the name being typed. False, saying why, when it can't be used; the field stays open to change it.
+    @discardableResult private func finishRenaming() -> Bool {
+        guard let old = renaming else { failure = nil; return true }
+        guard attempt({ try store.rename(old, to: typed) }) else { nameFocused = true; return false }
+        if picked == old { picked = CameraRawPresetStore.validName(typed) }
+        renaming = nil
+        return true
+    }
+
+    @discardableResult private func attempt(_ change: () throws -> Void) -> Bool {
+        do { try change(); failure = nil; return true } catch { failure = error.localizedDescription; return false }
+    }
+}
+
+private extension View {
+    func rowShape(highlighted: Bool) -> some View {
+        padding(.horizontal, 6)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .background(highlighted ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 }

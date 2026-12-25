@@ -6,71 +6,57 @@ struct LassoControls: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(session.tool == .marquee ? "Marquee" : session.tool == .wand ? "Magic" : "Lasso").font(ToolHeaderStyle.titleFont)
-            if session.tool == .marquee {
-                Picker("Shape", selection: Binding(get: { session.marqueeKind }, set: { kind in
-                    session.cancelLasso()
-                    session.marqueeKind = kind
-                })) {
-                    ForEach(LassoKind.marqueeChoices, id: \.self) { Text($0.rawValue).tag($0) }
+            ScrollView(.horizontal) {
+                HStack(spacing: 12) {
+                    if session.tool == .marquee {
+                        CompositorSegmentedPicker("Shape", selection: Binding(get: { session.marqueeKind }, set: { kind in
+                            session.cancelLasso()
+                            session.marqueeKind = kind
+                        }),
+                                                 options: LassoKind.marqueeChoices) {
+                            Text($0.rawValue)
+                        }.fixedSize()
+                        .help("Press M to switch between Rectangle and Ellipse")
+                    }
+                    if session.tool == .wand {
+                        CompositorSegmentedPicker("Mode", selection: Binding(get: { session.wandMode }, set: { mode in
+                            session.cancelLasso()
+                            session.wandMode = mode
+                        }),
+                                                 options: WandMode.allCases) {
+                            Text($0.rawValue)
+                        }.fixedSize()
+                        .help("Press Tab to switch between Wand and Object")
+                    }
+                    if session.tool == .lasso {
+                        CompositorSegmentedPicker("Lasso", selection: Binding(get: { session.lassoKind }, set: { kind in
+                            session.cancelLasso()
+                            session.lassoKind = kind
+                        }),
+                                                 options: LassoKind.lassoChoices) {
+                            Text($0.rawValue)
+                        }.fixedSize()
+                        .help("Press L to switch between Freehand and Polygonal")
+                    }
+                    // Shows held Shift/Option (or an outline's mode) live; clicking sets the choice.
+                    CompositorSegmentedPicker("Mode", selection: Binding(get: { session.displayedSelectionMode },
+                                                      set: { session.selectionModeChoice = $0 }),
+                                             options: SelectionMode.allCases) {
+                        Text($0.rawValue)
+                    }.fixedSize()
+                                                      .help("Hold Shift to add or Option to subtract for one outline")
+                    if session.tool == .wand, session.wandMode == .wand { wandControls }
+                    if session.tool == .wand, session.wandMode == .object { objectSelectionControls }
+                    // Rectangles snap to whole pixels, so smoothing doesn't apply (as in Photoshop); ellipses curve.
+                    if session.tool == .lasso || session.tool == .wand || (session.tool == .marquee && session.marqueeKind == .ellipse) {
+                        Toggle("Anti-alias", isOn: $session.selectionAntialiased)
+                            .help(session.tool == .wand && session.wandMode == .object ? "Smooth the detected object outline; turn off for the raw pixel mask" : "Smooth selection edges; turn off for hard pixel edges")
+                    }
+                    Divider().frame(height: 18)
+                    modifyControls
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .help("Press M to switch between Rectangle and Ellipse")
             }
-            if session.tool == .wand {
-                Picker("Mode", selection: Binding(get: { session.wandMode }, set: { mode in
-                    session.cancelLasso()
-                    session.wandMode = mode
-                })) {
-                    ForEach(WandMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .help("Press Tab to switch between Wand and Object")
-            }
-            if session.tool == .lasso {
-                Picker("Lasso", selection: Binding(get: { session.lassoKind }, set: { kind in
-                    session.cancelLasso()
-                    session.lassoKind = kind
-                })) {
-                    ForEach(LassoKind.lassoChoices, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .help("Press L to switch between Freehand and Polygonal")
-            }
-            // Shows held Shift/Option (or an outline's mode) live; clicking sets the choice.
-            Picker("Mode", selection: Binding(get: { session.displayedSelectionMode },
-                                              set: { session.selectionModeChoice = $0 })) {
-                ForEach(SelectionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-            .help("Hold Shift to add or Option to subtract for one outline")
-            if session.tool == .wand, session.wandMode == .wand { wandControls }
-            if session.tool == .wand, session.wandMode == .object { objectSelectionControls }
-            // Rectangles snap to whole pixels, so smoothing doesn't apply (as in Photoshop); ellipses curve.
-            if session.tool == .lasso || session.tool == .wand || (session.tool == .marquee && session.marqueeKind == .ellipse) {
-                Toggle("Anti-alias", isOn: $session.selectionAntialiased)
-                    .help(session.tool == .wand && session.wandMode == .object ? "Smooth the detected object outline; turn off for the raw pixel mask" : "Smooth selection edges; turn off for hard pixel edges")
-            }
-            Divider().frame(height: 18)
-            modifyControl("Expand", amount: $session.selectionExpandAmount) {
-                session.expandSelection(by: session.selectionExpandAmount)
-            }
-            modifyControl("Contract", amount: $session.selectionContractAmount) {
-                session.contractSelection(by: session.selectionContractAmount)
-            }
-            // Softens the selection's edge, as Select → Feather does.
-            HStack(spacing: 5) {
-                Button("Feather") { session.featherSelection(by: session.selectionFeatherAmount) }
-                    .disabled(!session.canModifySelection)
-                    .help("Fade the edge of the selection by this many pixels")
-                TextField("Feather", value: Binding(get: { Double(session.selectionFeatherAmount) },
-                                                    set: { session.selectionFeatherAmount = $0.isFinite ? Int(min(250, max(1, $0))) : 2 }),
-                          format: .number.precision(.fractionLength(0)))
-                    .frame(width: 48).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
-                    .arrowSteps(value: { Double(session.selectionFeatherAmount) },
-                                change: { session.selectionFeatherAmount = Int(min(250, max(1, $0))) })
-                    .unitSuffix("px", scrubValue: $session.selectionFeatherAmount,
-                                sensitivity: 1, range: 1...250)
-            }
+            .scrollIndicators(.never)
             Spacer(minLength: 0)
             if let selection = session.selection {
                 if selection.isEmpty { Text("Empty selection").foregroundStyle(.secondary) }
@@ -78,7 +64,7 @@ struct LassoControls: View {
             }
         }
         .padding(.horizontal, 18).toolHeaderBar().releasesFocusOnCommit(session)
-        .disabled(session.showsBusy || session.document == nil)
+        .disabled(session.showsBusy || !session.hasDocument)
     }
 
     /// Tolerance, sample size, which pixels to read, and whether matches must connect.
@@ -89,8 +75,7 @@ struct LassoControls: View {
                 TextField("Tolerance", value: Binding(get: { session.wandSettings.tolerance },
                                                       set: { session.wandSettings.tolerance = min(255, max(0, $0)) }),
                           format: .number)
-                    .frame(width: 44).textFieldStyle(.roundedBorder)
-                    .multilineTextAlignment(.trailing)
+                    .frame(width: ToolHeaderStyle.threeDigits).textFieldStyle(.roundedBorder)
                     .arrowSteps(value: { Double(session.wandSettings.tolerance) },
                                 change: { session.wandSettings.tolerance = Int(min(255, max(0, $0.rounded()))) })
             }
@@ -100,11 +85,10 @@ struct LassoControls: View {
             }
             .labelsHidden().fixedSize()
             .help("Match the clicked pixel, or the average of the pixels around it")
-            Picker("Sample", selection: $session.wandSettings.sampleAllLayers) {
-                Text("This Layer").tag(false)
-                Text("All Layers").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            CompositorSegmentedPicker("Sample", selection: $session.wandSettings.sampleAllLayers,
+                                     options: [false, true]) {
+                $0 ? Text("All Layers") : Text("This Layer")
+            }.fixedSize()
             .help("Read colors from the active layer only, or from every visible layer as shown")
             Toggle("Contiguous", isOn: $session.wandSettings.contiguous)
                 .help("Select only similar pixels connected to the one you click; off selects them everywhere")
@@ -113,45 +97,103 @@ struct LassoControls: View {
 
     private var objectSelectionControls: some View {
         HStack(spacing: 12) {
-            Picker("Sample", selection: $session.objectSelectionSettings.sampleAllLayers) {
-                Text("This Layer").tag(false)
-                Text("All Layers").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            CompositorSegmentedPicker("Sample", selection: $session.objectSelectionSettings.sampleAllLayers,
+                                     options: [false, true]) {
+                $0 ? Text("All Layers") : Text("This Layer")
+            }.fixedSize()
             .help("Analyze the active layer only, or every visible layer as shown")
             HStack(spacing: 6) {
                 Text("Edge").scrubbable(sensitivity: 1, value: $session.objectSelectionSettings.edgeOffset, range: -10...10)
                 TextField("Edge", value: Binding(get: { session.objectSelectionSettings.edgeOffset },
                                                  set: { session.objectSelectionSettings.edgeOffset = min(10, max(-10, $0)) }),
                           format: .number)
-                    .frame(width: 40).textFieldStyle(.roundedBorder)
-                    .multilineTextAlignment(.trailing)
+                    .frame(width: ToolHeaderStyle.threeDigits).textFieldStyle(.roundedBorder)
                     .arrowSteps(value: { Double(session.objectSelectionSettings.edgeOffset) },
                                 change: { session.objectSelectionSettings.edgeOffset = Int(min(10, max(-10, $0.rounded()))) })
-                    .unitSuffix("px")
             }
-            // The bar squeezes text before controls, so without this the label and unit collapse to
+            // The bar squeezes text before controls, so without this the label collapses to
             // nothing the moment a selection adds its own buttons, leaving an unlabelled number box.
             .fixedSize()
             .help("Positive values tighten the detected mask inward; negative values expand it outward")
         }
     }
 
-    /// A button plus its pixel amount (1–500, default 1); both disabled without a selection.
-    private func modifyControl(_ title: String, amount: Binding<Int>, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 5) {
-            Button(title, action: action)
-            TextField(title, value: Binding(get: { amount.wrappedValue },
-                                            set: { amount.wrappedValue = min(500, max(1, $0)) }),
+    /// Expand, Contract and Feather, sharing one pixel amount (1–500, default 5); all disabled without a selection.
+    private var modifyControls: some View {
+        HStack(spacing: 6) {
+            Text("Size").scrubbable(sensitivity: 1, value: $session.selectionModifyAmount, range: 1...500)
+            TextField("Size", value: Binding(get: { session.selectionModifyAmount },
+                                             set: { session.selectionModifyAmount = min(500, max(1, $0)) }),
                       format: .number)
-                .frame(width: 40).textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .arrowSteps(value: { Double(amount.wrappedValue) },
-                            change: { amount.wrappedValue = Int(min(500, max(1, $0.rounded()))) })
-                .unitSuffix("px", scrubValue: amount, sensitivity: 1, range: 1...500)
+                .frame(width: ToolHeaderStyle.threeDigits).textFieldStyle(.roundedBorder)
+                .arrowSteps(value: { Double(session.selectionModifyAmount) },
+                            change: { session.selectionModifyAmount = Int(min(500, max(1, $0.rounded()))) })
+            ToolHeaderPill {
+                ForEach(EditorSession.SelectionAmountOperation.allCases, id: \.self) { operation in
+                    Button {
+                        session.modifySelection(operation, by: session.selectionModifyAmount)
+                    } label: {
+                        SelectionModifyIcon(operation: operation).frame(width: 14, height: 14)
+                    }
+                    .accessibilityLabel(operation.rawValue)
+                    .help("\(operation.rawValue) the selection by this many pixels")
+                }
+            }
         }
+        .help("How many pixels to expand, contract or feather the selection by")
         .disabled(!session.canModifySelection)
-        .help("\(title) the selection by this many pixels")
+    }
+}
+
+/// Header icons for changing a selection. Expand is a small outline with arrows pointing out, Contract a large
+/// one with arrows pointing in, and Feather a solid square whose edge fades away.
+struct SelectionModifyIcon: View {
+    let operation: EditorSession.SelectionAmountOperation
+
+    var body: some View {
+        Canvas { context, size in
+            let unit = size.width / 18
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * unit, y: y * unit) }
+            func square(_ inset: CGFloat) -> CGRect {
+                CGRect(x: inset * unit, y: inset * unit, width: (18 - inset * 2) * unit, height: (18 - inset * 2) * unit)
+            }
+            func stroke(_ points: [CGPoint]) {
+                var path = Path()
+                path.addLines(points)
+                context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.4 * unit, lineCap: .round, lineJoin: .round))
+            }
+            /// Mirrors a top-left corner's points to all four corners.
+            func corners(_ draw: ((CGFloat, CGFloat) -> CGPoint) -> Void) {
+                for (flipX, flipY) in [(false, false), (true, false), (false, true), (true, true)] {
+                    draw { x, y in point(flipX ? 18 - x : x, flipY ? 18 - y : y) }
+                }
+            }
+            switch operation {
+            case .expand:
+                context.stroke(Path(square(6.2)), with: .foreground,
+                               style: StrokeStyle(lineWidth: 1.3 * unit, dash: [1.6 * unit, 1.2 * unit]))
+                corners { at in
+                    stroke([at(4.3, 4.3), at(1.6, 1.6)])
+                    stroke([at(1.6, 4.3), at(1.6, 1.6), at(4.3, 1.6)])
+                }
+            case .contract:
+                context.stroke(Path(square(1.4)), with: .foreground,
+                               style: StrokeStyle(lineWidth: 1.3 * unit, dash: [1.8 * unit, 1.4 * unit]))
+                corners { at in
+                    stroke([at(4.3, 4.3), at(7.2, 7.2)])
+                    stroke([at(7.2, 4.8), at(7.2, 7.2), at(4.8, 7.2)])
+                }
+            case .feather:
+                context.fill(Path(roundedRect: square(6), cornerRadius: 1 * unit), with: .foreground)
+                var middle = context
+                middle.opacity = 0.6
+                middle.stroke(Path(roundedRect: square(3.8), cornerRadius: 2 * unit), with: .foreground, lineWidth: 1.3 * unit)
+                var outer = context
+                outer.opacity = 0.28
+                outer.stroke(Path(roundedRect: square(1.4), cornerRadius: 3.4 * unit), with: .foreground, lineWidth: 1.2 * unit)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -184,17 +226,13 @@ struct SelectionAmountSheet: View {
     let operation: EditorSession.SelectionAmountOperation
     @State private var input: String
     @FocusState private var focused: Bool
+    @State private var stepper = ArrowStepper()
 
     init(session: EditorSession, operation: EditorSession.SelectionAmountOperation) {
         self.session = session
         self.operation = operation
-        let amount: Int
-        switch operation {
-        case .expand: amount = session.selectionExpandAmount
-        case .contract: amount = session.selectionContractAmount
-        case .feather: amount = session.selectionFeatherAmount
-        }
-        _input = State(initialValue: String(amount))
+        // The shared amount can be more than Feather accepts.
+        _input = State(initialValue: String(min(session.selectionModifyAmount, operation == .feather ? 250 : 500)))
     }
 
     private var maximum: Int { operation == .feather ? 250 : 500 }
@@ -211,12 +249,14 @@ struct SelectionAmountSheet: View {
                     .scrubbable(sensitivity: 1,
                                 value: Binding<Int>(get: { amount ?? 1 }, set: { input = String($0) }),
                                 range: 1...maximum)
-                Slider(value: Binding(get: { Double(amount ?? 1) },
+                AppSlider(value: Binding(get: { Double(amount ?? 1) },
                                       set: { input = String(Int($0.rounded())) }),
-                       in: 1...Double(maximum), step: 1)
+                       in: 1...Double(maximum))
                 TextField("Amount", text: $input)
                     .frame(width: 56).textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing).focused($focused)
+                    .arrowSteps(editing: focused, stepper: stepper, value: { Double(amount ?? 1) },
+                                change: { input = String(min(maximum, max(1, Int($0.rounded())))) })
                     .unitSuffix("px")
             }
             Text("Enter a whole number from 1 to \(maximum) px.")

@@ -402,9 +402,18 @@ final class HueSaturationEdit {
     let pixelToDocument: CGAffineTransform
     /// Downscaled original used for previews, with the mapping for its own pixel grid.
     @ObservationIgnored let previewSource: CGImage
+    /// An HDR layer's pixels at `previewSource`'s size: its preview is made from them, as OK makes the result.
+    @ObservationIgnored var hdrPreviewSource: CGImage?
     @ObservationIgnored let previewPixelToDocument: CGAffineTransform
     var settings = HueSaturationSettings()
     var preview = true
+    /// The panel's own undo, as a filter panel's: the settings before each change, newest last, and those undone, to
+    /// redo. A change made while the mouse is held joins the one before it in the same press.
+    var settingsPast: [HueSaturationSettings] = []
+    var settingsFuture: [HueSaturationSettings] = []
+    @ObservationIgnored var changePress: Int?
+    /// Undoing or redoing: the change isn't another step.
+    @ObservationIgnored var restoringSettings = false
     /// What the canvas shows while the dialog is open; nil means the layer's own pixels.
     /// Not observed: canvas redraws are driven by `brushRevision`.
     @ObservationIgnored private(set) var preparedPreview: CGImage?
@@ -432,6 +441,7 @@ final class HueSaturationEdit {
             previewSource = original.image
             previewPixelToDocument = pixelToDocument
         }
+        hdrPreviewSource = try DeepLayer.hdrPreview(of: original, matching: previewSource)
     }
 
     func previewImage(for layer: UUID) -> CGImage? { layer == layerID ? preparedPreview : nil }
@@ -459,13 +469,15 @@ extension EditorSession {
     }
 
     func beginHueSaturation() {
+        MouseGesture.watch()
         guard hueSaturation == nil, canAdjustColors else { NSSound.beep(); return }
         commitTransform()
         if gradientEdit != nil { resolveGradient() }
-        guard let document, let layer = activeLayer, let asset = layer.asset else { return }
+        guard let document, let layer = activeLayer, let asset = displayedAsset(for: layer) else { return }
+        pauseGIFForEditing(for: layer.id)
         do {
             hueSaturation = try HueSaturationEdit(layerID: layer.id, original: asset,
-                selection: try selection?.clip(canvas: document.size), transform: layer.transform)
+                selection: try selection?.clip(canvas: document.size), transform: displayedTransform(for: layer))
         } catch { brushError = error.localizedDescription }
     }
 
@@ -475,6 +487,18 @@ extension EditorSession {
     /// changes arrive faster than a render completes.
     func updateHueSaturation(_ settings: HueSaturationSettings, preview: Bool) {
         guard let edit = hueSaturation else { return }
+        // Picking which colors the sliders edit changes nothing on its own, so it isn't a step; undoing one that is
+        // brings back the colors it was made in.
+        var compared = settings
+        compared.range = edit.settings.range
+        if compared != edit.settings, !edit.restoringSettings {
+            let press = MouseGesture.current
+            if press == nil || press != edit.changePress {
+                edit.settingsPast.append(edit.settings)
+                edit.settingsFuture.removeAll()
+            }
+            edit.changePress = press
+        }
         edit.settings = settings
         edit.preview = preview
         if previewAdjustmentEditing(preview: preview) { return }
@@ -485,7 +509,7 @@ extension EditorSession {
             brushRevision += 1
             return
         }
-        hueSaturationPending = HueSaturationJob(image: edit.previewSource, settings: settings,
+        hueSaturationPending = HueSaturationJob(image: edit.hdrPreviewSource ?? edit.previewSource, settings: settings,
                                                 selection: edit.selection, pixelToDocument: edit.previewPixelToDocument,
                                                 thumbnail: false)
         renderPendingPreview(edit)
@@ -499,7 +523,9 @@ extension EditorSession {
             guard let self else { return }
             self.hueSaturationTask = nil
             guard self.hueSaturation === edit else { return }
-            if let adjusted {
+            // Cancelled when the settings went back to doing nothing (an undo to 0, say): the render was already under
+            // way and finishes anyway, but its picture is out of date and mustn't cover the layer again.
+            if let adjusted, !Task.isCancelled {
                 edit.setPreview(adjusted.image)
                 self.brushRevision += 1
             }
@@ -529,15 +555,35 @@ extension EditorSession {
         defer { isProjectBusy = false }
         let job = HueSaturationJob(image: edit.original.image, settings: settings,
                                    selection: edit.selection, pixelToDocument: edit.pixelToDocument, thumbnail: true)
-        guard let adjusted = await adjustedPixels(job),
-              let index = document?.layers.firstIndex(where: { $0.id == edit.layerID }),
-              let current = document?.layers[index], current.asset?.image === edit.original.image else { return }
-        beginEdit("Hue/Saturation")
-        document?.layers[index] = ImageLayer(id: current.id,
-            asset: ImportedImage(image: adjusted.image, thumbnail: adjusted.thumbnail ?? adjusted.image, name: current.name),
-            name: current.name, isVisible: current.isVisible, transform: current.transform, parentID: current.parentID,
-            isGroup: false, opacity: current.opacity, blendMode: current.blendMode, mask: current.mask, maskSourceID: current.maskSourceID)
-        endEdit()
+        // A 16-bit layer keeps its precision (`DeepLayer`).
+        let asset: ImportedImage
+        let deep: CGImage?
+        do { deep = try DeepLayer.flattened(edit.original) } catch { brushError = error.localizedDescription; return }
+        if let deep {
+            do {
+                asset = try await Task.detached(priority: .userInitiated) {
+                    // Through its color lookup at 16 bits: its channels mix, which the three runs of `DeepLayer.run` misread.
+                    var result = try DeepLayer.lookup(deep, cube: HueSaturationFilter.cube(job.settings),
+                                                      dimension: HueSaturationFilter.dimension)
+                    if let selection = job.selection {
+                        result = try PixelAdjust.blend(result, over: deep, through: selection, pixelToDocument: job.pixelToDocument,
+                                                       isMask: false, sixteenBit: true)
+                    }
+                    return try DeepLayer.asset(result, name: edit.original.name)
+                }.value
+            } catch { brushError = error.localizedDescription; return }
+        } else {
+            guard let adjusted = await adjustedPixels(job) else { return }
+            asset = ImportedImage(image: adjusted.image, thumbnail: adjusted.thumbnail ?? adjusted.image, name: edit.original.name)
+        }
+        guard let index = document?.layers.firstIndex(where: { $0.id == edit.layerID }),
+              let current = document?.layers[index], displayedAsset(for: current)?.image === edit.original.image else { return }
+        do {
+            let edited = try layerByEditingPixels(current, asset: asset, transform: current.transform, mask: current.mask)
+            beginEdit("Hue/Saturation")
+            document?.layers[index] = edited
+            endEdit()
+        } catch { brushError = error.localizedDescription }
     }
 
     /// The hue under a document point, from the visible composite. Near-neutral pixels
@@ -593,6 +639,26 @@ extension EditorSession {
 
     func endHueTargeting() { hueTargetDrag = nil }
 
+    var canUndoHueSaturationChange: Bool { !(hueSaturation?.settingsPast.isEmpty ?? true) }
+    var canRedoHueSaturationChange: Bool { !(hueSaturation?.settingsFuture.isEmpty ?? true) }
+    /// Steps the open panel's settings back, or on again, in its own undo; the document's history waits until it closes.
+    func undoHueSaturationChange() {
+        guard let edit = hueSaturation, let before = edit.settingsPast.popLast() else { return }
+        edit.settingsFuture.append(edit.settings)
+        restoreHueSaturationSettings(before, in: edit)
+    }
+    func redoHueSaturationChange() {
+        guard let edit = hueSaturation, let after = edit.settingsFuture.popLast() else { return }
+        edit.settingsPast.append(edit.settings)
+        restoreHueSaturationSettings(after, in: edit)
+    }
+    private func restoreHueSaturationSettings(_ settings: HueSaturationSettings, in edit: HueSaturationEdit) {
+        edit.changePress = nil
+        edit.restoringSettings = true
+        updateHueSaturation(settings, preview: edit.preview)
+        edit.restoringSettings = false
+    }
+
     func cancelHueSaturation() {
         if finishAdjustmentEditing(commit: false) { return }
         hueSampleMode = nil
@@ -606,7 +672,18 @@ extension EditorSession {
     }
 
     private func adjustedPixels(_ job: HueSaturationJob) async -> AdjustedPixels? {
-        do { return try await Task.detached(priority: .userInitiated) { try HueSaturationFilter.run(job) }.value }
+        do {
+            return try await Task.detached(priority: .userInitiated) {
+                // An HDR layer's pixels, as OK works on them (`DeepLayer.lookup`), shown clipped to white.
+                guard DeepLayer.isHDR(job.image) else { return try HueSaturationFilter.run(job) }
+                var result = try DeepLayer.lookup(job.image, cube: HueSaturationFilter.cube(job.settings), dimension: HueSaturationFilter.dimension)
+                if let selection = job.selection {
+                    result = try PixelAdjust.blend(result, over: job.image, through: selection, pixelToDocument: job.pixelToDocument,
+                                                   isMask: false, sixteenBit: true)
+                }
+                return AdjustedPixels(image: try DeepLayer.dithered(result), thumbnail: nil)
+            }.value
+        }
         catch { brushError = error.localizedDescription; return nil }
     }
 }

@@ -3,13 +3,15 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 1.4.5</title>
-      <pubDate>Tue, 29 Sep 2026 21:42:57 +0000</pubDate>
-      <sparkle:version>40</sparkle:version>
-      <sparkle:shortVersionString>1.4.5</sparkle:shortVersionString>
+      <title>Version 2.2</title>
+      <pubDate>Wed, 23 Dec 2026 23:06:55 +0000</pubDate>
+      <sparkle:version>95</sparkle:version>
+      <sparkle:shortVersionString>2.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v1.4.5</link>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v1.4.5/Compositor.dmg" sparkle:edSignature="hi5DnGPronFXpzPxqM5U0XyucShkw8CBlxH0vX/gDv7Oxk5u/vmAm6fTgAxIIVlfpFXsMQpoqh5IW0IaJAe0Bg==" length="6750067" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.2</link>
+      <changes><![CDATA[Export movies: with a movie layer in your document, Export As can now save a MOV with your adjustments, layers, and sound.
+Choose High, Medium, or Low quality, and see the estimated file size before you export.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.2/Compositor.dmg" sparkle:edSignature="AMcC/rrgZHcZd7ifMqxyRBhQtPoWII665nKaT2q/lXvomovce7QOQY41SXg3sDej+1P1v5KWD0CVvaL4z5OFBw==" length="9591166" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

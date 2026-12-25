@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5A9C0D1E2F3A4B5C6D7E8F01 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A9C0D1E2F3A4B5C6D7E8F03 /* Sparkle */; };
+		C0DE5A1E000000000000000C /* compositor-mcp in Embed MCP Helper */ = {isa = PBXBuildFile; fileRef = C0DE5A1E0000000000000001 /* compositor-mcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,17 +26,112 @@
 			remoteGlobalIDString = 8F311F98304F03BB0017D14F;
 			remoteInfo = Compositor;
 		};
+		C0DE5A1E000000000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8F311F91304F03BB0017D14F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C0DE5A1E0000000000000005;
+			remoteInfo = "compositor-mcp";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C0DE5A1E000000000000000B /* Embed MCP Helper */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				C0DE5A1E000000000000000C /* compositor-mcp in Embed MCP Helper */,
+			);
+			name = "Embed MCP Helper";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		8F311F99304F03BB0017D14F /* Compositor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Compositor.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F311FA6304F03BC0017D14F /* CompositorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompositorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F311FB0304F03BC0017D14F /* CompositorUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompositorUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0DE5A1E0000000000000001 /* compositor-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "compositor-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		C0DE5EB000000000000000A1 /* Exceptions for "Compositor" folder in "Compositor" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			additionalCompilerFlagsByRelativePath = {
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_cpu.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_csp.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_dsp.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_gamma.c" = "-Os -w";
+				"ThirdParty/libwebp/sharpyuv/webp_sharpyuv_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_alpha_processing.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_alpha_processing_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_cost.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_cost_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_cpu.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_dec.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_dec_clip_tables.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_dec_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_enc_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_filters.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_filters_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless_enc_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_lossless_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_rescaler.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_rescaler_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_ssim.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_upsampling.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_upsampling_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_yuv.c" = "-Os -w";
+				"ThirdParty/libwebp/src/dsp/webp_yuv_neon.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_alpha_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_analysis_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_backward_references_cost_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_backward_references_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_config_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_cost_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_filter_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_frame_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_histogram_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_iterator_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_near_lossless_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_csp_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_rescale_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_picture_tools_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_predictor_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_quant_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_syntax_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_token_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_tree_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_vp8l_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/enc/webp_webp_enc.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_bit_writer_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_color_cache_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_filters_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_huffman_encode_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_palette.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_quant_levels_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_random_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_rescaler_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_thread_utils.c" = "-Os -w";
+				"ThirdParty/libwebp/src/utils/webp_utils.c" = "-Os -w";
+			};
+			target = 8F311F98304F03BB0017D14F /* Compositor */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		8F311F9B304F03BB0017D14F /* Compositor */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				C0DE5EB000000000000000A1 /* Exceptions for "Compositor" folder in "Compositor" target */,
+			);
 			path = Compositor;
 			sourceTree = "<group>";
 		};
@@ -47,6 +143,11 @@
 		8F311FB3304F03BC0017D14F /* CompositorUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = CompositorUITests;
+			sourceTree = "<group>";
+		};
+		C0DE5A1E0000000000000002 /* CompositorMCP */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CompositorMCP;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -74,6 +175,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0DE5A1E0000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -82,6 +190,7 @@
 			children = (
 				8F311F9B304F03BB0017D14F /* Compositor */,
 				8F311FA9304F03BC0017D14F /* CompositorTests */,
+				C0DE5A1E0000000000000002 /* CompositorMCP */,
 				8F311FB3304F03BC0017D14F /* CompositorUITests */,
 				8F311F9A304F03BB0017D14F /* Products */,
 			);
@@ -93,6 +202,7 @@
 				8F311F99304F03BB0017D14F /* Compositor.app */,
 				8F311FA6304F03BC0017D14F /* CompositorTests.xctest */,
 				8F311FB0304F03BC0017D14F /* CompositorUITests.xctest */,
+				C0DE5A1E0000000000000001 /* compositor-mcp */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -107,10 +217,12 @@
 				8F311F95304F03BB0017D14F /* Sources */,
 				8F311F96304F03BB0017D14F /* Frameworks */,
 				8F311F97304F03BB0017D14F /* Resources */,
+				C0DE5A1E000000000000000B /* Embed MCP Helper */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C0DE5A1E0000000000000009 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				8F311F9B304F03BB0017D14F /* Compositor */,
@@ -169,6 +281,27 @@
 			productReference = 8F311FB0304F03BC0017D14F /* CompositorUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		C0DE5A1E0000000000000005 /* compositor-mcp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C0DE5A1E0000000000000006 /* Build configuration list for PBXNativeTarget "compositor-mcp" */;
+			buildPhases = (
+				C0DE5A1E0000000000000003 /* Sources */,
+				C0DE5A1E0000000000000004 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C0DE5A1E0000000000000002 /* CompositorMCP */,
+			);
+			name = "compositor-mcp";
+			packageProductDependencies = (
+			);
+			productName = "compositor-mcp";
+			productReference = C0DE5A1E0000000000000001 /* compositor-mcp */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -189,6 +322,9 @@
 					8F311FAF304F03BC0017D14F = {
 						CreatedOnToolsVersion = 26.6;
 						TestTargetID = 8F311F98304F03BB0017D14F;
+					};
+					C0DE5A1E0000000000000005 = {
+						CreatedOnToolsVersion = 26.6;
 					};
 				};
 			};
@@ -212,6 +348,7 @@
 				8F311F98304F03BB0017D14F /* Compositor */,
 				8F311FA5304F03BC0017D14F /* CompositorTests */,
 				8F311FAF304F03BC0017D14F /* CompositorUITests */,
+				C0DE5A1E0000000000000005 /* compositor-mcp */,
 			);
 		};
 /* End PBXProject section */
@@ -262,6 +399,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0DE5A1E0000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -274,6 +418,11 @@
 			isa = PBXTargetDependency;
 			target = 8F311F98304F03BB0017D14F /* Compositor */;
 			targetProxy = 8F311FB1304F03BC0017D14F /* PBXContainerItemProxy */;
+		};
+		C0DE5A1E0000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C0DE5A1E0000000000000005 /* compositor-mcp */;
+			targetProxy = C0DE5A1E000000000000000A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -413,7 +562,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 95;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
@@ -430,7 +579,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.5;
+				MARKETING_VERSION = 2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -438,6 +587,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Compositor/ThirdParty/libwebp";
 				SWIFT_OBJC_BRIDGING_HEADER = "Compositor/Compositor-Bridging-Header.h";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
@@ -452,7 +602,7 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Compositor.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 95;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				ENABLE_APP_SANDBOX = YES;
@@ -469,7 +619,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.5;
+				MARKETING_VERSION = 2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -477,6 +627,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Compositor/ThirdParty/libwebp";
 				SWIFT_OBJC_BRIDGING_HEADER = "Compositor/Compositor-Bridging-Header.h";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
@@ -488,12 +639,12 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 95;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.4.5;
+				MARKETING_VERSION = 2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -510,12 +661,12 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 95;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.4.5;
+				MARKETING_VERSION = 2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -531,11 +682,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 95;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.4.5;
+				MARKETING_VERSION = 2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -551,11 +702,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 95;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.4.5;
+				MARKETING_VERSION = 2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.wonderassembly.compositor.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -564,6 +715,31 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TEST_TARGET_NAME = Compositor;
+			};
+			name = Release;
+		};
+		C0DE5A1E0000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		C0DE5A1E0000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 3E4X3B9Z9T;
+				ENABLE_HARDENED_RUNTIME = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
 		};
@@ -602,6 +778,15 @@
 			buildConfigurations = (
 				8F311FC1304F03BC0017D14F /* Debug */,
 				8F311FC2304F03BC0017D14F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C0DE5A1E0000000000000006 /* Build configuration list for PBXNativeTarget "compositor-mcp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0DE5A1E0000000000000007 /* Debug */,
+				C0DE5A1E0000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

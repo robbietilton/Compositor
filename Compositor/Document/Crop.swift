@@ -2,6 +2,17 @@ import Foundation
 import CoreGraphics
 
 nonisolated enum CropGeometry {
+    static func ratio(_ text: String) -> CGFloat? {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let width = Double(parts[0].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
+              let height = Double(parts[1].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        let ratio = CGFloat(width / height)
+        guard ratio.isFinite, (1 / DocumentLimits.maxSideExtent...DocumentLimits.maxSideExtent).contains(ratio) else { return nil }
+        return ratio
+    }
+
     static func snapped(_ rect: CGRect) -> CGRect {
         let rect = rect.standardized
         let x = rect.minX.rounded(), y = rect.minY.rounded()
@@ -27,10 +38,12 @@ nonisolated enum CropGeometry {
 }
 
 struct CropDrag {
-    enum Mode { case create, move, resize(Int) }
+    enum Mode { case create, move, resize(Int), corner(Int) }
     let start: CGPoint
     let original: CGRect
     let mode: Mode
+    /// With Perspective on, the corners the drag started from.
+    var corners: [CGPoint]? = nil
     /// `symmetric` (Option held) keeps the frame's center fixed: the opposite edges move with the dragged ones.
     func updated(to point: CGPoint, ratio: CGFloat?, symmetric: Bool = false) -> CGRect {
         switch mode {
@@ -41,7 +54,20 @@ struct CropDrag {
             let drag = TransformDrag(original: transform, start: start, mode: .resize(index))
             let next = drag.updated(to: point, lockRatio: ratio != nil, shift: false, option: symmetric)
             return CropGeometry.snapped(CGRect(origin: next.origin, size: next.size))
+        case .corner: return original
         }
+    }
+
+    /// With Perspective on: where dragging one corner, or inside the shape, takes the corners. Nil for a new frame.
+    func updatedCorners(to point: CGPoint) -> [CGPoint]? {
+        guard var corners else { return nil }
+        let dx = point.x - start.x, dy = point.y - start.y
+        switch mode {
+        case .corner(let index): corners[index] = CGPoint(x: corners[index].x + dx, y: corners[index].y + dy)
+        case .move: corners = corners.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        case .create, .resize: return nil
+        }
+        return corners
     }
 }
 
@@ -69,6 +95,7 @@ nonisolated struct CropSnap {
         guard tolerance > 0 else { return rect }
         let horizontal: Bool, vertical: Bool
         switch drag.mode {
+        case .corner: return rect
         case .move:
             func shift(_ edges: [CGFloat], _ targets: [CGFloat]) -> CGFloat {
                 edges.compactMap { edge in nearest(edge, in: targets).map { $0 - edge } }.min { abs($0) < abs($1) } ?? 0
@@ -217,23 +244,29 @@ extension EditorSession {
     }
     var cropRatio: CGFloat? {
         switch cropRatioChoice {
-        case "Original": return document.map { CGFloat($0.width) / CGFloat($0.height) }
-        case "1:1": return 1
-        case "4:3": return 4 / 3
-        case "3:4": return 3 / 4
-        case "16:9": return 16 / 9
-        case "9:16": return 9 / 16
-        default: return nil
+        case "Canvas": return document.map { CGFloat($0.width) / CGFloat($0.height) }
+        default: return CropGeometry.ratio(cropRatioChoice)
         }
     }
-    func cancelCrop() { cropRect = nil }
+    func cancelCrop() { cropRect = nil; cropCorners = nil }
     func changeCropRatio() {
+        guard !cropPerspective else { return }
+        // Leaving Perspective starts the new crop from the four corners' bounds.
+        if cropCorners != nil, let rect = cropRect {
+            let snapped = CropGeometry.snapped(rect)
+            cropRect = CropGeometry.valid(snapped) ? snapped : nil
+        }
+        cropCorners = nil
         guard let rect = visibleCropRect, let ratio = cropRatio else { return }
-        let height = rect.width / ratio
-        let next = CropGeometry.snapped(CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height))
+        let height = min(DocumentLimits.maxSideExtent, max(1, rect.width / ratio))
+        let width = height * ratio
+        // Round the origin and size independently so a half-pixel origin can't add a pixel to the height.
+        let next = CGRect(x: rect.minX.rounded(), y: (rect.midY - height / 2).rounded(),
+                          width: width.rounded(), height: height.rounded())
         if CropGeometry.valid(next) { cropRect = next }
     }
     func commitCrop() async {
+        if let corners = cropCorners { return await commitPerspectiveCrop(corners) }
         guard canStartProjectOperation, let rect = cropRect, CropGeometry.valid(rect),
               let snapshot = projectSnapshot() else { return }
         isProjectBusy = true

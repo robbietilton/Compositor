@@ -13,8 +13,16 @@ nonisolated enum LayerHierarchy {
         func visit(_ parent: UUID?, depth: Int, visible: Bool) {
             guard depth <= 64 else { return }
             let siblings = children[parent] ?? []
+            // Bottom up, as `LayerOrder` works them out: a layer clipped to one below it that doesn't show is hidden too.
+            var shown = Set<UUID>(), below = Set<UUID>()
+            for layer in siblings {
+                if visible && layer.isVisible, !(layer.maskSourceID.map { below.contains($0) && !shown.contains($0) } ?? false) {
+                    shown.insert(layer.id)
+                }
+                below.insert(layer.id)
+            }
             for layer in topFirst ? Array(siblings.reversed()) : siblings {
-                let effective = visible && layer.isVisible
+                let effective = shown.contains(layer.id)
                 result.append(Entry(layer: layer, depth: depth, visible: effective))
                 if layer.isGroup == true, !collapsed.contains(layer.id) {
                     visit(layer.id, depth: depth + 1, visible: effective)
@@ -70,7 +78,7 @@ extension ImageLayer {
     }
     var hierarchyRecord: ProjectLayerRecord {
         ProjectLayerRecord(id: id, name: name, isVisible: isVisible, transform: transform,
-            imageFile: asset == nil ? nil : "\(id.uuidString).png", parentID: parentID, isGroup: isGroup, opacity: opacity, blendMode: blendMode, maskFile: mask == nil ? nil : "\(id.uuidString).mask.png", maskEnabled: mask?.isEnabled, maskSourceID: maskSourceID, adjustment: adjustment, maskPlacement: mask?.placement, maskLinked: mask?.isLinked)
+            imageFile: asset?.file(for: id), parentID: parentID, isGroup: isGroup, opacity: opacity, blendMode: blendMode, maskFile: mask == nil ? nil : "\(id.uuidString).mask.png", maskEnabled: mask?.isEnabled, maskSourceID: maskSourceID, adjustment: adjustment, maskPlacement: mask?.placement, maskLinked: mask?.isLinked)
     }
 }
 nonisolated extension ProjectLayerRecord {
@@ -104,11 +112,13 @@ nonisolated enum LayerOrder {
         let parentID: UUID?
         let isGroup: Bool
         let isVisible: Bool
+        /// The layer it's clipped to.
+        let maskSourceID: UUID?
     }
     struct Result {
         /// Every layer and folder, in the order `LayerHierarchy.entries` lists them.
         let order: [UUID]
-        /// The ones that show: visible, in folders that are.
+        /// The ones that show: visible, in folders that are, and clipped to a layer that shows, if clipped.
         let visible: Set<UUID>
         /// The layers that show, folders left out, bottom to top.
         let drawn: [UUID]
@@ -117,14 +127,19 @@ nonisolated enum LayerOrder {
     nonisolated(unsafe) private static var last: (nodes: [Node], result: Result)?
 
     static func resolve(_ layers: [ImageLayer]) -> Result {
-        let nodes = layers.map { Node(id: $0.id, parentID: $0.parentID, isGroup: $0.isGroup, isVisible: $0.isVisible) }
+        let nodes = layers.map { Node(id: $0.id, parentID: $0.parentID, isGroup: $0.isGroup, isVisible: $0.isVisible, maskSourceID: $0.maskSourceID) }
         if let known = lock.withLock({ last }), known.nodes == nodes { return known.result }
         let children = Dictionary(grouping: nodes, by: \.parentID)
         var order: [UUID] = [], visible = Set<UUID>(), drawn: [UUID] = []
         func visit(_ parent: UUID?, depth: Int, shown: Bool) {
             guard depth <= 64 else { return }
+            var below = Set<UUID>()
             for node in children[parent] ?? [] {
-                let effective = shown && node.isVisible
+                var effective = shown && node.isVisible
+                // Hiding a clipping stack's base hides the layers clipped to it, as in Photoshop; drawn on their own
+                // they showed whole.
+                if let base = node.maskSourceID, below.contains(base), !visible.contains(base) { effective = false }
+                below.insert(node.id)
                 order.append(node.id)
                 if effective {
                     visible.insert(node.id)
@@ -149,6 +164,19 @@ extension EditorSession {
         if valid != selectedLayerIDs { commitTransform(); resolveGradient() }
         activeLayerID = primary.flatMap { valid.contains($0) ? $0 : nil } ?? valid.first
         selectedLayerIDs = valid
+        revealActiveLayer()
+    }
+
+    /// Open the active layer's ancestors so a canvas selection can be seen in the Layers panel.
+    func revealActiveLayer() {
+        guard !collapsedGroupIDs.isEmpty, let activeLayerID else { return }
+        let byID = Dictionary(uniqueKeysWithValues: (document?.layers ?? []).map { ($0.id, $0) })
+        var parent = byID[activeLayerID]?.parentID
+        var seen: Set<UUID> = [activeLayerID]
+        while let id = parent, seen.insert(id).inserted {
+            collapsedGroupIDs.remove(id)
+            parent = byID[id]?.parentID
+        }
     }
 
     /// Cmd-Shift-click on the canvas: adds a layer to the selection, or takes it out again when it is already in it.

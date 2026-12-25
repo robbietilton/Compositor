@@ -24,18 +24,25 @@ final class WarpStroke {
     let strength: CGFloat
     let width: Int
     let height: Int
-    let context: CGContext
+    private(set) var context: CGContext
     private let pixels: UnsafeMutablePointer<UInt8>
     /// Every dab's center, for painting the result into the layer.
     private(set) var points: [CGPoint] = []
     /// The working copy on the GPU, where the dabs run when there is one (see MetalWarp).
     let gpu: MetalWarp?
     private var cpuImage: CGImage?
+    /// Where the GPU's dabs have changed the working copy since `context` last read it back, top-left rows.
+    private var unread: CGRect?
+    /// Everywhere the stroke's dabs have reached, in document points: nothing outside it has changed.
+    private(set) var touched: CGRect?
     /// The working copy as an image, fetched from the GPU the first time it's asked for after a dab.
     var image: CGImage? {
         guard let gpu else { return cpuImage }
         if cpuImage == nil {
-            gpu.read(into: context)
+            // Only what the dabs reached since the last read: the rest of `context` already matches, and reading back
+            // the whole layer was most of the wait on release.
+            if let unread { gpu.read(into: context, region: unread) }
+            unread = nil
             cpuImage = context.makeImage()
         }
         return cpuImage
@@ -45,20 +52,35 @@ final class WarpStroke {
     private var carried: [Float] = []
     private var scratch: [Float] = []
 
-    init(layer: ImageLayer, image: CGImage, transform: LayerTransform, canvas: CGSize, mode: BlurToolMode, settings: BrushSettings,
-         useGPU: Bool = true) throws {
+    /// `deep`: a 16-bit layer's 16-bit pixels (`DeepLayer`). With the GPU the working copy is then 16-bit too, so the
+    /// stroke keeps the layer's precision; the CPU dabs work at 8 bits.
+    init(layer: ImageLayer, image: CGImage, deep: CGImage? = nil, transform: LayerTransform, canvas: CGSize, mode: BlurToolMode,
+         settings: BrushSettings, useGPU: Bool = true) throws {
         self.layer = layer
         self.mode = mode
         diameter = max(2, settings.diameter)
         hardness = min(0.98, max(0, settings.hardness))
         strength = min(1, max(0.01, settings.opacity))
         width = Int(canvas.width); height = Int(canvas.height)
-        context = try BrushRaster.context(width: width, height: height, mask: false)
-        LayerRenderer.draw(image, transform: transform, center: transform.center, in: context)
+        var gpu: MetalWarp?
+        if useGPU, let deep, MetalWarp.pipelines != nil {
+            let wide = try DeepLayer.context(width: width, height: height, hdr: DeepLayer.isHDR(deep))
+            LayerRenderer.draw(deep, transform: transform, center: transform.center, in: wide)
+            gpu = MetalWarp(pixels: wide)
+            context = wide
+        } else {
+            context = try BrushRaster.context(width: width, height: height, mask: false)
+            LayerRenderer.draw(image, transform: transform, center: transform.center, in: context)
+            if useGPU { gpu = MetalWarp(pixels: context) }
+        }
+        if gpu == nil, context.bitsPerComponent != 8 {
+            context = try BrushRaster.context(width: width, height: height, mask: false)
+            LayerRenderer.draw(image, transform: transform, center: transform.center, in: context)
+        }
+        self.gpu = gpu
         guard let data = context.data else { throw ExportError.render }
-        // Top-left rows: a document point's row is its y.
+        // Top-left rows: a document point's row is its y. Only the CPU dabs use these, on an 8-bit copy.
         pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
-        gpu = useGPU ? MetalWarp(pixels: context) : nil
         cpuImage = context.makeImage()
     }
 
@@ -84,8 +106,10 @@ final class WarpStroke {
         let distance = hypot(point.x - from.x, point.y - from.y)
         // Smudge drags the pixels one dab's spacing at a time and mixes them with what's there: spaced widely, each step
         // left a faint copy of what it dragged, echoes along the stroke. A pixel apart (a little more for a huge brush)
-        // the steps run together into one smear, as Photoshop's does.
-        let spacing = max(1, diameter * (mode == .smudge ? 0.005 : 0.025))
+        // the steps run together into one smear, as Photoshop's does. Liquify moves the layer's untouched pixels by a
+        // running offset, so its steps cost no sharpness; at a fortieth of the brush apart a big brush moved in visible
+        // jumps, so it steps every hundred and twenty-fifth.
+        let spacing = max(1, diameter * (mode == .smudge ? 0.005 : 0.008))
         guard distance >= spacing else { return }
         let steps = Int((distance / spacing).rounded(.up))
         var previous = from
@@ -97,6 +121,11 @@ final class WarpStroke {
                 else { gpu.push(from: previous, to: next, radius: radius, diameter: diameter, hardness: hardness, strength: strength) }
             } else if mode == .smudge { smudge(at: next) } else { push(from: previous, to: next) }
             points.append(next)
+            // A dab changes only the pixels within its radius of where it lands.
+            let reach = CGFloat(radius + 2)
+            let dab = CGRect(x: next.x - reach, y: next.y - reach, width: reach * 2, height: reach * 2)
+            touched = touched.map { $0.union(dab) } ?? dab
+            if gpu != nil { unread = unread.map { $0.union(dab) } ?? dab }
             previous = next
         }
         last = point
@@ -198,13 +227,17 @@ final class WarpStroke {
 
 extension EditorSession {
     func beginWarp(at point: CGPoint) {
-        guard canPaint, !isMaskSelected, let layer = activeLayer, let image = layer.asset?.image, let document else {
+        guard canPaint, !isMaskSelected, let active = activeLayer, let document else {
             brushError = isMaskSelected ? "Smudge and Liquify work on a layer's pixels, not its mask." : paintRefusal
             return
         }
+        pauseGIFForEditing(for: active.id)
+        let layer = pixelEditingLayer(for: active)
+        guard let image = layer.asset?.image else { return }
         finishOpacityEdit()
         do {
-            let stroke = try WarpStroke(layer: layer, image: image, transform: displayedTransform(for: layer),
+            let stroke = try WarpStroke(layer: layer, image: image, deep: try layer.asset.flatMap { try DeepLayer.flattened($0) },
+                                        transform: displayedTransform(for: layer),
                                         canvas: document.size, mode: blurMode, settings: brushSettings)
             stroke.append(point)
             warpStroke = stroke
@@ -213,34 +246,20 @@ extension EditorSession {
         } catch { brushError = error.localizedDescription }
     }
 
-    /// Paints the finished Smudge or Liquify result into the layer's pixels along the stroke, as one undo step.
+    /// Puts the finished Smudge or Liquify result into the layer's pixels, as one undo step: copied in over the area
+    /// the stroke reached, which is the only place it changed anything. Replaying the stroke with a solid tip to copy
+    /// it, as this once did, was most of the wait on letting go of a big brush.
     func finishWarp() {
         guard let warp = warpStroke else { return }
         warpStroke = nil
         brushRevision += 1
-        guard !warp.points.isEmpty, let result = warp.image,
+        guard let touched = warp.touched, let result = warp.image,
               let current = document?.layers.first(where: { $0.id == warp.layer.id }),
-              current.asset?.image === warp.layer.asset?.image, current.transform == warp.layer.transform else { return }
+              pixelEditTargetMatches(current, original: warp.layer) else { return }
         do {
-            var settings = brushSettings
-            // A hard tip a little wider than the brush covers everything the stroke moved.
-            settings.diameter = warp.diameter + 4
-            settings.hardness = 1
-            settings.opacity = 1
-            let stroke = try makeRasterEdit(for: current, settings: settings)
-            stroke.clone = (result, CGRect(x: 0, y: 0, width: result.width, height: result.height), false)
-            stroke.replacesWithClone = true
+            let stroke = try makeRasterEdit(for: current, settings: brushSettings)
             stroke.editName = warp.mode.rawValue
-            // The tip is solid and a little wider than the brush, so a point every twentieth of its width covers what
-            // every dab did: a big brush on a big canvas lays thousands of dabs, and replaying each one stalled the release.
-            let spacing = max(1, warp.diameter * 0.05)
-            var kept: CGPoint?
-            for (index, point) in warp.points.enumerated() {
-                if let kept, index < warp.points.count - 1, hypot(point.x - kept.x, point.y - kept.y) < spacing { continue }
-                try stroke.append(point)
-                kept = point
-            }
-            try stroke.flush()
+            try stroke.replace(with: result, in: touched)
             if !stroke.patches.isEmpty { try commitPaintSnapshot(stroke) }
         } catch { brushError = error.localizedDescription }
     }

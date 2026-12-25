@@ -33,6 +33,31 @@ struct BrushTests {
             patches: stroke.patches, pixelWidth: stroke.width, pixelHeight: stroke.height, paintingMask: stroke.isMask, sourceRect: stroke.sourceRect, in: context)
         return try #require(context.makeImage())
     }
+    /// A Shift stroke stays on its line to the end: letting go off the line paints nothing out to the pointer.
+    @Test func shiftStrokeEndsOnItsLineWhereverTheMouseIsLetGo() async throws {
+        let session = makeSession(width: 400, height: 300)
+        let view = CanvasView(session: session)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 450), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        let size = try #require(session.document?.size)
+        session.viewport.resize(to: view.bounds.size, backingScale: 1, documentSize: size)
+        func event(_ type: NSEvent.EventType, _ pixel: CGPoint) throws -> NSEvent {
+            let p = session.viewport.viewPoint(from: pixel, documentSize: size)
+            return try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x, y: view.bounds.height - p.y),
+                modifierFlags: .shift, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 100, y: 150)))
+        for x in stride(from: 110, through: 300, by: 10) {
+            view.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: CGFloat(x), y: 152)))
+        }
+        view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 300, y: 260)))
+        #expect(session.brushStroke == nil)
+        let image = try await render(session)
+        #expect(try pixel(image, x: 200, y: 150)[3] == 255, "the line itself is painted")
+        #expect(try pixel(image, x: 300, y: 220)[3] == 0, "nothing runs from the line's end to where the mouse was let go")
+    }
     /// The brush's size and hardness keys work wherever focus sits in the editor window — the
     /// Layers panel, a header control, nothing at all — but never while typing in a text field.
     @Test func bracketKeysReachTheBrushWhereverFocusIsExceptTextFields() throws {
@@ -147,10 +172,10 @@ struct BrushTests {
         #expect(try pixel(live, x: 40, y: 40)[3] > 230)
         // 0% hardness feathers along a Gaussian across the whole radius: about half
         // strength at half radius, faint near the rim, nothing beyond it.
-        let half = try pixel(live, x: 50, y: 40)[3]
+        let half = try pixel(live, x: 53, y: 40)[3]
         #expect(half > 95 && half < 140)
-        #expect(try pixel(live, x: 57, y: 40)[3] < 40)
-        #expect(try pixel(live, x: 64, y: 40)[3] == 0)
+        #expect(try pixel(live, x: 64, y: 40)[3] < 40)
+        #expect(try pixel(live, x: 68, y: 40)[3] == 0)
         session.cancelBrush()
         #expect(session.document == before)
         session.beginBrush(at: CGPoint(x: -100, y: -100))
@@ -281,15 +306,16 @@ struct BrushTests {
             await session.finishBrush()
             let layer = try #require(session.activeLayer)
             let image = try #require(layer.asset?.image)
-            #expect(image.width <= 20 && image.height <= 20)
-            #expect(layer.transform.origin.x >= 290 && layer.transform.origin.y >= 90)
+            let extent = hardness == 0 ? 28 : 20
+            #expect(image.width <= extent && image.height <= extent)
+            #expect(layer.transform.origin.x >= 300 - CGFloat(extent) / 2 && layer.transform.origin.y >= 100 - CGFloat(extent) / 2)
             let top = try (0..<image.width).map { try pixel(image, x: $0, y: 0)[3] }
             let bottom = try (0..<image.width).map { try pixel(image, x: $0, y: image.height - 1)[3] }
             let left = try (0..<image.height).map { try pixel(image, x: 0, y: $0)[3] }
             let right = try (0..<image.height).map { try pixel(image, x: image.width - 1, y: $0)[3] }
             #expect([top, bottom, left, right].allSatisfy { $0.contains { $0 > 0 } })
             let result = try await render(session)
-            for x in 288...312 { #expect(try pixel(result, x: x, y: 100) == pixel(live, x: x, y: 100)) }
+            for x in 284...316 { #expect(try pixel(result, x: x, y: 100) == pixel(live, x: x, y: 100)) }
             session.undo()
             #expect(session.activeLayer?.asset == nil)
             session.redo()
@@ -328,7 +354,10 @@ struct BrushTests {
         session.continueBrush(at: CGPoint(x: 180, y: 40))
         let stroke = try pixel(try preview(try #require(session.brushStroke), canvas: session.document!.size), x: 100, y: 50)[3]
         #expect(stroke > single + 60)
-        #expect(stroke <= 255)
+        let image = try preview(try #require(session.brushStroke), canvas: session.document!.size)
+        let feather = try pixel(image, x: 100, y: 60)[3]
+        #expect((25...140).contains(feather), "The nominal brush radius should still be feathered")
+        #expect(try pixel(image, x: 100, y: 40)[3] >= 245)
         session.cancelBrush()
     }
     /// Dabs are spaced apart to keep wide brushes fast, which is only safe while the stroke

@@ -2,6 +2,8 @@ import SwiftUI
 
 /// View > Grid Settings…: every change shows on the canvas at once through `preview`; Cancel puts back what was there.
 struct GridSettingsSheet: View {
+    static let colorPickerTitle = "Grid Color"
+
     let session: EditorSession
     let preview: (LayoutGrid, GridAppearance) -> Void
     let finish: ((LayoutGrid, GridAppearance)?) -> Void
@@ -48,17 +50,14 @@ struct GridSettingsSheet: View {
         appearance.opacity = min(max(value, GridAppearance.opacityRange.lowerBound), GridAppearance.opacityRange.upperBound)
     }
 
-    var body: some View { sheet.roundedControls() }
-
-    @ViewBuilder private var sheet: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Grid").font(.title2.bold())
             HStack {
                 Text("Color").frame(width: 110, alignment: .leading)
                 Picker("Color", selection: $appearance.preset) {
                     ForEach(GridAppearance.Preset.allCases) { Text($0.rawValue).tag($0) }
                 }.labelsHidden()
-                DialogColorSwatch(title: "Grid Color", color: swatchColor, session: session)
+                DialogColorSwatch(title: Self.colorPickerTitle, color: swatchColor, session: session)
                     .help("Choose a custom grid color")
             }
             HStack {
@@ -70,7 +69,7 @@ struct GridSettingsSheet: View {
             HStack {
                 Text("Opacity").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 0.5, value: $appearance.opacity, range: GridAppearance.opacityRange)
-                Slider(value: Binding(get: { Double(appearance.opacity) }, set: { appearance.opacity = Int($0.rounded()) }),
+                AppSlider(value: Binding(get: { Double(appearance.opacity) }, set: { appearance.opacity = Int($0.rounded()) }),
                        in: Double(GridAppearance.opacityRange.lowerBound)...Double(GridAppearance.opacityRange.upperBound))
                 TextField("Opacity", value: Binding(get: { appearance.opacity }, set: setOpacity), format: .number)
                     .frame(width: 48).multilineTextAlignment(.trailing)
@@ -82,19 +81,26 @@ struct GridSettingsSheet: View {
                 Text("Gridline every").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 1, value: $spacing, range: LayoutGrid.spacingRange)
                 TextField("Gridline every", value: $spacing, format: .number)
+                    .arrowSteps(value: { Double(spacing) }, change: {
+                        spacing = min(LayoutGrid.spacingRange.upperBound, max(LayoutGrid.spacingRange.lowerBound, Int($0.rounded())))
+                    })
                 Text("pixels").foregroundStyle(.secondary)
             }
             HStack {
                 Text("Subdivisions").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 0.2, value: $subdivisions, range: LayoutGrid.subdivisionRange)
                 TextField("Subdivisions", value: $subdivisions, format: .number)
+                    .arrowSteps(value: { Double(subdivisions) }, change: {
+                        subdivisions = min(LayoutGrid.subdivisionRange.upperBound,
+                                           max(LayoutGrid.subdivisionRange.lowerBound, Int($0.rounded())))
+                    })
             }
             Text(valid ? "A subdivision every \(Double(grid.step).formatted(.number.precision(.fractionLength(0...2)))) pixels."
                        : "Use gridlines every \(LayoutGrid.spacingRange.lowerBound)–\(LayoutGrid.spacingRange.upperBound.formatted()) pixels and \(LayoutGrid.subdivisionRange.lowerBound)–\(LayoutGrid.subdivisionRange.upperBound) subdivisions, no more than the pixels between gridlines.")
                 .foregroundStyle(valid ? Color.secondary : Color.orange).font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Cancel") { DialogColorSwatch.closePicker(session); finish(nil) }.configuredNativeShortcut(.escape)
+                Button("Cancel") { finish(nil) }.configuredNativeShortcut(.escape)
                 Button("Restore Defaults") {
                     spacing = LayoutGrid().spacing
                     subdivisions = LayoutGrid().subdivisions
@@ -107,7 +113,7 @@ struct GridSettingsSheet: View {
                 Spacer()
                 Button("OK") {
                     guard valid else { return }
-                    DialogColorSwatch.closePicker(session)
+                    DialogColorSwatch.closePicker(session, title: Self.colorPickerTitle)
                     finish((grid, appearance))
                 }
                 .configuredNativeShortcut(.return)

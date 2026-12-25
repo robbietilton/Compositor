@@ -114,16 +114,28 @@ import CoreImage
         if let stroke, !stroke.inside, let ring = try? LayerEffectsRenderer.ringCoverage(pixels, in: outer.size, stroke: stroke) {
             fill(stroke.color, alpha: stroke.opacity, coverage: ring, in: placed(outer))
         }
-        BrushRaster.draw(pixels, in: placed(outer), mask: false, context: context)
+        // An inner glow recolors the pixels themselves, keeping their alpha, as the full renderer does.
+        var shown = pixels
         if let glow = effects.innerGlow, glow.isEnabled, glow.size > 0, glow.opacity > 0,
            let coverage = try? LayerEffectsRenderer.innerGlowCoverage(
                 pixels,
                 placed: CGRect(origin: .zero, size: outer.size),
                 size: outer.size,
                 glow: glow
-           ) {
-            fill(glow.color, alpha: glow.opacity, coverage: coverage, in: placed(outer))
+           ), let layer = try? BrushRaster.copy(pixels) {
+            LayerEffectsRenderer.recolor(layer, glow.color, alpha: glow.opacity, amount: coverage,
+                                         in: CGRect(origin: .zero, size: outer.size))
+            shown = layer.makeImage() ?? pixels
         }
+        if effects.fillOpacity < 1 {
+            // Only the inner glow is laid on the pixels here, so it alone is kept as they fade.
+            var interior = LayerEffects()
+            interior.innerGlow = effects.innerGlow
+            shown = (try? LayerEffectsRenderer.faded(shown, shown: pixels, in: CGRect(origin: .zero, size: outer.size),
+                                                     size: outer.size, by: effects.fillOpacity, interior: interior)) ?? shown
+        }
+        // Over the stroke and shadow, which would be wiped out beneath transparent pixels if the pixels replaced them.
+        LayerEffectsRenderer.draw(shown, in: placed(outer), context: context)
         if let stroke, stroke.inside, let ring = try? LayerEffectsRenderer.ringCoverage(pixels, in: outer.size, stroke: stroke) {
             fill(stroke.color, alpha: stroke.opacity, coverage: ring, in: placed(outer))
         }
