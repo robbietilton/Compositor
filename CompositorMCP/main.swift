@@ -281,8 +281,13 @@ struct Editor {
         let until = Date().addingTimeInterval(options.timeout)
         while !FileManager.default.fileExists(atPath: response.path) {
             guard Date() < until else {
-                throw Problem("Compositor didn’t respond. Check for an open dialog, and inspect the project before "
-                              + "retrying an edit.")
+                // The app removes a request as it takes it.
+                if FileManager.default.fileExists(atPath: request) {
+                    throw Problem("Compositor didn’t pick up the request, so nothing was changed. Check that it’s running "
+                                  + "and up to date, then try again.")
+                }
+                throw Problem("Compositor took the request but didn’t answer in time. Check for an open dialog, and "
+                              + "inspect the project before retrying an edit.")
             }
             usleep(25_000)
         }

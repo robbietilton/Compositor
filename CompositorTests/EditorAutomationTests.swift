@@ -18,6 +18,45 @@ struct EditorAutomationTests {
         #expect(!EditorAutomation.isRequest(mailbox.appendingPathComponent(id + ".png")))
     }
 
+    /// The sandboxed test host can't make folders in the real one.
+    private var ownMailbox: URL { FileManager.default.temporaryDirectory.standardizedFileURL }
+    private func take(_ folder: URL) -> EditorAutomation.Delivery { EditorAutomation.take(folder, mailbox: ownMailbox.path) }
+
+    private func requestFolder(_ body: String? = nil, permissions: mode_t = 0o700) throws -> URL {
+        let id = UUID().uuidString.lowercased()
+        let folder = ownMailbox.appendingPathComponent(id + ".comp", isDirectory: true)
+        try #require(mkdir(folder.path, 0o700) == 0)
+        let file = folder.appendingPathComponent("request.json")
+        try Data((body ?? "{\"id\": \"\(id)\", \"action\": \"list_projects\"}").utf8).write(to: file)
+        try #require(chmod(file.path, 0o600) == 0)
+        try #require(chmod(folder.path, permissions) == 0)
+        return folder
+    }
+
+    /// A request is carried out once; one that can't be is answered with why, not left to time out.
+    @Test func aRequestIsTakenOnceAndABadOneSaysWhy() throws {
+        let good = try requestFolder()
+        let open = try requestFolder(permissions: 0o755)
+        let garbled = try requestFolder("not a request")
+        defer { for folder in [good, open, garbled] { try? FileManager.default.removeItem(at: folder) } }
+        guard case .request(let request) = take(good) else { Issue.record("not taken"); return }
+        #expect(request["action"] as? String == "list_projects")
+        guard case .alreadyTaken = take(good) else { Issue.record("taken twice"); return }
+        guard case .refused(let reason) = take(open) else { Issue.record("a folder others can open"); return }
+        #expect(reason.contains("other users"))
+        guard case .refused = take(garbled) else { Issue.record("a garbled request"); return }
+    }
+
+    /// The reply arrives whole, with nothing left beside it.
+    @Test func theReplyIsWrittenBesideTheRequest() throws {
+        let folder = try requestFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        EditorAutomation.answer(["error": "No"], in: folder)
+        let data = try Data(contentsOf: folder.appendingPathComponent("response.json"))
+        #expect(try JSONSerialization.jsonObject(with: data) as? [String: String] == ["error": "No"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["request.json", "response.json"])
+    }
+
     /// A file opened with no request about is the person's own, and opens as usual; one that comes while a request is
     /// in flight is kept for it, and if no request takes it, it's opened as usual after all.
     @Test func aFileIsKeptOnlyWhileARequestIsInFlight() async {

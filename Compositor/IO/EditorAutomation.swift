@@ -76,17 +76,16 @@ final class EditorAutomation {
             defer { inFlight = max(0, inFlight - 1) }
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-            let root = Self.mailbox
-            let url = folder.appendingPathComponent("request.json")
-            guard folder.deletingLastPathComponent().standardizedFileURL.path == root,
-                  let id = UUID(uuidString: folder.deletingPathExtension().lastPathComponent),
-                  Self.privateItem(folder, type: .typeDirectory),
-                  Self.privateItem(url, type: .typeRegular, maximumSize: 256 * 1024),
-                  let data = try? Data(contentsOf: url), data.count <= 256 * 1024,
-                  let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  request["id"] as? String == id.uuidString.lowercased() else { continue }
-            // Claim once, even if Launch Services delivers the event again.
-            guard (try? FileManager.default.removeItem(at: url)) != nil else { continue }
+            let request: [String: Any]
+            switch Self.take(folder) {
+            case .request(let taken): request = taken
+            case .alreadyTaken: continue
+            case .refused(let reason):
+                // Said rather than dropped, which the companion could only report as no response.
+                NSLog("MCP request refused: \(reason)")
+                Self.answer(["error": "Compositor refused the request: \(reason)"], in: folder)
+                continue
+            }
             let reply: [String: Any]
             if handling {
                 reply = ["error": "Compositor is handling another request. Try again when it finishes."]
@@ -117,10 +116,52 @@ final class EditorAutomation {
                 }
                 handling = false
             }
-            if let data = try? JSONSerialization.data(withJSONObject: reply) {
-                try? data.write(to: folder.appendingPathComponent("response.json"), options: .atomic)
-            }
+            Self.answer(reply, in: folder)
         }
+    }
+
+    enum Delivery {
+        case request([String: Any])
+        /// Launch Services delivered the event again, or the companion has stopped waiting.
+        case alreadyTaken
+        case refused(String)
+    }
+
+    /// Reads the request in `folder` and removes it, so it's carried out once however often it's delivered.
+    static func take(_ folder: URL, mailbox: String? = nil) -> Delivery {
+        let url = folder.appendingPathComponent("request.json")
+        guard folder.deletingLastPathComponent().standardizedFileURL.path == (mailbox ?? Self.mailbox),
+              let id = UUID(uuidString: folder.deletingPathExtension().lastPathComponent) else {
+            return .refused("it isn’t in the MCP request folder.")
+        }
+        do {
+            try requirePrivate(folder, type: .typeDirectory)
+            try requirePrivate(url, type: .typeRegular, maximumSize: 256 * 1024)
+            let data = try Data(contentsOf: url)
+            guard data.count <= 256 * 1024 else { throw Failure("it’s too large.") }
+            guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  request["id"] as? String == id.uuidString.lowercased() else { throw Failure("it couldn’t be understood.") }
+            try FileManager.default.removeItem(at: url)
+            return .request(request)
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return .alreadyTaken
+        } catch {
+            return .refused(error.localizedDescription)
+        }
+    }
+
+    /// Writes the reply where the companion is waiting for it.
+    static func answer(_ reply: [String: Any], in folder: URL) {
+        do { try put(try JSONSerialization.data(withJSONObject: reply), at: folder.appendingPathComponent("response.json")) }
+        catch { NSLog("MCP reply couldn't be written: \(error)") }
+    }
+
+    /// Writes beside `url`, then renames into place, so the companion never reads half a file. Not `.atomic`, whose
+    /// temporary file macOS may keep on the home folder's disk, which needn't be this one's.
+    private static func put(_ data: Data, at url: URL) throws {
+        let part = url.appendingPathExtension("part")
+        try data.write(to: part)
+        guard rename(part.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
     private func authorize(in window: NSWindow?) async throws {
@@ -151,14 +192,20 @@ final class EditorAutomation {
         }
     }
 
-    private static func privateItem(_ url: URL, type: FileAttributeType, maximumSize: Int? = nil) -> Bool {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              attributes[.type] as? FileAttributeType == type,
-              let owner = attributes[.ownerAccountID] as? NSNumber, owner.uint32Value == getuid(),
-              let permissions = attributes[.posixPermissions] as? NSNumber else { return false }
-        guard permissions.intValue & 0o077 == 0 else { return false }
-        if let maximumSize { return ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= maximumSize }
-        return true
+    /// Throws unless the item is this user's own, and no one else's to read or write.
+    private static func requirePrivate(_ url: URL, type: FileAttributeType, maximumSize: Int? = nil) throws {
+        let name = url.lastPathComponent
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard attributes[.type] as? FileAttributeType == type else { throw Failure("\(name) isn’t the kind of item expected.") }
+        guard let owner = attributes[.ownerAccountID] as? NSNumber, owner.uint32Value == getuid() else {
+            throw Failure("\(name) belongs to another user.")
+        }
+        guard let permissions = attributes[.posixPermissions] as? NSNumber, permissions.intValue & 0o077 == 0 else {
+            throw Failure("other users can open \(name).")
+        }
+        if let maximumSize, (attributes[.size] as? NSNumber)?.intValue ?? Int.max > maximumSize {
+            throw Failure("\(name) is too large.")
+        }
     }
 
     private struct Failure: LocalizedError {
@@ -229,7 +276,7 @@ final class EditorAutomation {
                 try await ImageExporter.shared.exportPNG(snapshot, to: folder.appendingPathComponent("result.png"))
             } else {
                 let preview = try await ImageExporter.shared.automationPreview(snapshot)
-                try preview.write(to: folder.appendingPathComponent("result.png"), options: .atomic)
+                try Self.put(preview, at: folder.appendingPathComponent("result.png"))
             }
             return ["completed": true]
         case "add_layer":
