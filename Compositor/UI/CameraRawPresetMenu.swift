@@ -79,8 +79,8 @@ struct CameraRawPresetList: View {
             Divider().padding(.vertical, 5)
             HStack(spacing: 6) {
                 TextField("New preset name", text: $newName)
-                    .textFieldStyle(.roundedBorder)
                     .focused($newNameFocused)
+                    .outlinedField(focused: newNameFocused)
                     .onSubmit(save)
                     .onChange(of: newName) { failure = nil }
                 Button("Save", action: save)
@@ -145,8 +145,8 @@ struct CameraRawPresetList: View {
 
     private var nameField: some View {
         TextField("Name", text: $typed)
-            .textFieldStyle(.roundedBorder)
             .focused($nameFocused)
+            .outlinedField(focused: nameFocused)
             .onAppear { nameFocused = true }
             .onSubmit { finishRenaming() }
             .onExitCommand { renaming = nil; failure = nil }
@@ -204,6 +204,16 @@ struct CameraRawPresetList: View {
 }
 
 private extension View {
+    /// The layer and font searches' look: a thin accent outline while typing, in place of the system's thick focus ring.
+    func outlinedField(focused: Bool) -> some View {
+        let box = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return textFieldStyle(.plain)
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.5), in: box)
+            .overlay { box.strokeBorder(focused ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 1) }
+    }
+
     func rowShape(highlighted: Bool) -> some View {
         padding(.horizontal, 6)
             .frame(height: 28)
