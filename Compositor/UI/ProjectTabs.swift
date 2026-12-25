@@ -246,6 +246,38 @@ final class TitleBarDragView: NSView {
     }
 }
 
+/// Behind a toolbar item's content: has the toolbar stretch the item over whatever room its other items leave. SwiftUI
+/// gives an item its smallest or its ideal width and nothing between.
+struct ToolbarItemStretch: NSViewRepresentable {
+    func makeNSView(context: Context) -> ToolbarItemStretchView { ToolbarItemStretchView() }
+    func updateNSView(_ view: ToolbarItemStretchView, context: Context) { view.stretch() }
+}
+
+final class ToolbarItemStretchView: NSView {
+    private var wide: NSLayoutConstraint?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stretch()
+        // The toolbar may not have taken the item yet.
+        DispatchQueue.main.async { [weak self] in self?.stretch() }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Asks for more width than any window has, weakly, so the item's own smallest width and its neighbors win.
+    func stretch() {
+        guard let item = window?.toolbar?.items.compactMap(\.view).first(where: { isDescendant(of: $0) }),
+              wide?.firstItem !== item else { return }
+        wide?.isActive = false
+        // Otherwise it holds to its content's own width more strongly than it asks for more.
+        item.setContentHuggingPriority(.init(1), for: .horizontal)
+        let constraint = item.widthAnchor.constraint(equalToConstant: 10_000)
+        constraint.priority = .init(200)
+        constraint.isActive = true
+        wide = constraint
+    }
+}
+
 private struct TitleBarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> TitleBarDragView { TitleBarDragView(frame: .zero) }
     func updateNSView(_ view: TitleBarDragView, context: Context) {}

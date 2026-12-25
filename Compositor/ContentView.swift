@@ -16,8 +16,6 @@ struct ContentView: View {
     @State private var filterPanel = FloatingPanelController(name: "filterPanel", sharing: "editPanel")
     @State private var effectsPanel = FloatingPanelController(name: "effectsPanel", sharing: "editPanel")
     @State private var isDropTargeted = false
-    /// The window's width, so the tab strip can use the toolbar's free space.
-    @State private var windowWidth: CGFloat = 1180
     /// A layer dragged from this canvas's own tab has nowhere to go, so the canvas doesn't light up for it.
     private var acceptsDrop: Bool {
         guard let workspace = applicationDelegate?.workspace else { return true }
@@ -128,7 +126,6 @@ struct ContentView: View {
                 Divider()
                 // Keeps its own height however short the window gets; the tools scroll instead.
                 EditorStatusBar(session: session).fixedSize(horizontal: false, vertical: true)
-                    .modifier(WidthReader(width: $windowWidth))
             }
         }
     }
@@ -186,10 +183,12 @@ struct ContentView: View {
             if let workspace = applicationDelegate?.workspace {
                 ToolbarItem(placement: .navigation) {
                     ProjectTabStrip(workspace: workspace)
-                        // As wide as the toolbar allows: the window less the traffic lights and New button before it
-                        // and the zoom controls after it. Bounded, so adding tabs never pushes those aside; the
-                        // strip scrolls instead.
-                        .frame(width: max(200, windowWidth - 352), height: 34, alignment: .center)
+                        // The toolbar gives it the room left between the New button and the zoom controls, in the
+                        // same pass as it places those, so nothing shifts as the window is resized. A width worked
+                        // out here from the window's arrived a pass late, and left the tabs over the window buttons.
+                        .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 34)
+                        .background(ToolbarItemStretch())
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -521,14 +520,6 @@ extension View {
                 active ? stepper.listen(step: step) : stepper.stopListening()
             }
             .onDisappear { stepper.stopListening() }
-    }
-}
-
-/// Reports the width it is laid out at. Kept out of the editor's body, whose type-checking is already near its limit.
-private struct WidthReader: ViewModifier {
-    @Binding var width: CGFloat
-    func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 
