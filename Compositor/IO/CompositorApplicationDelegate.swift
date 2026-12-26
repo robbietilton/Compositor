@@ -63,6 +63,8 @@ final class CompositorApplicationDelegate: NSObject, NSApplicationDelegate {
         CompositorAppearance.saved.apply()
         // The Brush's pressure buttons wait for a tablet pen.
         PenInput.install()
+        // First of the key monitors, so no shortcut sees a repeat whose modifiers were let go.
+        HeldKeys.install()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
