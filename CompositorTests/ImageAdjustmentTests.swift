@@ -217,24 +217,25 @@ struct ImageAdjustmentTests {
         let edit = try #require(session.filterEdit)
         let start = edit.settings.gradientMap.highlights
 
-        session.openGradientMapColorPicker(highlights: true)
+        session.openFilterColorPicker(\.gradientMap.highlights, title: "Gradient Map Highlights")
         let picker = try #require(session.colorPicker)
-        #expect(picker.target == .gradientMap(highlights: true))
+        #expect(picker.target == .filterColor(\.gradientMap.highlights, title: "Gradient Map Highlights"))
+        #expect(picker.target.title == "Color Picker (Gradient Map Highlights)")
         #expect(AdjustmentColor(picker.original) == start)
         picker.hsb.setRGB(PaletteColor(red: 1, green: 0, blue: 0))
-        session.previewGradientMapColor()
+        session.previewFilterColor()
         #expect(edit.settings.gradientMap.highlights == AdjustmentColor(red: 1, green: 0, blue: 0), "the gradient follows the working color")
         session.closeColorPicker(commit: false)
         #expect(edit.settings.gradientMap.highlights == start, "Cancel restores it")
 
-        session.openGradientMapColorPicker(highlights: false)
+        session.openFilterColorPicker(\.gradientMap.shadows, title: "Gradient Map Shadows")
         try #require(session.colorPicker).hsb.setRGB(PaletteColor(red: 0, green: 0, blue: 1))
         session.closeColorPicker(commit: true)
         #expect(edit.settings.gradientMap.shadows == AdjustmentColor(red: 0, green: 0, blue: 1))
         #expect(session.foregroundColor == foreground)
         #expect(session.backgroundColor == background, "the palette is untouched")
 
-        session.openGradientMapColorPicker(highlights: true)
+        session.openFilterColorPicker(\.gradientMap.highlights, title: "Gradient Map Highlights")
         session.cancelFilter()
         #expect(session.colorPicker == nil && session.filterEdit == nil, "closing the panel closes its picker")
     }
