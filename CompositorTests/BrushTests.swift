@@ -112,6 +112,31 @@ struct BrushTests {
         press("]")
         #expect(session.brushSettings.diameter == diameter)
     }
+    /// Changing the size or hardness with the pointer off the canvas, as from the options bar, shows the circle at its
+    /// new size, with its hardness ring, in the middle of the view. Changing tip, which brings its own size, doesn't.
+    @Test func sizeChangeAwayFromTheCanvasPreviewsTheBrushInTheMiddle() throws {
+        let session = makeSession(width: 400, height: 300)
+        let view = CanvasView(session: session)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 450), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        let size = try #require(session.document?.size)
+        session.viewport.resize(to: view.bounds.size, backingScale: 1, documentSize: size)
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle == nil, "no circle with the pointer elsewhere")
+        session.brushKind = .pen
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle == nil, "a tip's own size isn't a change to preview")
+        session.brushKind = .airbrush
+        view.synchronizeDisplay()
+        session.brushSettings.diameter = 60
+        session.brushSettings.hardness = 0.5
+        view.synchronizeDisplay()
+        let circle = try #require(view.brushCursor.circle)
+        #expect(abs(circle.midX - view.visibleRect.midX) < 0.5 && abs(circle.midY - view.visibleRect.midY) < 0.5)
+        #expect(abs(circle.width - 60 * session.viewport.pointsPerPixel) < 0.5)
+        #expect(view.brushCursor.hardness == 0.5)
+    }
     /// Shift-[ and Shift-] reach the canvas as real key events (characters { and }) and step hardness.
     @Test func shiftBracketsStepHardnessFromTheCanvas() throws {
         #expect(BrushSettings().hardness == 1)
