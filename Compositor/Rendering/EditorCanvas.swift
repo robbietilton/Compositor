@@ -1714,31 +1714,9 @@ final class CanvasView: NSView {
     /// The brush's size and hardness as last shown, with the tool and tip they belong to: a change to them alone, from
     /// the options bar or a key, shows the circle at its new size for a moment, even with the pointer off the canvas.
     private var shownBrushTip: (tool: NavigationTool, kind: BrushKind, diameter: CGFloat, hardness: CGFloat)?
-    /// While the brush's new size is being shown, with its hardness ring, until it fades a moment after the last change.
+    /// While the brush's new size is being shown, with its hardness ring, until a moment after the last change.
     private var previewsBrushTip = false
     private var brushTipPreviewTimer: Timer?
-    /// Counts previews, so a fade that a newer change overtook leaves that one showing.
-    private var brushTipPreviews = 0
-    private func previewBrushTip() {
-        previewsBrushTip = true
-        brushTipPreviews += 1
-        let preview = brushTipPreviews
-        brushCursor.alphaValue = 1
-        brushTipPreviewTimer?.invalidate()
-        brushTipPreviewTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, preview == self.brushTipPreviews else { return }
-                NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; self.brushCursor.animator().alphaValue = 0 }) {
-                    MainActor.assumeIsolated {
-                        guard preview == self.brushTipPreviews else { return }
-                        self.previewsBrushTip = false
-                        self.brushCursor.alphaValue = 1
-                        self.updateBrushCursor()
-                    }
-                }
-            }
-        }
-    }
     private func updateBrushCursor() {
         let shows = session.tool.isBrushTool && !spaceHeld && !picking && !placingOnCanvas && middlePanPoint == nil && middleZoom == nil
         let diameter = session.brushStroke?.settings.diameter ?? session.brushSettings.diameter
@@ -1747,12 +1725,14 @@ final class CanvasView: NSView {
         if let shown = shownBrushTip, shown.tool == tip.tool, shown.kind == tip.kind,
            shown.diameter != tip.diameter || shown.hardness != tip.hardness,
            shows, session.brushStroke == nil, brushTipDrag == nil {
-            previewBrushTip()
+            previewsBrushTip = true
+            brushTipPreviewTimer?.invalidate()
+            brushTipPreviewTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.previewsBrushTip = false; self?.updateBrushCursor() }
+            }
         }
         shownBrushTip = tip
         if !session.tool.isBrushTool { previewsBrushTip = false }
-        // The circle under the pointer never fades.
-        if brushPointer != nil, brushCursor.alphaValue < 1 { brushCursor.alphaValue = 1 }
         // Away from the canvas, the preview sits in the middle of what's shown of it.
         let point = brushPointer ?? (previewsBrushTip ? CGPoint(x: visibleRect.midX, y: visibleRect.midY) : nil)
         // The Pen and Pencil have edges of their own, and Anti-alias off is always hard: no ring for them.
