@@ -329,6 +329,25 @@ actor ImageExporter {
         try write(data, to: url)
     }
 
+    /// Writes a compatible single-layer document directly back to its source image file (PNG, JPEG, TIFF, or WebP).
+    func exportDirect(_ snapshot: ProjectSnapshot, as format: ExportFormat, to url: URL) throws {
+        let data: Data
+        switch format {
+        case .png:
+            let sixteenBit = snapshot.images.values.contains { $0.deep != nil }
+            data = try pngData(render(snapshot, sixteenBit: sixteenBit))
+        case .jpeg:
+            data = try jpeg(render(snapshot), options: JPEGOptions()).data
+        case .tiff:
+            data = try tiffData(render(snapshot)).data
+        case .webp:
+            data = try webp(render(snapshot), quality: 0.9).data
+        default:
+            throw ExportError.encode
+        }
+        try write(data, to: url)
+    }
+
     /// One page the document's printed size (its pixels at its resolution), holding the flattened canvas at full
     /// resolution. Core Graphics keeps the pixels lossless, and transparency stays transparent, as in a PNG.
     func pdfData(_ snapshot: ProjectSnapshot) throws -> Data {

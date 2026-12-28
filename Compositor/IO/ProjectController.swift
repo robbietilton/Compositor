@@ -33,6 +33,10 @@ final class ProjectController {
         // Another save still writing finishes first; then this one saves whatever has changed since.
         await finishWriting()
         guard begin() else { return false }
+        if let direct = prepareDirectImageSave(asNew: asNew) {
+            session.isProjectBusy = false
+            return await writeDirectImage(direct.snapshot, as: direct.format, to: direct.destination, revision: direct.revision)
+        }
         let prepared = await prepareSave(asNew: asNew)
         // Only the snapshot (and the Save panel) holds the tools. The document is captured, so editing can go on
         // while the package is written in the background, as in Photoshop.
@@ -332,8 +336,43 @@ final class ProjectController {
 
     private func saveCurrent(asNew: Bool = false) async -> Bool {
         guard session.document != nil else { return true }
+        if let direct = prepareDirectImageSave(asNew: asNew) {
+            return await writeDirectImage(direct.snapshot, as: direct.format, to: direct.destination, revision: direct.revision)
+        }
         guard let prepared = await prepareSave(asNew: asNew) else { return false }
         return await write(prepared.snapshot, to: prepared.destination, revision: prepared.revision)
+    }
+
+    /// Captures the document for an in-place image save when enabled and compatible with the opened image format.
+    private func prepareDirectImageSave(asNew: Bool) -> (snapshot: ProjectSnapshot, format: ExportFormat, destination: URL, revision: UUID)? {
+        let revision = session.history.currentRevision
+        guard let snapshot = session.projectSnapshot(),
+              let target = DirectImageSave.target(for: snapshot, source: session.sourceImageURL,
+                                                  projectURL: session.projectURL, asNew: asNew) else {
+            return nil
+        }
+        return (snapshot, target.format, target.url, revision)
+    }
+
+    /// Writes a compatible flat document straight back to its source image without turning it into a `.comp` project.
+    private func writeDirectImage(_ snapshot: ProjectSnapshot, as format: ExportFormat, to destination: URL, revision: UUID) async -> Bool {
+        let task = Task { @MainActor [self] () -> Bool in
+            let scoped = destination.startAccessingSecurityScopedResource()
+            defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+            do {
+                try await ImageExporter.shared.exportDirect(snapshot, as: format, to: destination)
+                session.history.markSaved(revision)
+                saveGeneration += 1
+                return true
+            } catch {
+                await showError("Couldn’t save the image", error: error)
+                return false
+            }
+        }
+        writing = task
+        let saved = await task.value
+        if writing == task { writing = nil }
+        return saved
     }
 
     /// The document as it is now, and where it goes: asks with the Save panel when it has no file yet (or Save As).
@@ -551,7 +590,7 @@ final class ProjectController {
 }
 
 /// What File › Export As… writes.
-enum ExportFormat: String, CaseIterable {
+nonisolated enum ExportFormat: String, CaseIterable, Sendable {
     // In the order Export As lists them: GIF after PDF, as fewer need it, then MOV, only with a movie layer.
     case png = "PNG", jpeg = "JPEG", webp = "WebP", tiff = "TIFF", pdf = "PDF", gif = "GIF", mov = "MOV", exr = "EXR"
     /// Layers packed into a PNG's red, green, blue and alpha, for game textures (see `ChannelPack`).

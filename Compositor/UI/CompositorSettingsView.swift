@@ -94,7 +94,9 @@ struct SettingsWindowMarker: NSViewRepresentable {
 
 private struct GeneralSettings: View {
     @AppStorage(CompositorAppearance.defaultsKey) private var appearance = CompositorAppearance.dark
+    @AppStorage(DirectImageSave.defaultsKey) private var directImageSave = false
     @AppStorage(MCPAccess.defaultsKey) private var access = MCPAccess.undecided
+    private let directImageSaveDescription = "Save overwrites an opened PNG, JPEG, TIFF, or WebP in place when edits fit a single flat layer."
     private let mcpDescription = "Lets AI apps view and edit your open projects."
 
     var body: some View {
@@ -110,6 +112,21 @@ private struct GeneralSettings: View {
                             option.apply()
                         }), options: CompositorAppearance.allCases) { Text($0.rawValue) }
                         .fixedSize()
+                    }
+                }
+                SettingsCard {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Save compatible images directly").font(SettingsText.title)
+                            Text(directImageSaveDescription).font(SettingsText.note).foregroundStyle(.secondary)
+                        }
+                        .accessibilityHidden(true)
+                        Spacer()
+                        Toggle("Save compatible images directly", isOn: $directImageSave)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .accessibilityHint(directImageSaveDescription)
                     }
                 }
                 SettingsCard {
