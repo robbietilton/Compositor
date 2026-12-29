@@ -395,9 +395,13 @@ final class EditorSession {
             guard brushKind != oldValue else { return }
             brushKindSizes[oldValue] = brushSettings.diameter
             if let size = brushKindSizes[brushKind] { brushSettings.diameter = size }
+            // Light has a hardness of its own too, soft to start with; the others share theirs.
+            if brushKind == .light || oldValue == .light { swap(&brushSettings.hardness, &otherHardness) }
         }
     }
-    @ObservationIgnored var brushKindSizes: [BrushKind: CGFloat] = [.pen: 6, .pencil: 4]
+    @ObservationIgnored var brushKindSizes: [BrushKind: CGFloat] = [.pen: 6, .pencil: 4, .light: 200]
+    /// Light's hardness while another tip is chosen, and theirs while Light is.
+    @ObservationIgnored private var otherHardness: CGFloat = 0
     /// The tool rail's icon, which follows the mode a tool is in.
     func symbol(for tool: NavigationTool) -> String {
         tool == .brush && brushMode == .erase ? "eraser" : tool.symbol

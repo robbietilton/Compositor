@@ -8,12 +8,23 @@ nonisolated enum SpotHealingMode: String, CaseIterable, Sendable, Hashable {
 
 /// The Brush's tips. Each works as it is, with nothing to set: the Airbrush is the soft round brush, with Hardness to
 /// firm it up; the Pen lays smooth ink that tapers at its ends and with a pen's pressure; the Pencil lays graphite that
-/// catches on the paper's grain and builds up as it goes over itself.
+/// catches on the paper's grain and builds up as it goes over itself. Light is the Airbrush painting light instead of
+/// color: see `EditorSession.light(_:)`.
 nonisolated enum BrushKind: String, CaseIterable, Sendable {
     case airbrush = "Airbrush"
     case pen = "Pen"
     case pencil = "Pencil"
-    var symbol: String { self == .airbrush ? "aqi.medium" : self == .pen ? "scribble.variable" : "pencil" }
+    case light = "Light"
+    var symbol: String {
+        switch self {
+        case .airbrush: "aqi.medium"
+        case .pen: "scribble.variable"
+        case .pencil: "pencil"
+        case .light: "sun.max"
+        }
+    }
+    /// The round brush, with its hardness, anti-aliasing and pen pressure buttons.
+    var isRound: Bool { self == .airbrush || self == .light }
 }
 
 nonisolated struct BrushSettings: Sendable {
@@ -65,7 +76,7 @@ nonisolated struct BrushSettings: Sendable {
         switch kind {
         case .pen: return (max(pressure, min(1, 0.5 / diameter)), 1)
         case .pencil: return fromPen ? (0.7 + 0.3 * pressure, 0.15 + 1.6 * pow(pressure, 1.5)) : (1, 1)
-        case .airbrush:
+        case .airbrush, .light:
             // Never smaller than a pixel across, so the lightest touch still leaves a line.
             return (pressureSize ? max(pressure, min(1, 1 / diameter)) : 1, pressureOpacity ? pressure : 1)
         }
@@ -230,6 +241,9 @@ final class BrushStroke {
     var isBlur = false
     /// The clone sample replaces what's under the tip rather than drawing over it, so it can also clear pixels.
     var replacesWithClone = false
+    /// Light: part of the layer, in the stroke's grid, fully lit and opaque, at 16 bits when asked: painted through the
+    /// tip as a clone sample is, onto the layer's own pixels only.
+    var lit: ((CGRect, Bool) -> CGImage?)?
     /// The undo name, when the stroke's kind doesn't say it.
     var editName: String?
     /// The last drawing laid over the whole canvas (a gradient, a fill, a clear), in document coordinates, to draw again
@@ -771,6 +785,11 @@ final class BrushStroke {
                     if let piece = clonePiece(key, tile: tile.rect, clone: clone) {
                         drawClone(piece, inGrid: clone.inGrid, coverage: mask, tile: tile.rect, in: tile.context)
                     }
+                } else if let lit, !isMask {
+                    // Each tile is lit once, as the brush first reaches it.
+                    if clonePieces[key] == nil { clonePieces[key] = lit(tile.rect, false).map { ($0, tile.rect) } }
+                    guard let piece = clonePieces[key] else { throw ExportError.render }
+                    drawClone(piece, inGrid: true, coverage: mask, tile: tile.rect, in: tile.context)
                 } else if settings.healing, !isMask {
                     // While painting, the area to heal shows as a dark wash, as in Photoshop;
                     // `heal()` rebuilds it from its surroundings when the stroke ends.
@@ -807,6 +826,8 @@ final class BrushStroke {
         context.translateBy(x: 0, y: -local.height)
         context.setAlpha(settings.opacity)
         if replacesWithClone { context.setBlendMode(.copy) }
+        // Light changes the pixels' color and leaves their alpha.
+        if lit != nil { context.setBlendMode(.sourceAtop) }
         context.interpolationQuality = .medium
         // Into the space the sample lives in: the stroke's grid, or document coordinates.
         context.translateBy(x: -tile.minX, y: -tile.minY)
@@ -827,7 +848,7 @@ final class BrushStroke {
         return piece
     }
 
-    private static func piece(of clone: (image: CGImage, placed: CGRect, inGrid: Bool), render cloneRender: ((CGRect) -> CGImage?)?,
+    static func piece(of clone: (image: CGImage, placed: CGRect, inGrid: Bool), render cloneRender: ((CGRect) -> CGImage?)?,
                               tile: CGRect, pixelToDocument: CGAffineTransform) -> (image: CGImage, placed: CGRect)? {
         let placed = clone.placed
         guard placed.width > 0, placed.height > 0 else { return nil }
@@ -1280,7 +1301,7 @@ final class BrushStroke {
         let crop = isMask ? committedBounds : bounds ?? committedBounds
         let raster = RasterSnapshot.replacing(source: isMask ? layer.mask?.asset : layer.asset, sourceRect: sourceRect, patches: patches, crop: crop,
                                               isMask: isMask, fill: maskBackground)
-        if !isMask, let asset = layer.asset, deepClone != nil, let deep = try deepPainted(asset, crop: crop) {
+        if !isMask, let asset = layer.asset, deepClone != nil || lit != nil, let deep = try deepPainted(asset, crop: crop) {
             return (try DeepLayer.asset(deep, name: layer.name), transform(for: crop), crop)
         }
         // Painted over a region at once (a Smudge or Liquify result): drawn again over the 16-bit pixels.
@@ -1317,15 +1338,17 @@ final class BrushStroke {
         }
     }
 
-    /// A clone stroke (Blur, Smudge, Liquify) on a 16-bit layer, at 16 bits: the layer's 16-bit pixels with `deepClone`
+    /// A clone stroke (Blur, Smudge, Liquify) or a Light one on a 16-bit layer, at 16 bits: the layer's 16-bit pixels with `deepClone`
     /// painted through each tile's coverage, as `publish` paints `clone` at 8, over `crop` of the stroke's grid.
     private func deepPainted(_ asset: ImportedImage, crop: CGRect) throws -> CGImage? {
-        guard let deepClone, let deep = try DeepLayer.flattened(asset) else { return nil }
+        // An HDR layer's Light strokes are 8-bit ones, as the Airbrush's are.
+        guard deepClone != nil || !asset.isHDR, let deep = try DeepLayer.flattened(asset) else { return nil }
         let wide = try DeepLayer.context(width: Int(crop.width), height: Int(crop.height), hdr: DeepLayer.isHDR(deep))
         BrushRaster.draw(deep, in: sourceRect.offsetBy(dx: -crop.minX, dy: -crop.minY), mask: false, context: wide)
         for (key, tile) in tiles {
             guard let coverage = coverage[key], let mask = coverage.makeImage(),
-                  let piece = Self.piece(of: deepClone, render: deepCloneRender, tile: tile.rect, pixelToDocument: pixelToDocument)
+                  let piece = deepClone.map({ Self.piece(of: $0, render: deepCloneRender, tile: tile.rect, pixelToDocument: pixelToDocument) })
+                    ?? lit?(tile.rect, true).map({ ($0, tile.rect) })
             else { continue }
             wide.saveGState()
             wide.translateBy(x: tile.rect.minX - crop.minX, y: tile.rect.minY - crop.minY)
@@ -1337,7 +1360,7 @@ final class BrushStroke {
                 wide.concatenate(pixelToDocument)
                 wide.translateBy(x: tile.rect.minX, y: tile.rect.minY)
             }
-            drawClone(piece, inGrid: deepClone.inGrid, coverage: mask, tile: tile.rect, in: wide)
+            drawClone(piece, inGrid: deepClone?.inGrid ?? true, coverage: mask, tile: tile.rect, in: wide)
             wide.restoreGState()
         }
         return wide.makeImage()

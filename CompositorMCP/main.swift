@@ -110,14 +110,14 @@ tool("add_mask", "Add a layer mask using the current selection, or fill it to re
 tool("set_selection", "Select all, deselect, or select a rectangle using canvas pixel coordinates.",
      ["mode": ["enum": ["all", "none", "rectangle"]]], ["x": number, "y": number, "width": number, "height": number])
 tool("invert_pixels", "Invert the active layer's pixels within the current selection.")
-tool("brush_stroke", "Paint an undoable stroke using canvas pixel coordinates. The points are in drawing order. The brush is the soft airbrush (hardness firms it up), a pen that lays tapered ink, or a pencil with paper grain; hardness is for the airbrush only.", [
+tool("brush_stroke", "Paint an undoable stroke using canvas pixel coordinates. The points are in drawing order. The brush is the soft airbrush (hardness firms it up), a pen that lays tapered ink, a pencil with paper grain, or light, which brightens the layer's own pixels with a light color and darkens them with a dark one, middle gray changing nothing; hardness is for the airbrush and light only.", [
     "points": ["type": "array", "minItems": 1, "maxItems": 256,
                "items": ["type": "object", "properties": ["x": number, "y": number], "required": ["x", "y"],
                          "additionalProperties": false] as Schema],
     "diameter": ["type": "number", "minimum": 1, "maximum": 2000],
     "hardness": ["type": "number", "minimum": 0, "maximum": 1],
     "opacity": ["type": "number", "minimum": 0.01, "maximum": 1], "color": string,
-], ["brush": ["enum": ["airbrush", "pen", "pencil"]]])
+], ["brush": ["enum": ["airbrush", "pen", "pencil", "light"]]])
 tool("select_gif_frame", "Show a GIF frame by one-based position in the filmstrip.",
      ["frame": ["type": "integer", "minimum": 1]])
 tool("set_gif_delay", "Set a uniform GIF frame delay in milliseconds, or pass null to restore original timing.",

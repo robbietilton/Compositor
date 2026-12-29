@@ -77,7 +77,9 @@ extension EditorSession {
         finishOpacityEdit()
         do {
             var settings = brushSettings
-            settings.kind = tool == .brush ? brushKind : .airbrush
+            // Light is the Airbrush, painting something else. On a mask, or erasing, it's only that.
+            let paintsLight = tool == .brush && brushKind == .light && brushMode == .paint && !isMaskSelected
+            settings.kind = tool == .brush && brushKind != .light ? brushKind : .airbrush
             settings.fromPen = pressure != nil
             settings.usesAirbrushFalloff = tool == .brush && settings.kind == .airbrush
             settings.healing = tool == .spotHealing
@@ -112,6 +114,10 @@ extension EditorSession {
                 }
             }
             stroke.isBlur = tool == .blur
+            if paintsLight, !light(stroke) {
+                brushError = "“\(layer.name)” is empty. The Light brush lightens or darkens what’s already on a layer, so choose one with a picture."
+                return
+            }
             limitGrowth(of: stroke)
             // A layer scaled so far down that paint across the canvas would outgrow it, and a stroke starting past its
             // edges: the stroke is likely to outgrow it, so it starts on the layer at its displayed size rather than
@@ -167,7 +173,8 @@ extension EditorSession {
     /// on the layer at its displayed size.
     private func limitGrowth(of stroke: BrushStroke) {
         let layer = stroke.layer
-        guard tool == .brush, !stroke.isMask, layer.gifAnimation == nil, let asset = layer.asset, asset.deep == nil,
+        // Light never grows a layer.
+        guard tool == .brush, !stroke.isMask, stroke.lit == nil, layer.gifAnimation == nil, let asset = layer.asset, asset.deep == nil,
               let document else { return }
         let own = CGFloat(asset.image.width * asset.image.height)
         guard layer.transform.size.width * layer.transform.size.height < own * 0.98 else { return }
@@ -223,6 +230,7 @@ extension EditorSession {
         fresh.deepCloneRender = stroke.deepCloneRender
         fresh.isBlur = stroke.isBlur
         fresh.replacesWithClone = stroke.replacesWithClone
+        if stroke.lit != nil { _ = light(fresh) }
         fresh.editName = stroke.editName
         limitGrowth(of: fresh)
         brushStroke = fresh

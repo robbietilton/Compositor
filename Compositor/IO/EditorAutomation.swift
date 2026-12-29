@@ -396,7 +396,7 @@ final class EditorAutomation {
             }
             let fill = try color(args)
             guard let kind = BrushKind.allCases.first(where: { $0.rawValue.lowercased() == (args["brush"] as? String ?? "airbrush") })
-            else { throw Failure("Use airbrush, pen, or pencil for brush.") }
+            else { throw Failure("Use airbrush, pen, pencil, or light for brush.") }
             let tool = session.tool, settings = session.brushSettings, mode = session.brushMode, brush = session.brushKind
             let previousError = session.brushError
             defer {
