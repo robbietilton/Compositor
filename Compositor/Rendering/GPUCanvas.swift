@@ -273,6 +273,9 @@ import QuartzCore
                                                                   width: width, height: height, mipmapped: false)
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .shared
+        // Compressed by the GPU, a texture with tiles copied into it now and then showed a block of solid magenta where a
+        // brush had painted.
+        descriptor.allowGPUOptimizedContents = false
         return device.makeTexture(descriptor: descriptor)
     }
 
