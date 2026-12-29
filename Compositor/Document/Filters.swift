@@ -1174,11 +1174,7 @@ extension EditorSession {
 
     func cancelFilter() {
         // A filter color still being picked goes with the panel.
-        if case .gradientMap = colorPicker?.target { closeColorPicker(commit: false) }
-        if case .vignette = colorPicker?.target { closeColorPicker(commit: false) }
-        if case .rimLight = colorPicker?.target { closeColorPicker(commit: false) }
-        if case .volumetricLight = colorPicker?.target { closeColorPicker(commit: false) }
-        if case .dither = colorPicker?.target { closeColorPicker(commit: false) }
+        closeFilterColorPicker(commit: false)
         if finishAdjustmentEditing(commit: false) { return }
         guard let edit = filterEdit, !edit.committing else { return }
         edit.previewTask?.cancel()
@@ -1190,10 +1186,7 @@ extension EditorSession {
     }
 
     func commitFilter() async {
-        if case .gradientMap = colorPicker?.target { closeColorPicker(commit: true) }
-        if case .vignette = colorPicker?.target { closeColorPicker(commit: true) }
-        if case .rimLight = colorPicker?.target { closeColorPicker(commit: true) }
-        if case .dither = colorPicker?.target { closeColorPicker(commit: true) }
+        closeFilterColorPicker(commit: true)
         if finishAdjustmentEditing(commit: true) { return }
         guard let edit = filterEdit, !edit.committing else { return }
         if edit.kind.isAutomatic {

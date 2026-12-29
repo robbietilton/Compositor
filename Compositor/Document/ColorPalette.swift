@@ -123,17 +123,9 @@ extension EditorSession {
             case .effect(let kind):
                 let color = commit ? colorPicker.color : colorPicker.original
                 changeEffects { $0.setColor(color, for: kind) }
-            case .gradientMap(let highlights):
-                // The end has been previewing the working color; Cancel puts the original back.
-                setGradientMapColor(commit ? colorPicker.color : colorPicker.original, highlights: highlights)
-            case .vignette:
-                setVignetteColor(commit ? colorPicker.color : colorPicker.original)
-            case .rimLight(let index):
-                setRimLightColor(commit ? colorPicker.color : colorPicker.original, index: index)
-            case .volumetricLight:
-                setVolumetricLightColor(commit ? colorPicker.color : colorPicker.original)
-            case .dither(let light):
-                setDitherColor(commit ? colorPicker.color : colorPicker.original, light: light)
+            case .filterColor(let color, _):
+                // The filter has been previewing the working color; Cancel puts the original back.
+                setFilterColor(commit ? colorPicker.color : colorPicker.original, at: color)
             case .dialog:
                 dialogColorChange?(commit ? colorPicker.color : colorPicker.original)
                 dialogColorChange = nil
@@ -145,18 +137,28 @@ extension EditorSession {
         // Sampling clicked the canvas, which took the keys from the text: give them back.
         if textDraft != nil { canvasFocusRequest += 1 }
     }
-    /// Opens the app's color picker on one end of the Gradient Map being edited (Shadows or Highlights).
-    func openGradientMapColorPicker(highlights: Bool) {
-        guard canEditPalette, colorPicker == nil, let edit = filterEdit, edit.kind == .gradientMap, !edit.committing else { return }
-        let value = highlights ? edit.settings.gradientMap.highlights : edit.settings.gradientMap.shadows
-        colorPicker = ColorPickerState(target: .gradientMap(highlights: highlights),
+    /// Opens the app's color picker on one of the open filter's colors. `title` names it in the picker's window.
+    func openFilterColorPicker(_ color: WritableKeyPath<FilterSettings, AdjustmentColor>, title: String) {
+        guard canEditPalette, colorPicker == nil, let edit = filterEdit, !edit.committing else { return }
+        let value = edit.settings[keyPath: color]
+        colorPicker = ColorPickerState(target: .filterColor(color, title: title),
                                        original: PaletteColor(red: value.red, green: value.green, blue: value.blue))
     }
-    func openVignetteColorPicker() {
-        guard canEditPalette, colorPicker == nil, let edit = filterEdit, edit.kind == .vignette, !edit.committing else { return }
-        let value = edit.settings.vignetteColor
-        colorPicker = ColorPickerState(target: .vignette,
-                                       original: PaletteColor(red: value.red, green: value.green, blue: value.blue))
+    /// While the picker is open on a filter's color, the filter (and canvas) follow its working color.
+    func previewFilterColor() {
+        guard let colorPicker, case .filterColor(let color, _) = colorPicker.target else { return }
+        setFilterColor(colorPicker.color, at: color)
+    }
+    private func setFilterColor(_ value: PaletteColor, at color: WritableKeyPath<FilterSettings, AdjustmentColor>) {
+        guard let edit = filterEdit, !edit.committing else { return }
+        var settings = edit.settings
+        settings[keyPath: color] = AdjustmentColor(value)
+        guard settings != edit.settings else { return }
+        updateFilter(settings, preview: edit.preview)
+    }
+    /// Closes the picker if it's open on a filter's color, which goes with the filter's panel.
+    func closeFilterColorPicker(commit: Bool) {
+        if case .filterColor = colorPicker?.target { closeColorPicker(commit: commit) }
     }
     /// While the picker is open on an effect's color, the canvas follows its working color.
     func previewEffectColor() {
@@ -176,11 +178,6 @@ extension EditorSession {
         setDraftTextColor(colorPicker.color)
         refreshCanvasPreview?()
     }
-    /// While the picker is open on a Gradient Map end, the gradient (and canvas) follow its working color.
-    func previewGradientMapColor() {
-        guard let colorPicker, case .gradientMap(let highlights) = colorPicker.target else { return }
-        setGradientMapColor(colorPicker.color, highlights: highlights)
-    }
     /// Opens the app's picker on a dialog's color. `change` hears the working color as it moves, the chosen one on OK,
     /// and the original again on Cancel.
     func openDialogColorPicker(title: String, color: PaletteColor, change: @escaping (PaletteColor) -> Void) {
@@ -194,84 +191,6 @@ extension EditorSession {
     func previewDialogColor() {
         guard let colorPicker, case .dialog = colorPicker.target else { return }
         dialogColorChange?(colorPicker.color)
-    }
-    /// Dither's, or Scanlines', dark or light color.
-    func openDitherColorPicker(light: Bool) {
-        guard canEditPalette, colorPicker == nil, let edit = filterEdit, edit.kind == .dither || edit.kind == .scanlines,
-              !edit.committing else { return }
-        let colors = edit.kind == .scanlines ? (edit.settings.scanlines.dark, edit.settings.scanlines.light)
-                                             : (edit.settings.dither.dark, edit.settings.dither.light)
-        let value = light ? colors.1 : colors.0
-        colorPicker = ColorPickerState(target: .dither(light: light),
-                                       original: PaletteColor(red: value.red, green: value.green, blue: value.blue))
-    }
-    func previewDitherColor() {
-        guard let colorPicker, case .dither(let light) = colorPicker.target else { return }
-        setDitherColor(colorPicker.color, light: light)
-    }
-    private func setDitherColor(_ color: PaletteColor, light: Bool) {
-        guard let edit = filterEdit, edit.kind == .dither || edit.kind == .scanlines, !edit.committing else { return }
-        var settings = edit.settings
-        if edit.kind == .scanlines {
-            if light { settings.scanlines.light = AdjustmentColor(color) } else { settings.scanlines.dark = AdjustmentColor(color) }
-        } else if light { settings.dither.light = AdjustmentColor(color) } else { settings.dither.dark = AdjustmentColor(color) }
-        guard settings != edit.settings else { return }
-        updateFilter(settings, preview: edit.preview)
-    }
-    /// Opens the app's color picker on one of Rim Light's lights.
-    func openRimLightColorPicker(index: Int) {
-        guard canEditPalette, colorPicker == nil, let edit = filterEdit, edit.kind == .rimLight, !edit.committing,
-              edit.settings.rimLight.lights.indices.contains(index) else { return }
-        let value = edit.settings.rimLight.lights[index].color
-        colorPicker = ColorPickerState(target: .rimLight(index: index),
-                                       original: PaletteColor(red: value.red, green: value.green, blue: value.blue))
-    }
-    func previewRimLightColor() {
-        guard let colorPicker, case .rimLight(let index) = colorPicker.target else { return }
-        setRimLightColor(colorPicker.color, index: index)
-    }
-    private func setRimLightColor(_ color: PaletteColor, index: Int) {
-        guard let edit = filterEdit, edit.kind == .rimLight, !edit.committing,
-              edit.settings.rimLight.lights.indices.contains(index) else { return }
-        var settings = edit.settings
-        settings.rimLight.lights[index].color = AdjustmentColor(color)
-        guard settings != edit.settings else { return }
-        updateFilter(settings, preview: edit.preview)
-    }
-    /// Opens the app's color picker on Volumetric Light's light.
-    func openVolumetricLightColorPicker() {
-        guard canEditPalette, colorPicker == nil, let edit = filterEdit, edit.kind == .volumetricLight, !edit.committing else { return }
-        let value = edit.settings.volumetric.color
-        colorPicker = ColorPickerState(target: .volumetricLight, original: PaletteColor(red: value.red, green: value.green, blue: value.blue))
-    }
-    func previewVolumetricLightColor() {
-        guard let colorPicker, case .volumetricLight = colorPicker.target else { return }
-        setVolumetricLightColor(colorPicker.color)
-    }
-    private func setVolumetricLightColor(_ color: PaletteColor) {
-        guard let edit = filterEdit, edit.kind == .volumetricLight, !edit.committing else { return }
-        var settings = edit.settings
-        settings.volumetric.color = AdjustmentColor(color)
-        guard settings != edit.settings else { return }
-        updateFilter(settings, preview: edit.preview)
-    }
-    func previewVignetteColor() {
-        guard let colorPicker, case .vignette = colorPicker.target else { return }
-        setVignetteColor(colorPicker.color)
-    }
-    private func setVignetteColor(_ color: PaletteColor) {
-        guard let edit = filterEdit, edit.kind == .vignette, !edit.committing else { return }
-        var settings = edit.settings
-        settings.vignetteColor = AdjustmentColor(color)
-        guard settings != edit.settings else { return }
-        updateFilter(settings, preview: edit.preview)
-    }
-    private func setGradientMapColor(_ color: PaletteColor, highlights: Bool) {
-        guard let edit = filterEdit, edit.kind == .gradientMap, !edit.committing else { return }
-        var settings = edit.settings
-        if highlights { settings.gradientMap.highlights = AdjustmentColor(color) } else { settings.gradientMap.shadows = AdjustmentColor(color) }
-        guard settings != edit.settings else { return }
-        updateFilter(settings, preview: edit.preview)
     }
     /// Loads a palette swatch's color into the open picker: the foreground or background color is one more to sample.
     func sampleSwatchIntoColorPicker(background: Bool) {
@@ -310,19 +229,13 @@ extension EditorSession {
     }
 }
 
-/// What the open color picker edits: a palette swatch, or one end of the Gradient Map being edited.
+/// What the open color picker edits: a palette swatch, or a color of the text, effect, shape, filter or dialog being edited.
 enum ColorPickerTarget: Equatable {
     case palette(background: Bool)
     /// A layer effect's own color.
     case effect(kind: LayerEffectKind)
-    case gradientMap(highlights: Bool)
-    case vignette
-    /// One of Rim Light's lights.
-    case rimLight(index: Int)
-    /// Volumetric Light's light.
-    case volumetricLight
-    /// Dither's Two Colors: the dark one or the light one.
-    case dither(light: Bool)
+    /// A color of the filter being edited, by where it is in the filter's settings, with its name for the window's title.
+    case filterColor(WritableKeyPath<FilterSettings, AdjustmentColor>, title: String)
     case text(draftID: UUID?)
     /// A selected rectangle or ellipse's fill.
     case shapeFill(layerID: UUID)
@@ -337,12 +250,7 @@ enum ColorPickerTarget: Equatable {
         case .shapeStroke: return "Color Picker (Stroke Color)"
         case .effect(let kind): return "Color Picker (\(kind.rawValue) Color)"
         case .palette(let background): return background ? "Color Picker (Background Color)" : "Color Picker (Foreground Color)"
-        case .gradientMap(let highlights): return highlights ? "Color Picker (Gradient Map Highlights)" : "Color Picker (Gradient Map Shadows)"
-        case .vignette: return "Color Picker (Vignette Color)"
-        case .rimLight(let index): return "Color Picker (Light \(index + 1))"
-        case .volumetricLight: return "Color Picker (Light Color)"
-        case .dither(let light): return light ? "Color Picker (Light Color)" : "Color Picker (Dark Color)"
-        case .dialog(let title): return "Color Picker (\(title))"
+        case .filterColor(_, let title), .dialog(let title): return "Color Picker (\(title))"
         }
     }
 }

@@ -28,7 +28,10 @@ struct FilterSheet: View {
                 control("Gamma", \.exposure.gamma, range: ExposureSettings.gammaRange, unit: "", decimals: 2, logarithmic: true)
             case .gradientMap:
                 GradientMapControls(settings: Binding(get: { settings.gradientMap }, set: { new in update { $0.gradientMap = new } }),
-                                    pick: { session.openGradientMapColorPicker(highlights: $0) })
+                                    pick: { highlights in
+                                        session.openFilterColorPicker(highlights ? \.gradientMap.highlights : \.gradientMap.shadows,
+                                                                      title: highlights ? "Gradient Map Highlights" : "Gradient Map Shadows")
+                                    })
             case .blackWhite:
                 // Each slider says how bright that family of colors becomes, as Photoshop's do.
                 control("Reds", \.blackWhite.reds, range: BlackWhiteSettings.range, unit: "%", decimals: 0, logarithmic: false, track: .luminance(0))
@@ -173,12 +176,7 @@ struct FilterSheet: View {
                 HStack(spacing: 10) {
                     Text("Color").frame(width: labelWidth, alignment: .leading)
                     Spacer()
-                    Button { session.openVignetteColorPicker() } label: {
-                        ColorSwatch(color: Color(.sRGB, red: settings.vignetteColor.red,
-                                                 green: settings.vignetteColor.green, blue: settings.vignetteColor.blue))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Choose the vignette color")
+                    swatch(\.vignetteColor, title: "Vignette Color", help: "Choose the vignette color")
                 }
                 control("Amount", \.vignetteAmount, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
                     .help("Blend the chosen color into the edges while keeping the center unchanged")
@@ -277,11 +275,7 @@ struct FilterSheet: View {
         .disabled(edit?.committing == true)
         // Filter colors preview live while the app's color picker is open.
         .onChange(of: session.colorPicker?.color) { _, _ in
-            session.previewGradientMapColor()
-            session.previewVignetteColor()
-            session.previewRimLightColor()
-            session.previewVolumetricLightColor()
-            session.previewDitherColor()
+            session.previewFilterColor()
         }
     }
 
@@ -335,9 +329,9 @@ struct FilterSheet: View {
         if dither.colors == .twoColors {
             HStack(spacing: 8) {
                 Text("Dark")
-                swatch(dither.dark, help: "Choose the dark color") { session.openDitherColorPicker(light: false) }
+                swatch(\.dither.dark, title: "Dark Color", help: "Choose the dark color")
                 Text("Light").padding(.leading, 10)
-                swatch(dither.light, help: "Choose the light color") { session.openDitherColorPicker(light: true) }
+                swatch(\.dither.light, title: "Light Color", help: "Choose the light color")
                 Spacer()
             }
         }
@@ -401,16 +395,18 @@ struct FilterSheet: View {
         if lines.colors == .twoColors {
             HStack(spacing: 8) {
                 Text("Dark")
-                swatch(lines.dark, help: "Choose the screen's color") { session.openDitherColorPicker(light: false) }
+                swatch(\.scanlines.dark, title: "Dark Color", help: "Choose the screen's color")
                 Text("Light").padding(.leading, 10)
-                swatch(lines.light, help: "Choose the lines' color") { session.openDitherColorPicker(light: true) }
+                swatch(\.scanlines.light, title: "Light Color", help: "Choose the lines' color")
                 Spacer()
             }
         }
     }
 
-    private func swatch(_ color: AdjustmentColor, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// One of the filter's colors, opening the app's color picker on it. `title` names it in the picker's window.
+    private func swatch(_ path: WritableKeyPath<FilterSettings, AdjustmentColor>, title: String, help: String) -> some View {
+        let color = settings[keyPath: path]
+        return Button { session.openFilterColorPicker(path, title: title) } label: {
             ColorSwatch(color: Color(.sRGB, red: color.red, green: color.green, blue: color.blue))
         }
         .buttonStyle(.plain)
@@ -427,16 +423,11 @@ struct FilterSheet: View {
     }
 
     @ViewBuilder private var volumetricLightControls: some View {
-        let color = settings.volumetric.color
         HStack(spacing: 8) {
             Text("Click or drag on the canvas to move the light")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button { session.openVolumetricLightColorPicker() } label: {
-                ColorSwatch(color: Color(.sRGB, red: color.red, green: color.green, blue: color.blue))
-            }
-            .buttonStyle(.plain)
-            .help("Choose the light's color")
+            swatch(\.volumetric.color, title: "Light Color", help: "Choose the light's color")
         }
         control("Haze", \.volumetric.haze, range: 0...100, unit: "%", decimals: 0, logarithmic: false)
             .help("How thick the air is: haze lit by the light, thinner in front of the subject")
@@ -465,16 +456,11 @@ struct FilterSheet: View {
             HStack(spacing: 8) {
                 Text("Light \(index + 1)").font(.headline)
                 Spacer()
-                let color = light.color
-                Button { session.openRimLightColorPicker(index: index) } label: {
-                    ColorSwatch(color: Color(.sRGB, red: color.red, green: color.green, blue: color.blue))
-                }
-                .buttonStyle(.plain)
-                .help("Choose this light's color")
+                swatch(\.rimLight[light: light.id].color, title: "Light \(index + 1)", help: "Choose this light's color")
                 if rim.lights.count > 1 {
                     Button {
                         // A color still being picked belongs to the lights as they were numbered.
-                        if case .rimLight = session.colorPicker?.target { session.closeColorPicker(commit: true) }
+                        session.closeFilterColorPicker(commit: true)
                         update { $0.rimLight.lights.removeAll { $0.id == light.id } }
                     } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless)
@@ -491,7 +477,7 @@ struct FilterSheet: View {
         }
         if rim.lights.count < RimLightSettings.maximumLights {
             Button("Add Light") {
-                if case .rimLight = session.colorPicker?.target { session.closeColorPicker(commit: true) }
+                session.closeFilterColorPicker(commit: true)
                 update { $0.rimLight.lights.append($0.rimLight.nextLight) }
             }
             .help("Light the subject from another side as well")
