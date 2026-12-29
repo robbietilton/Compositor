@@ -7,8 +7,11 @@ void brush_alpha_bounds(const uint8_t *bytes, size_t width, size_t height, size_
 void layer_extract_alpha(const uint8_t *rgba, size_t rgbaStride, uint8_t *gray, size_t grayStride, size_t width, size_t height);
 void layer_unpremultiply_opaque(uint8_t *rgba, size_t stride, size_t width, size_t height);
 void layer_restore_alpha(uint8_t *rgba, size_t stride, const uint8_t *alpha, size_t alphaStride, size_t width, size_t height);
-// Map each coverage byte to premultiplied RGBA from an 8.8 fixed-point table. Both strides are in bytes.
-void brush_light_paint(const uint8_t *coverage, size_t coverageStride, const uint16_t table[256 * 4],
+// Pack straight luma and alpha from the unpainted composite. The map has width * height entries.
+void brush_light_tones(const uint8_t *rgba, size_t stride, uint16_t *map, size_t width, size_t height);
+// Premultiplied RGBA from 8.8 fixed-point tables. Both strides are in bytes.
+void brush_light_paint(const uint8_t *coverage, size_t coverageStride, const uint16_t *map,
+                       const uint16_t tones[256 * 4], const uint16_t transparent[256 * 4],
                        uint8_t *paint, size_t paintStride, size_t width, size_t height);
 // The Pencil's paper grain under a tile whose top-left pixel is (originX, originY): 0 in its valleys, 255 on its peaks.
 void pencil_tooth(uint8_t *tooth, int32_t width, int32_t height, int32_t originX, int32_t originY);

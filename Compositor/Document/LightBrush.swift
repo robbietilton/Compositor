@@ -1,15 +1,16 @@
 import CoreGraphics
 
-/// One translucent stroke on any layer. The tip has a broad colored halo and a smaller, paler
-/// center. Dark colors cast a soft shadow. Neither needs to read the artwork under the brush.
+/// Each pass reads the light before the stroke. Only the brightness and alpha guide the paint:
+/// the stroke can live on a separate Normal layer without copying the artwork's colors.
 nonisolated struct LightBrush {
-    private let table: [UInt16]
+    private let tones: [UInt16]
+    private let transparent: [UInt16]
 
-    /// Middle gray is neutral, including either nearest 8-bit gray. A saturated midtone still has a tint.
+    /// Middle gray is neutral, including either nearest 8-bit gray.
     static func strength(_ settings: BrushSettings) -> CGFloat {
         let high = max(settings.red, settings.green, settings.blue)
         let low = min(settings.red, settings.green, settings.blue)
-        let strength = max(abs(2 * high - 1), high - low)
+        let strength = max(abs(2 * high - 1), (high - low) / max(0.5, high))
         return strength < 0.005 ? 0 : min(1, strength)
     }
 
@@ -17,37 +18,60 @@ nonisolated struct LightBrush {
         let high = max(settings.red, settings.green, settings.blue)
         let low = min(settings.red, settings.green, settings.blue)
         let power = Self.strength(settings) * settings.opacity
-        // Ease between shade and glow so a small change in the picker can't flip the effect abruptly.
-        let t = min(1, max(0, (high - 0.35) / 0.3))
-        let glow = t * t * (3 - 2 * t)
-        // Keep eight fractional bits until the last step so low-opacity halos can fade smoothly.
-        func fixed(_ value: CGFloat) -> UInt16 { UInt16((min(1, max(0, value)) * 255 * 256).rounded()) }
-        var rgba = [UInt16]()
-        rgba.reserveCapacity(256 * 4)
-        for level in 0...255 {
-            let c = CGFloat(level) / 255
-            let halo = power * glow * 0.20 * c
-            let core = power * glow * 0.30 * c * c * c * c * c * c
-            let shade = power * (1 - glow) * 0.70 * c
-            func channel(_ value: CGFloat) -> UInt16 {
-                let tint = value + (1 - high)
-                return fixed(halo * tint + core + shade * (value - low))
+        // Ease through the middle of the picker to avoid switching abruptly between dodge and burn.
+        let t = min(1, max(0, (high - 0.4) / 0.2))
+        let dodge = t * t * (3 - 2 * t)
+        let bright = power * dodge, dark = power * (1 - dodge)
+        // Premultiplied RGBA with eight fractional bits, dithered once when the stroke is drawn.
+        func table(_ color: (CGFloat) -> SIMD4<Double>) -> [UInt16] {
+            var rgba = [UInt16]()
+            rgba.reserveCapacity(256 * 4)
+            for level in 0...255 {
+                let pixel = color(CGFloat(level) / 255)
+                for channel in 0..<4 {
+                    rgba.append(UInt16((min(1, max(0, pixel[channel])) * 255 * 256).rounded()))
+                }
             }
-            rgba.append(channel(settings.red))
-            rgba.append(channel(settings.green))
-            rgba.append(channel(settings.blue))
-            rgba.append(fixed(halo + core + shade))
+            return rgba
         }
-        table = rgba
+        let white = SIMD4<Double>(repeating: 1)
+        let rgb = SIMD4<Double>(settings.red, settings.green, settings.blue, 0)
+        let tint = SIMD4<Double>(high, high, high, 0) - rgb
+        let shadeScale = max(0.55, high)
+        let shadow = SIMD4<Double>((settings.red - low) / shadeScale, (settings.green - low) / shadeScale,
+                                   (settings.blue - low) / shadeScale, 1)
+        tones = table { y in
+            // White and black push midtones in opposite directions, tapering at both ends.
+            // A colored light can also reach into the shadows, then loses its tint as it blooms.
+            let room = 1 - y
+            let lift = bright * (0.01 + 0.80 * y + 0.18 * (high - low) * room * room)
+            let burn = dark * (0.01 + 0.80 * room)
+            let lightColor = white - tint * (room * (1 - 0.35 * y * y))
+            let shadeColor = shadow * SIMD4<Double>(y, y, y, 1)
+            return lightColor * lift + shadeColor * burn
+        }
+        transparent = table { c in
+            // With no artwork to light, paint a soft colored glow or shadow. Coverage shapes the core.
+            let halo = bright * 0.22 * c
+            let core = bright * 0.34 * c * c * c * c * c * c
+            return (white - tint) * halo + white * core + shadow * (dark * 0.70 * c)
+        }
     }
 
-    /// The preview and 16-bit commit both draw this paint through their existing selection clip.
-    func draw(_ coverage: CGContext, in context: CGContext) throws {
+    /// Two bytes per pixel for the lifetime of a touched tile. Reused for previews and the 16-bit commit.
+    static func sample(_ context: CGContext) throws -> [UInt16] {
+        guard let data = context.data else { throw ExportError.render }
+        var map = [UInt16](repeating: 0, count: context.width * context.height)
+        brush_light_tones(data.assumingMemoryBound(to: UInt8.self), context.bytesPerRow, &map, context.width, context.height)
+        return map
+    }
+
+    func draw(_ coverage: CGContext, sample: [UInt16], in context: CGContext) throws {
         let width = coverage.width, height = coverage.height
         let paint = try BrushRaster.context(width: width, height: height, mask: false)
-        guard let source = coverage.data, let dest = paint.data else { throw ExportError.render }
+        guard sample.count == width * height, let source = coverage.data, let dest = paint.data else { throw ExportError.render }
         withExtendedLifetime(coverage) {
-            brush_light_paint(source.assumingMemoryBound(to: UInt8.self), coverage.bytesPerRow, table,
+            brush_light_paint(source.assumingMemoryBound(to: UInt8.self), coverage.bytesPerRow, sample, tones, transparent,
                               dest.assumingMemoryBound(to: UInt8.self), paint.bytesPerRow, width, height)
         }
         guard let image = paint.makeImage() else { throw ExportError.render }
@@ -61,9 +85,36 @@ nonisolated struct LightBrush {
 }
 
 extension EditorSession {
+    /// Draw just the layers visible through the target. A plain target's own tile is already available
+    /// at its native resolution, including any earlier strokes that haven't been flattened.
+    func lightSampler(_ document: CanvasDocument, through target: ImageLayer) -> ((CGContext, CGAffineTransform, CGImage?) -> Void)? {
+        let order = document.hierarchy.drawn
+        guard let index = order.firstIndex(of: target.id) else { return nil }
+        let plain = target.parentID == nil && target.mask == nil && target.maskSourceID == nil
+            && target.opacity == 1 && target.blendMode == .normal && target.effects == nil
+        if plain && index == 0 { return nil }
+        let included = Set(order.prefix(plain ? index : index + 1))
+        var sample = document
+        sample.layers.removeAll { !$0.isGroup && !included.contains($0.id) }
+        return { [weak self] context, documentToTile, base in
+            context.saveGState()
+            context.concatenate(documentToTile)
+            self?.drawLiveComposite(sample, in: context)
+            context.restoreGState()
+            if plain, let base {
+                context.saveGState()
+                context.translateBy(x: 0, y: CGFloat(base.height))
+                context.scaleBy(x: 1, y: -1)
+                context.interpolationQuality = .none
+                context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+                context.restoreGState()
+            }
+        }
+    }
+
     var lightBrushAction: String {
         if LightBrush.strength(brushSettings) == 0 { return "Neutral" }
         let brightness = max(brushSettings.red, brushSettings.green, brushSettings.blue)
-        return brightness > 0.5 ? "Glow" : "Shade"
+        return brightness > 0.5 ? "Dodge" : "Burn"
     }
 }

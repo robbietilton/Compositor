@@ -40,6 +40,9 @@ extension EditorSession {
         let sourceLayer = pixelEditingLayer(for: layer)
         let stroke = try BrushStroke(layer: sourceLayer, mask: isMaskSelected, settings: settings, canvas: document.size,
                                      useGPU: useGPU, growsMask: growsMask)
+        if settings.kind == .light, !isMaskSelected, !settings.erasing {
+            stroke.lightSample = lightSampler(document, through: sourceLayer)
+        }
         func maskPixels(_ candidate: ImageLayer) -> Int {
             candidate.mask.map { $0.asset.image.width * $0.asset.image.height } ?? 0
         }

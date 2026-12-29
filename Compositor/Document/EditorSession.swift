@@ -413,7 +413,7 @@ final class EditorSession {
     /// Light starts soft and builds up over several passes. Keep those settings out of Spot Healing too.
     private enum TipFamily { case brush, light, clone, smear }
     @ObservationIgnored private var parkedBrushTips: [TipFamily: (diameter: CGFloat, hardness: CGFloat, opacity: CGFloat)] = [
-        .clone: (40, 0, 1), .smear: (40, 0, 1), .light: (200, 0, 0.2)
+        .clone: (40, 0, 1), .smear: (40, 0, 1), .light: (200, 0, 1)
     ]
     private func tipFamily(_ tool: NavigationTool, _ kind: BrushKind) -> TipFamily {
         switch tool {

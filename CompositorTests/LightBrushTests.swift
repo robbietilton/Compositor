@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import Compositor
 
-/// Light paints the same translucent glow or shade on any pixel layer.
+/// Light uses the visible tones through the target, whether it holds paint or starts out empty.
 @MainActor struct LightBrushTests {
     private let width = 300, height = 200
 
@@ -79,8 +79,9 @@ import Testing
             return (at(after, 100, 100), at(after, 200, 100))
         }
         let white = try await lit((1, 1, 1)), black = try await lit((0, 0, 0)), orange = try await lit((1, 0.55, 0.15))
-        #expect(white.light[0] > 150 && white.light[0] - white.dark[0] >= 24)
-        #expect(black.light[0] < 28 && black.light[0] - black.dark[0] >= 13)
+        // A white pass favors midtones over deep shadows. A black pass still separates the two shades.
+        #expect((118...125).contains(white.light[0]) && white.light[0] - white.dark[0] >= 65)
+        #expect((30...36).contains(black.light[0]) && black.light[0] - black.dark[0] >= 20)
         #expect(orange.light[0] > orange.light[1] + 15 && orange.light[1] > orange.light[2] + 15)
         let half = try await lit((1, 1, 1), opacity: 0.5)
         #expect(abs(half.light[0] - (white.light[0] + 77) / 2) <= 2)
@@ -89,6 +90,99 @@ import Testing
     private func rendered(_ session: EditorSession) async throws -> [UInt8] {
         let image = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
         return try bytes(BrushRaster.copy(image))
+    }
+
+    @Test func repeatedWarmDabsBuildAWhiteCenterOnTransparencyAndKeepTheColoredHalo() async throws {
+        for color in [PaletteColor(red: 1, green: 0.42, blue: 0.02), PaletteColor(red: 1, green: 0.84, blue: 0.21)] {
+            let session = EditorSession()
+            session.createDocument(width: width, height: height, emptyLayer: true)
+            session.selectTool(.brush)
+            session.brushKind = .light
+            session.foregroundColor = color
+            for pass in 1...4 {
+                session.beginBrush(at: CGPoint(x: 150, y: 100))
+                await session.finishBrush()
+                if pass == 1 {
+                    let center = try await at(rendered(session), 150, 100)
+                    #expect((140...155).contains(center[0]) && center[0] > center[2])
+                }
+            }
+            let after = try await rendered(session)
+            let center = at(after, 150, 100), halo = at(after, 210, 100)
+            #expect(center[0] > 240 && center[2] > 215)
+            // Premultiplied channels: the halo retains at least a third of its red-to-blue contrast.
+            #expect(halo[0] > halo[1] && halo[1] > halo[2] && halo[0] - halo[2] > halo[3] / 3)
+        }
+    }
+
+    @Test func dodgeAndBurnFavorMidtonesAndProtectTheEnds() async throws {
+        for color in [PaletteColor.white, .black] {
+            let session = try session(1) { context in
+                for (i, level) in ([0.02, 0.5, 0.98] as [CGFloat]).enumerated() {
+                    context.setFillColor(CGColor(srgbRed: level, green: level, blue: level, alpha: 1))
+                    context.fill(CGRect(x: i * 100, y: 0, width: 100, height: 200))
+                }
+            }
+            session.foregroundColor = color
+            let before = try pixels(session)
+            await stroke(session)
+            let after = try pixels(session)
+            let change = [70, 150, 230].map { x in
+                (at(after, x, 100)[0] - at(before, x, 100)[0]) * (color == .white ? 1 : -1)
+            }
+            #expect((0...8).contains(change[0]) && (45...60).contains(change[1]) && (0...8).contains(change[2]))
+        }
+    }
+
+    @Test func blankLayerSamplesVisibleLayersBelowAndNeverCopiesTheirColors() async throws {
+        let session = try session(1) { context in
+            context.setFillColor(CGColor(srgbRed: 0.1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 150, height: 200))
+            context.setFillColor(CGColor(srgbRed: 0.2, green: 1, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 150, y: 0, width: 150, height: 200))
+        }
+        let cover = try BrushRaster.context(width: width, height: height, mask: false)
+        gray(1)(cover)
+        let white = try #require(cover.makeImage())
+        session.insert(ImportedImage(image: white, thumbnail: white, name: "Hidden"))
+        let hidden = try #require(session.document?.layers.lastIndex { $0.id == session.activeLayerID })
+        session.document?.layers[hidden].isVisible = false
+        session.addBlankLayer()
+        let target = try #require(session.activeLayerID)
+        session.insert(ImportedImage(image: white, thumbnail: white, name: "Above"))
+        session.selectLayers([target], primary: target)
+        await stroke(session)
+        let layer = try #require(session.activeLayer)
+        let image = try #require(layer.asset?.image)
+        let paint = try bytes(BrushRaster.copy(image))
+        func sample(_ x: Int) -> [UInt8] {
+            let p = ((100 - Int(layer.origin.y)) * image.width + x - Int(layer.origin.x)) * 4
+            return Array(paint[p..<(p + 4)])
+        }
+        let dark = sample(80), bright = sample(220)
+        #expect(dark[3] < 15 && bright[3] > 145)
+        #expect(Set(dark).count == 1 && Set(bright).count == 1)
+    }
+
+    @Test func repeatedOffCenterStrokesMatchDirectPaintingAcrossTiles() async throws {
+        func result(onBlankLayer: Bool) async throws -> [UInt8] {
+            let session = try session(1, draw: gray(0.32))
+            if onBlankLayer { session.addBlankLayer() }
+            session.brushSettings.hardness = 0
+            session.brushSettings.diameter = 95
+            for color in [PaletteColor.white, .init(red: 0.04, green: 0.49, blue: 1), .black] {
+                session.foregroundColor = color
+                session.beginBrush(at: CGPoint(x: 212, y: 40))
+                session.continueBrush(at: CGPoint(x: 275, y: 65))
+                await session.finishBrush()
+            }
+            return try await rendered(session)
+        }
+        let direct = try await result(onBlankLayer: false)
+        let separate = try await result(onBlankLayer: true)
+        let difference = zip(direct, separate).map { abs(Int($0) - Int($1)) }
+        #expect(difference.max() ?? 0 <= 5)
+        #expect(at(direct, 256, 57) != at(direct, 256, 143))
     }
 
     @Test func paintsGlowAndShadeOnANewTransparentCanvas() async throws {
@@ -200,7 +294,7 @@ import Testing
     }
 
     @Test func softGlowIsStableWithinOneStrokeAndSurvivesCPUFallback() async throws {
-        let session = try session(1, draw: gray(0))
+        let session = try session(1, draw: gray(0.4))
         session.brushSettings.hardness = 0
         session.foregroundColor = PaletteColor(red: 0.05, green: 0.4, blue: 1)
         await stroke(session)
@@ -231,7 +325,7 @@ import Testing
 
     @Test(arguments: [false, true])
     func lightPressureStaysLightOverRepeatedDabs(onGPU: Bool) throws {
-        let session = try session(1, draw: gray(0))
+        let session = try session(1, draw: gray(0.4))
         let layer = try #require(session.activeLayer)
         var settings = session.brushSettings
         settings.kind = .light
@@ -245,7 +339,7 @@ import Testing
         try stroke.flush()
         try session.commitPaintSnapshot(stroke)
         let center = try at(pixels(session), 150, 100)
-        #expect((24...30).contains(center[0]))
+        #expect((125...130).contains(center[0]))
     }
 
     @Test func middleGrayDoesNothing() async throws {
@@ -378,7 +472,7 @@ import Testing
         session.brushSettings.opacity = 0.7
         session.brushKind = .light
         #expect(session.brushSettings.hardness == 0)
-        #expect(session.brushSettings.opacity == 0.2)
+        #expect(session.brushSettings.opacity == 1)
         session.brushSettings.opacity = 0.35
         session.brushSettings.hardness = 0.3
         session.selectTool(.spotHealing)

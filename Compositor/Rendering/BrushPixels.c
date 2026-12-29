@@ -59,16 +59,37 @@ static inline uint32_t brush_hash(int32_t x, int32_t y) {
     return h;
 }
 
-void brush_light_paint(const uint8_t *coverage, size_t coverageStride, const uint16_t table[256 * 4],
+void brush_light_tones(const uint8_t *rgba, size_t stride, uint16_t *map, size_t width, size_t height) {
+    for (size_t y = 0; y < height; ++y) {
+        const uint8_t *p = rgba + y * stride;
+        for (size_t x = 0; x < width; ++x, p += 4) {
+            unsigned alpha = p[3], luma = 54 * p[0] + 183 * p[1] + 19 * p[2];
+            if (alpha && alpha < 255) luma = luma * 255 / alpha;
+            unsigned level = (luma + 128) >> 8;
+            map[y * width + x] = (alpha << 8) | (level > 255 ? 255 : level);
+        }
+    }
+}
+
+void brush_light_paint(const uint8_t *coverage, size_t coverageStride, const uint16_t *map,
+                       const uint16_t tones[256 * 4], const uint16_t transparent[256 * 4],
                        uint8_t *paint, size_t paintStride, size_t width, size_t height) {
     for (size_t y = 0; y < height; ++y) {
         const uint8_t *mask = coverage + y * coverageStride;
         uint8_t *row = paint + y * paintStride;
         for (size_t x = 0; x < width; ++x) {
-            const uint16_t *rgba = table + mask[x] * 4;
+            if (!mask[x]) continue; // The destination is a new, clear bitmap.
+            unsigned sample = map[y * width + x], alpha = sample >> 8;
+            const uint16_t *tone = tones + (sample & 255) * 4;
+            const uint16_t *glow = transparent + mask[x] * 4;
             // Dither the fade, leaving solid tips uniform. One threshold for all channels keeps RGB <= alpha.
             unsigned bias = mask[x] == 255 ? 128 : brush_hash((int32_t)x, (int32_t)y) & 255;
-            for (int c = 0; c < 4; ++c) row[4 * x + c] = (rgba[c] + bias) >> 8;
+            for (int c = 0; c < 4; ++c) {
+                unsigned value = (tone[c] * mask[x] + 127) / 255;
+                // At cutout edges blend continuously between lighting the artwork and painting into empty space.
+                if (alpha != 255) value = (value * alpha + glow[c] * (255 - alpha) + 127) / 255;
+                row[4 * x + c] = (value + bias) >> 8;
+            }
         }
     }
 }

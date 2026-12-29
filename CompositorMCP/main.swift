@@ -110,7 +110,7 @@ tool("add_mask", "Add a layer mask using the current selection, or fill it to re
 tool("set_selection", "Select all, deselect, or select a rectangle using canvas pixel coordinates.",
      ["mode": ["enum": ["all", "none", "rectangle"]]], ["x": number, "y": number, "width": number, "height": number])
 tool("invert_pixels", "Invert the active layer's pixels within the current selection.")
-tool("brush_stroke", "Paint an undoable stroke using canvas pixel coordinates in drawing order. Choose airbrush, pen (tapered ink), pencil (graphite) or light (bright colors paint a glow, dark colors add shade, and middle gray is neutral). Light works on transparent areas and existing pixels without changing the layer blend mode. Hardness applies to airbrush and light only.", [
+tool("brush_stroke", "Paint an undoable stroke using canvas pixel coordinates in drawing order. Choose airbrush, pen (tapered ink), pencil (graphite) or light (bright colors dodge, dark colors burn, and middle gray is neutral). Light samples visible tones on the target and below, paints a glow or shade on transparency, and keeps the layer blend mode. Hardness applies to airbrush and light only.", [
     "points": ["type": "array", "minItems": 1, "maxItems": 256,
                "items": ["type": "object", "properties": ["x": number, "y": number], "required": ["x", "y"],
                          "additionalProperties": false] as Schema],

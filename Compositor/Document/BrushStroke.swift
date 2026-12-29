@@ -242,6 +242,7 @@ final class BrushStroke {
     /// The clone sample replaces what's under the tip rather than drawing over it, so it can also clear pixels.
     var replacesWithClone = false
     private let light: LightBrush?
+    var lightSample: ((CGContext, CGAffineTransform, CGImage?) -> Void)?
     /// The undo name, when the stroke's kind doesn't say it.
     var editName: String?
     /// The last drawing laid over the whole canvas (a gradient, a fill, a clear), in document coordinates, to draw again
@@ -268,7 +269,13 @@ final class BrushStroke {
     private var tailBackup: [Int: CGImage?] = [:]
     private var distanceToNext: CGFloat = 0
     private(set) var dirtyDocumentRect: CGRect?
-    private struct Tile { let rect: CGRect; let context: CGContext; var image: CGImage?; let base: CGImage? }
+    private struct Tile {
+        let rect: CGRect
+        let context: CGContext
+        var image: CGImage?
+        let base: CGImage?
+        var tones: [UInt16] = []
+    }
     private var tiles: [Int: Tile] = [:]
     private let gpu: MetalBrushCoverage?
     private var gpuTiles: [Int: MetalBrushCoverage.Tile] = [:]
@@ -781,7 +788,7 @@ final class BrushStroke {
                     tile.context.translateBy(x: tile.rect.minX, y: tile.rect.minY)
                 }
                 if let light {
-                    try light.draw(coverage, in: tile.context)
+                    try light.draw(coverage, sample: tile.tones, in: tile.context)
                 } else {
                     guard let mask = settings.kind == .pencil ? try grained(coverage, key: key, tile: tile.rect) : coverage.makeImage()
                     else { throw ExportError.render }
@@ -1028,7 +1035,19 @@ final class BrushStroke {
                 BrushRaster.draw(source, in: initialRect, mask: isMask, context: context)
             }
         }
-        tiles[key] = Tile(rect: rect, context: context, base: context.makeImage())
+        var tile = Tile(rect: rect, context: context, base: context.makeImage())
+        if light != nil {
+            // Capture each tile once, before it has any paint from this stroke.
+            if let lightSample {
+                let reference = try BrushRaster.context(width: context.width, height: context.height, mask: false)
+                let documentToTile = pixelToDocument.translatedBy(x: rect.minX, y: rect.minY).inverted()
+                lightSample(reference, documentToTile, tile.base)
+                tile.tones = try LightBrush.sample(reference)
+            } else {
+                tile.tones = try LightBrush.sample(context)
+            }
+        }
+        tiles[key] = tile
     }
 
     /// Replaces this edit with a gradient over the whole canvas (or the selection),
@@ -1359,7 +1378,7 @@ final class BrushStroke {
                 wide.translateBy(x: tile.rect.minX, y: tile.rect.minY)
             }
             if let light {
-                try light.draw(coverage, in: wide)
+                try light.draw(coverage, sample: tile.tones, in: wide)
             } else if let deepClone, let mask = coverage.makeImage(),
                       let piece = Self.piece(of: deepClone, render: deepCloneRender, tile: tile.rect, pixelToDocument: pixelToDocument) {
                 drawClone(piece, inGrid: deepClone.inGrid, coverage: mask, tile: tile.rect, in: wide)
