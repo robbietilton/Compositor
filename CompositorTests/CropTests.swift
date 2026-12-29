@@ -5,6 +5,52 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct CropTests {
+    @Test func escapeLeavesCropUnlessThereIsAnEditToCancel() throws {
+        let session = EditorSession()
+        session.createDocument(width: 100, height: 80)
+        let original = session.document
+        let canvas = CanvasView(session: session)
+        let layers = LayerTableView()
+        layers.session = session
+        let crop = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
+        func escape(repeating: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeating, keyCode: 53))
+        }
+        for view in [canvas, layers] as [NSView] {
+            view.keyDown(with: crop)
+            #expect(session.tool == .crop && session.cropRect == nil)
+            view.keyDown(with: try escape())
+            #expect(session.tool == .idle && session.document == original)
+
+            view.keyDown(with: crop)
+            session.cropRect = CGRect(x: 10, y: 10, width: 50, height: 40)
+            view.keyDown(with: try escape())
+            #expect(session.cropRect == nil && session.tool == .crop)
+            view.keyDown(with: try escape(repeating: true))
+            #expect(session.tool == .crop)
+            view.keyDown(with: try escape())
+            #expect(session.tool == .idle && session.document == original)
+        }
+    }
+
+    @Test func cropStartsWithAnEditOnlyWhenSelectionChangesTheBounds() async {
+        let session = EditorSession()
+        session.createDocument(width: 100, height: 80, emptyLayer: true)
+        session.selectAll()
+        session.selectTool(.crop)
+        #expect(session.cropRect == nil)
+        session.selectTool(.marquee)
+        let rect = CGRect(x: 10, y: 10, width: 50, height: 40)
+        session.applySelection(CGPath(rect: rect, transform: nil), mode: .replace, name: "Marquee")
+        session.selectTool(.crop)
+        #expect(session.cropRect == rect)
+        await session.commitCrop()
+        #expect(session.document?.size == rect.size)
+    }
+
     @Test func customRatiosAcceptPositiveNumbersAndRejectInvalidInput() {
         #expect(CropGeometry.ratio("9:20") == 0.45)
         #expect(CropGeometry.ratio(" 2.5 : 1 ") == 2.5)
@@ -102,7 +148,8 @@ struct CropTests {
         session.createDocument(width: 1000, height: 500)
         let original = session.document
         session.selectTool(.crop)
-        #expect(session.cropRect == CGRect(x: 0, y: 0, width: 1000, height: 500))
+        #expect(session.cropRect == nil)
+        #expect(session.visibleCropRect == CGRect(x: 0, y: 0, width: 1000, height: 500))
         #expect(session.document == original)
         session.cropRect = CGRect(x: 25, y: 20, width: 200, height: 100)
         session.cancelCrop()

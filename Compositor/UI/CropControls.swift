@@ -46,7 +46,7 @@ struct CropControls: View {
                 }
             if let corners = session.cropCorners, let size = PerspectiveCrop.size(of: corners) {
                 Text("\(Int(size.width)) × \(Int(size.height)) px").monospacedDigit()
-            } else if let rect = session.cropRect {
+            } else if let rect = session.visibleCropRect {
                 Text("\(Int(rect.width)) × \(Int(rect.height)) px").monospacedDigit()
             }
             Spacer()

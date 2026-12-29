@@ -249,6 +249,11 @@ extension EditorSession {
         }
     }
     func cancelCrop() { cropRect = nil; cropCorners = nil }
+    /// Escape cancels a pending crop. With nothing to cancel, it leaves the tool like A.
+    func escapeCrop(dragging: Bool = false) {
+        if dragging || cropRect != nil { cancelCrop() }
+        else { selectTool(.idle) }
+    }
     func changeCropRatio() {
         guard !cropPerspective else { return }
         // Leaving Perspective starts the new crop from the four corners' bounds.

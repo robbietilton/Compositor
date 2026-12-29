@@ -2616,8 +2616,9 @@ final class CanvasView: NSView {
             gradientDrag = nil
             Task { await session.commitGradient() }
         } else if session.tool == .crop, event.keyCode == 53 {
+            guard !event.isARepeat else { return }
+            session.escapeCrop(dragging: cropDrag != nil)
             cropDrag = nil
-            session.cancelCrop()
         } else if session.tool == .crop, [36, 76].contains(event.keyCode) {
             cropDrag = nil
             Task { await session.commitCrop() }

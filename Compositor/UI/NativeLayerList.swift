@@ -1213,6 +1213,8 @@ final class LayerTableView: NSTableView {
         let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         if event.keyCode == 53, session?.transformEdit != nil {
             session?.cancelTransform()
+        } else if event.keyCode == 53, session?.tool == .crop {
+            if !event.isARepeat { session?.escapeCrop() }
         } else if [36, 76].contains(event.keyCode), session?.transformEdit != nil {
             session?.commitTransform()
         } else if plain, event.keyCode == 48 {

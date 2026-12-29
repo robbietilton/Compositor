@@ -649,13 +649,11 @@ final class EditorSession {
         if value.isBrushTool { _ = MetalBrushCoverage.shared }
         if value == .crop, cropRect == nil, let document {
             cropRatioChoice = "Free"
-            let canvas = CGRect(origin: .zero, size: document.size)
-            // With a selection, the crop starts at its bounds, as Photoshop's does: C, then Return, crops to it.
+            // The full canvas is just the visible frame. Only a smaller selection gives C, then Return, a crop to apply.
             if let selection, !selection.isEmpty {
+                let canvas = CGRect(origin: .zero, size: document.size)
                 let bounds = selection.path.boundingBoxOfPath.integral.intersection(canvas)
-                cropRect = CropGeometry.valid(bounds) ? bounds : canvas
-            } else {
-                cropRect = canvas
+                if bounds != canvas, CropGeometry.valid(bounds) { cropRect = bounds }
             }
         }
     }
