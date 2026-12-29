@@ -1,8 +1,8 @@
-# Compositor project format, versions 1–26
+# Compositor project format, versions 1–28
 
 A `.comp` file is a macOS document package containing `manifest.json` and an `images/` directory of `<layer UUID>.png` assets.
 
-The manifest identifies `com.compositor.project`, version `26` for new saves (versions `1`–`25` remain readable), and the sRGB working space. It stores document UUID, pixel dimensions, active layer UUID, and layers in bottom-to-top order. Each layer stores its UUID, name, visibility, transform (origin, size, clockwise rotation, flips, sampling), and optional image filename. Blank layers have no image asset.
+The manifest identifies `com.compositor.project`, version `28` for new saves (versions `1`–`27` remain readable), and the sRGB working space. It stores document UUID, pixel dimensions, active layer UUID, and layers in bottom-to-top order. Each layer stores its UUID, name, visibility, transform (origin, size, clockwise rotation, flips, sampling), and optional image filename. Blank layers have no image asset.
 
 Embedded PNGs preserve source pixels and transparency; transforms remain separate. Projects survive moving or deleting imported source photos. Saving uses a coordinated atomic package replacement. Unsupported versions, invalid metadata, missing assets, unsafe paths, and oversized data are rejected before replacing the live document.
 
@@ -79,4 +79,8 @@ Version 24 adds a `fill` record to a layer's `effects`, with an `opacity` (0–1
 
 Version 25 adds an optional `bloomThreshold` (0–100) to `filterLayerSettings` for Bloom / Glow adjustment layers. Raising it limits the glow to brighter sources. A missing value means 0, preserving the appearance of existing layers. Files declaring versions 1–24 cannot contain this field. Older app builds reject v25.
 
-Version 26 adds `Light` to the layer `blendMode` values. The layer image stores the painted colors and alpha. At render time the brightest RGB channel determines whether each pixel adds light (above 50%) or shadow (below 50%). Alpha controls the strength. Over a transparent backdrop the paint itself is visible. Files declaring versions 1–25 cannot use this mode. Older builds reject v26.
+Version 26 was used by a preview that saved painted lighting with a `blendMode` of `Light`. When opening these files, Compositor keeps the painted colors and alpha and uses `Soft Light` as an approximation. The lighting may look different.
+
+Version 27 was used by builds of the GIF branch and remains readable.
+
+Version 28 removes the preview blend mode. The Light brush changes pixels directly and leaves the layer’s blend mode alone. Only version 26 can contain the old `Light` value.

@@ -11,25 +11,20 @@ nonisolated enum PSDWriter {
     struct Note: Equatable {
         let layerName: String
         let change: Change
-        enum Change: Equatable { case textAsPixels, effectsAsPixels, adjustmentLeftOut, lightAsSoftLight }
+        enum Change: Equatable { case textAsPixels, effectsAsPixels, adjustmentLeftOut }
     }
 
     /// What `write` will change, in layer order, top first.
     static func notes(for snapshot: ProjectSnapshot) -> [Note] {
-        var notes: [Note] = []
-        for layer in snapshot.manifest.layers.reversed() where layer.isGroup != true {
-            if layer.adjustment != nil {
-                notes.append(Note(layerName: layer.name, change: .adjustmentLeftOut))
-                continue
-            }
-            if layer.blendMode == .light { notes.append(Note(layerName: layer.name, change: .lightAsSoftLight)) }
+        snapshot.manifest.layers.reversed().compactMap { layer -> Note? in
+            if layer.adjustment != nil { return Note(layerName: layer.name, change: .adjustmentLeftOut) }
+            guard layer.isGroup != true else { return nil }
             if let effects = layer.effects?.visible, !effects.isEmpty, effects.isValid {
-                notes.append(Note(layerName: layer.name, change: .effectsAsPixels))
-            } else if layer.text != nil {
-                notes.append(Note(layerName: layer.name, change: .textAsPixels))
+                return Note(layerName: layer.name, change: .effectsAsPixels)
             }
+            if layer.text != nil { return Note(layerName: layer.name, change: .textAsPixels) }
+            return nil
         }
-        return notes
     }
 
     /// The notes as a line or two for the sheet, nil when nothing changes.
@@ -44,7 +39,6 @@ nonisolated enum PSDWriter {
             names(.textAsPixels).map { "Text drawn as pixels: \($0)" },
             names(.effectsAsPixels).map { "Effects drawn into the pixels: \($0)" },
             names(.adjustmentLeftOut).map { "Adjustment layers left out: \($0)" },
-            names(.lightAsSoftLight).map { "Light layers use Soft Light in Photoshop and may look different (\($0))." },
         ].compactMap { $0 }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
@@ -556,7 +550,7 @@ extension LayerBlendMode {
         case .multiply: "mul "
         case .screen: "scrn"
         case .overlay: "over"
-        case .softLight, .light: "sLit"
+        case .softLight: "sLit"
         case .darken: "dark"
         case .lighten: "lite"
         case .difference: "diff"

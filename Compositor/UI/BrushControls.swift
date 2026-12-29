@@ -8,7 +8,7 @@ struct BrushControls: View {
         }
         if session.isMaskSelected { return "Paint the mask in black or white. Press X to switch." }
         if session.brushMode == .erase { return "Erase paint with the Light tip. Press B to paint again." }
-        return "Paint directly on a photo or use a blank layer to keep lighting editable. White adds light, black adds shadow, and bright colors tint the light. Press D for black and white, then X to swap."
+        return "Light works on the selected layer’s existing pixels. White brightens, black darkens, and bright colors add a tint. Press D for black and white, then X to swap."
     }
 
     var body: some View {

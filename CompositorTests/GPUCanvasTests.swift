@@ -205,14 +205,14 @@ import Testing
         #expect(difference.mean < 1.5 && difference.over < 0.01, "mean \(difference.mean), over 12 levels \(difference.over * 100)%")
     }
 
-    @Test func matchesWhilePaintingFirstLightStroke() throws {
+    @Test func matchesWhileLightingAPhoto() throws {
         guard GPUCanvasRenderer.shared != nil else { return }
         let session = try paintable()
-        session.addBlankLayer()
         session.tool = .brush
         session.brushKind = .light
         session.zoom(to: 1)
         stroke(session)
+        #expect(session.brushStroke?.lit != nil)
         let difference = try compare(session, name: "painting-light")
         #expect(difference.mean < 1.5 && difference.over < 0.01, "mean \(difference.mean), over 12 levels \(difference.over * 100)%")
     }
@@ -874,7 +874,7 @@ import Testing
 
     /// A soft-edged painted layer, smaller than the canvas, in a blend mode: its partly transparent pixels blend the same
     /// on the GPU canvas as on the Core Graphics canvas and in Copy Merged.
-    @Test(arguments: [LayerBlendMode.softLight, .light, .overlay, .multiply, .colorDodge])
+    @Test(arguments: [LayerBlendMode.softLight, .overlay, .multiply, .colorDodge])
     func softEdgedLayersBlendTheSame(mode: LayerBlendMode) async throws {
         guard GPUCanvasRenderer.shared != nil else { return }
         let session = EditorSession()

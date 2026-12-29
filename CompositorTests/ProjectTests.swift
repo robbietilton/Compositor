@@ -35,6 +35,32 @@ struct ProjectTests {
         }
     }
 
+    @Test func onlyThePreviewCanImportItsOldLightMode() async throws {
+        #expect(LayerBlendMode(rawValue: "Light") == nil)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = EditorSession()
+        await session.importImages([try ImageImportTests().fixture(.png)])
+        let url = root.appendingPathComponent("Preview.comp")
+        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        let file = url.appendingPathComponent("manifest.json")
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var layers = try #require(json["layers"] as? [[String: Any]])
+        layers[0]["blendMode"] = "Light"
+        json["layers"] = layers
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        await #expect(throws: ProjectError.self) { try await ProjectStore.shared.load(from: url) }
+        json["version"] = 26
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let loaded = try await ProjectStore.shared.load(from: url)
+        #expect(loaded.documentLayers.first?.asset != nil)
+        #expect(loaded.documentLayers.first?.blendMode == .softLight)
+        session.installProject(loaded, from: url)
+        let current = try #require(session.projectSnapshot())
+        #expect(current.manifest.version == ProjectManifest.current)
+        #expect(current.manifest.layers.first?.blendMode == .softLight)
+    }
+
     /// A layer's PNG decodes with straight alpha, or none; it opens premultiplied, as an imported image is, so painting on
     /// it doesn't convert each tile the brush touches. Its pixels are unchanged.
     @Test func openedLayersAreInThePaintingLayout() async throws {
