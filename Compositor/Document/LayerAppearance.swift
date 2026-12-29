@@ -7,7 +7,7 @@ nonisolated enum LayerBlendMode: String, Codable, CaseIterable, Sendable {
     case linearBurn = "Linear Burn"
     case lighten = "Lighten", screen = "Screen", colorDodge = "Color Dodge"
     case linearDodge = "Linear Dodge (Add)"
-    case overlay = "Overlay", softLight = "Soft Light", hardLight = "Hard Light"
+    case overlay = "Overlay", softLight = "Soft Light", light = "Light", hardLight = "Hard Light"
     case vividLight = "Vivid Light", linearLight = "Linear Light", pinLight = "Pin Light", hardMix = "Hard Mix"
     case difference = "Difference", exclusion = "Exclusion", subtract = "Subtract", divide = "Divide"
     case hue = "Hue", saturation = "Saturation", color = "Color", luminosity = "Luminosity"
@@ -18,7 +18,7 @@ nonisolated enum LayerBlendMode: String, Codable, CaseIterable, Sendable {
         [.normal],
         [.darken, .multiply, .colorBurn, .linearBurn],
         [.lighten, .screen, .colorDodge, .linearDodge],
-        [.overlay, .softLight, .hardLight, .vividLight, .linearLight, .pinLight, .hardMix],
+        [.overlay, .softLight, .light, .hardLight, .vividLight, .linearLight, .pinLight, .hardMix],
         [.difference, .exclusion, .subtract, .divide],
         [.hue, .saturation, .color, .luminosity]
     ]
@@ -32,6 +32,7 @@ nonisolated enum LayerBlendMode: String, Codable, CaseIterable, Sendable {
         case .screen: .screen
         case .overlay: .overlay
         case .softLight: .softLight
+        case .light: .softLight
         case .hardLight: .hardLight
         case .darken: .darken
         case .lighten: .lighten
@@ -74,6 +75,7 @@ nonisolated enum LayerBlendMode: String, Codable, CaseIterable, Sendable {
 
 extension EditorSession {
     func displayedBlendMode(for layer: ImageLayer) -> LayerBlendMode {
+        if let stroke = brushStroke, stroke.startsLightLayer, stroke.layer.id == layer.id { return .light }
         if let blendPreview, blendPreview.layerID == layer.id, activeLayerID == layer.id { return blendPreview.mode }
         return layer.blendMode
     }

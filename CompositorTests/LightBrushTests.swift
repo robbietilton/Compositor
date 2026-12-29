@@ -1,8 +1,9 @@
 import AppKit
+import CoreImage
 import Testing
 @testable import Compositor
 
-/// The Brush's Light tip: a light color brightens what's there, a dark one darkens it, on the layer itself.
+/// The Brush's Light tip, both on a photo and as a separate layer.
 @MainActor struct LightBrushTests {
     private let width = 300, height = 200
 
@@ -16,6 +17,7 @@ import Testing
         session.insert(ImportedImage(image: image, thumbnail: image, name: "Photo"))
         session.selectTool(.brush)
         session.brushKind = .light
+        session.brushSettings.opacity = 1
         session.brushSettings.diameter = 60
         session.brushSettings.hardness = 1
         (session.brushSettings.red, session.brushSettings.green, session.brushSettings.blue) = (level, level, level)
@@ -117,14 +119,156 @@ import Testing
         }
     }
 
-    /// An empty layer has nothing to light: it says so, and nothing changes.
-    @Test func needsPixels() async throws {
+    private func rendered(_ session: EditorSession, x: Int = 150, y: Int = 100) async throws -> [Int] {
+        let image = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        return try at(bytes(BrushRaster.copy(image)), x, y)
+    }
+
+    @Test func firstStrokePreviewsCancelsAndUndoesAsOne() async throws {
         let session = try session(1, draw: gray(0.3))
         session.addBlankLayer()
-        let layers = session.document?.layers
+        let layers = session.document?.layers, count = session.history.undoCount
+        session.beginBrush(at: CGPoint(x: 100, y: 100))
+        #expect(session.displayedBlendMode(for: try #require(session.activeLayer)) == .light)
+        #expect(session.activeLayer?.blendMode == .normal)
+        session.cancelBrush()
+        #expect(session.document?.layers == layers && session.history.undoCount == count)
         await stroke(session)
-        #expect(session.brushError?.contains("empty") == true)
+        #expect(session.brushError == nil)
+        #expect(session.activeLayer?.blendMode == .light)
+        #expect(session.history.undoCount == count + 1)
+        #expect(session.document?.layers.first == layers?.first)
+        session.undo()
         #expect(session.document?.layers == layers)
+        session.redo()
+        #expect(session.activeLayer?.blendMode == .light)
+        #expect(try await rendered(session)[0] > 150)
+    }
+
+    @Test func matchesDirectLightOverAPhoto() async throws {
+        for color in [PaletteColor.white, .black, .init(red: 1, green: 0.55, blue: 0.15),
+                      .init(red: 0, green: 0, blue: 1), .init(red: 0.05, green: 0.18, blue: 0.3)] {
+            let session = try session(0, draw: gray(0.3))
+            session.foregroundColor = color
+            session.brushSettings.opacity = 0.4
+            await stroke(session)
+            let direct = try at(pixels(session), 150, 100)
+            session.undo()
+            session.addBlankLayer()
+            await stroke(session)
+            let overlay = try await rendered(session)
+            #expect(zip(direct, overlay).allSatisfy { abs($0 - $1) <= 2 }, "\(color) direct \(direct), overlay \(overlay)")
+            #expect((76...77).contains(try await rendered(session, y: 20)[0]))
+        }
+    }
+
+    @Test func noPaintLeavesTheLayerBlank() async throws {
+        let session = try session(1, draw: gray(0.3))
+        session.addBlankLayer()
+        session.setSelection(DocumentSelection(path: CGPath(rect: CGRect(x: 0, y: 0, width: 10, height: 10), transform: nil)), name: "Select")
+        let count = session.history.undoCount
+        await stroke(session)
+        #expect(session.activeLayer?.blendMode == .normal && session.activeLayer?.asset == nil)
+        #expect(session.history.undoCount == count)
+    }
+
+    @Test func clearPixelsCanStartALightLayer() async throws {
+        let session = try session(1, draw: gray(0.4))
+        session.addBlankLayer()
+        session.convertLayers(toSixteenBit: true)
+        await stroke(session)
+        #expect(session.activeLayer?.blendMode == .light && session.activeLayer?.asset?.deep != nil)
+        #expect(try await rendered(session)[0] > 180)
+        session.undo()
+        session.setLayerBlendMode(.multiply)
+        await stroke(session)
+        #expect(session.activeLayer?.blendMode == .multiply)
+    }
+
+    @Test func lightOnAnEmptyCanvasShowsThePaint() async throws {
+        let session = EditorSession()
+        session.createDocument(width: width, height: height, emptyLayer: true)
+        session.selectTool(.brush)
+        session.brushKind = .light
+        session.foregroundColor = PaletteColor(red: 0, green: 0, blue: 1)
+        await stroke(session)
+        #expect(session.activeLayer?.blendMode == .light)
+        let pixel = try await rendered(session)
+        #expect(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == pixel[3] && (48...52).contains(pixel[3]))
+        let notes = try PSDWriter.notes(for: #require(session.projectSnapshot()))
+        #expect(notes.map(\.change) == [.lightAsSoftLight])
+        #expect(LayerBlendMode.light.psdKey == LayerBlendMode.softLight.psdKey)
+    }
+
+    @Test func softwareMatchesMetalAcrossTransparentEdges() throws {
+        let extent = CGRect(x: 0, y: 0, width: 12, height: 6)
+        let foreground = CIImage(color: CIColor(red: 1, green: 0.6, blue: 0.2, alpha: 0.5))
+            .cropped(to: CGRect(x: 0, y: 0, width: 8, height: 6))
+        let background = CIImage(color: CIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 0.75))
+            .cropped(to: CGRect(x: 4, y: 0, width: 8, height: 6))
+        let normal = try #require(LightBlend.blend(foreground, over: background))
+        let software = try LightBlend.Software.apply(withExtent: extent, inputs: [foreground, background], arguments: nil)
+        func pixels(_ image: CIImage) -> [UInt8] {
+            var result = [UInt8](repeating: 0, count: 12 * 6 * 4)
+            DeepLayer.ciContext.render(image, toBitmap: &result, rowBytes: 48, bounds: extent, format: .RGBA8, colorSpace: nil)
+            return result
+        }
+        let expected = pixels(normal), actual = pixels(software)
+        #expect(abs(Int(actual[3]) - 128) <= 1 && abs(Int(actual[23]) - 223) <= 1 && abs(Int(actual[47]) - 191) <= 1)
+        #expect(zip(expected, actual).allSatisfy { abs(Int($0) - Int($1)) <= 1 })
+    }
+
+    @Test func respondsToBackgroundAndRemainsEditableAfterReopening() async throws {
+        let session = try session(1, draw: gray(0.3))
+        session.addBlankLayer()
+        session.brushSettings.opacity = 0.2
+        await stroke(session)
+        let once = try await rendered(session)
+        #expect((90...105).contains(once[0]))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Light-\(UUID()).comp")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        session.installProject(try await ProjectStore.shared.load(from: url), from: url)
+        #expect(session.activeLayer?.blendMode == .light)
+        #expect(try await rendered(session) == once)
+        await stroke(session)
+        let twice = try await rendered(session)
+        #expect(twice[0] > once[0] + 10)
+        session.setLayerOpacity(0.5)
+        #expect(abs(try await rendered(session)[0] - (77 + twice[0]) / 2) <= 2)
+        let background = try #require(session.document?.layers.first?.id)
+        session.toggleLayerVisibility(background)
+        let paint = try await rendered(session)
+        #expect((44...48).contains(paint[3]) && paint[0] == paint[3])
+        session.toggleLayerVisibility(background)
+        let black = try BrushRaster.context(width: width, height: height, mask: false)
+        gray(0)(black)
+        let image = try #require(black.makeImage())
+        session.document?.layers[0].asset = ImportedImage(image: image, thumbnail: image, name: "Night")
+        #expect((3...6).contains(try await rendered(session)[0]))
+    }
+
+    @Test func lightLayerCanBeMaskedAndErased() async throws {
+        let session = try session(0, draw: gray(0.4))
+        session.addBlankLayer()
+        await stroke(session)
+        #expect(try await rendered(session)[0] < 30)
+        let asset = session.activeLayer?.asset?.image
+        session.addMask(revealing: true)
+        session.maskPaintWhite = false
+        await stroke(session)
+        #expect(session.activeLayer?.asset?.image === asset)
+        #expect(try await rendered(session)[0] == 102)
+        session.undo()
+        session.isMaskSelected = false
+        session.brushMode = .erase
+        await stroke(session)
+        #expect(session.activeLayer?.blendMode == .light)
+        #expect(try await rendered(session)[0] == 102)
+        session.brushMode = .paint
+        session.foregroundColor = .white
+        await stroke(session)
+        #expect(try await rendered(session)[0] > 180)
     }
 
     /// A photo larger than the canvas keeps its own pixels where it's lit, whatever is under it.
@@ -146,6 +290,7 @@ import Testing
         session.document?.layers[index].transform = LayerTransform(origin: .zero, size: CGSize(width: width, height: height))
         session.selectTool(.brush)
         session.brushKind = .light
+        session.brushSettings.opacity = 1
         session.brushSettings.diameter = 60
         session.brushSettings.hardness = 1
         (session.brushSettings.red, session.brushSettings.green, session.brushSettings.blue) = (1, 1, 1)
@@ -202,17 +347,28 @@ import Testing
         #expect(try at(pixels(session), 150, 100)[3] == 0)
     }
 
-    @Test func hasAHardnessOfItsOwn() {
+    @Test func hasAHardnessAndOpacityOfItsOwn() {
         let session = EditorSession()
         session.brushSettings.hardness = 0.8
+        session.brushSettings.opacity = 0.7
         session.brushKind = .light
         #expect(session.brushSettings.hardness == 0)
+        #expect(session.brushSettings.opacity == 0.2)
+        session.brushSettings.opacity = 0.35
         session.brushSettings.hardness = 0.3
+        session.selectTool(.spotHealing)
+        #expect(session.brushSettings.opacity == 0.7 && session.brushSettings.hardness == 0.8)
+        session.selectTool(.cloneStamp)
+        #expect(session.brushSettings.opacity == 1)
+        session.selectTool(.brush)
+        #expect(session.brushSettings.opacity == 0.35 && session.brushSettings.diameter == 200)
         session.brushKind = .pen
         session.brushKind = .airbrush
         #expect(session.brushSettings.hardness == 0.8)
+        #expect(session.brushSettings.opacity == 0.7)
         session.brushKind = .light
         #expect(session.brushSettings.hardness == 0.3)
+        #expect(session.brushSettings.opacity == 0.35)
     }
 
     /// Painting across a 24-megapixel photo keeps up with the pointer: LIGHT_LOG names the file to write.

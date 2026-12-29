@@ -518,6 +518,7 @@ final class MetalCanvasView: NSView {
 nonisolated enum GPUBlend {
     /// `top` composited over `bottom` in `mode`.
     static func blend(_ top: CIImage, over bottom: CIImage, mode: LayerBlendMode) -> CIImage {
+        if mode == .light, let result = LightBlend.blend(top, over: bottom) { return result }
         guard let name = filterName(mode) else { return top.composited(over: bottom) }
         return top.applyingFilter(name, parameters: [kCIInputBackgroundImageKey: bottom])
     }

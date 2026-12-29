@@ -61,7 +61,7 @@ extension EditorSession {
         return stroke
     }
     /// `pressure` is a pen's, 0–1; nil for a mouse or trackpad, which presses fully.
-    func beginBrush(at point: CGPoint, pressure: CGFloat? = nil) {
+    func beginBrush(at point: CGPoint, pressure: CGFloat? = nil, tip: BrushKind? = nil) {
         // Spot Healing and Clone Stamp rework image pixels; they have nothing to do on a mask.
         if tool == .blur, blurMode != .blur { beginWarp(at: point); return }
         guard tool == .brush || tool == .blur || (tool.isBrushTool && !isMaskSelected) else { return }
@@ -77,7 +77,8 @@ extension EditorSession {
         finishOpacityEdit()
         do {
             var settings = brushSettings
-            // Light is the Airbrush, painting something else. On a mask, or erasing, it's only that.
+            let brushKind = tip ?? self.brushKind
+            // Light uses Airbrush coverage. On a mask, or erasing, it's simply the Airbrush.
             let paintsLight = tool == .brush && brushKind == .light && brushMode == .paint && !isMaskSelected
             settings.kind = tool == .brush && brushKind != .light ? brushKind : .airbrush
             settings.fromPen = pressure != nil
@@ -114,10 +115,7 @@ extension EditorSession {
                 }
             }
             stroke.isBlur = tool == .blur
-            if paintsLight, !light(stroke) {
-                brushError = "“\(layer.name)” is empty. The Light brush lightens or darkens what’s already on a layer, so choose one with a picture."
-                return
-            }
+            if paintsLight { light(stroke) }
             limitGrowth(of: stroke)
             // A layer scaled so far down that paint across the canvas would outgrow it, and a stroke starting past its
             // edges: the stroke is likely to outgrow it, so it starts on the layer at its displayed size rather than
@@ -126,6 +124,8 @@ extension EditorSession {
                 let resized = try makeRasterEdit(for: try Self.atDisplayedSize(stroke.layer), settings: settings,
                                                  growsMask: tool == .brush)
                 resized.originalLayer = stroke.originalLayer
+                resized.editName = stroke.editName
+                resized.startsLightLayer = stroke.startsLightLayer
                 stroke = resized
             }
             brushStroke = stroke
@@ -140,7 +140,7 @@ extension EditorSession {
     }
     func continueBrush(at point: CGPoint, pressure: CGFloat? = nil) {
         if let warpStroke { warpStroke.append(point); lastBrushPoint?.point = point; brushRevision += 1; return }
-        guard let brushStroke else { return }
+        guard brushStroke != nil else { return }
         brushPointer = point
         if let pressure { brushPressure = pressure }
         guard let painted = smoothed(point) else { return }
@@ -173,7 +173,7 @@ extension EditorSession {
     /// on the layer at its displayed size.
     private func limitGrowth(of stroke: BrushStroke) {
         let layer = stroke.layer
-        // Light never grows a layer.
+        // Lighting existing pixels never grows a layer. Painting on a Light layer can.
         guard tool == .brush, !stroke.isMask, stroke.lit == nil, layer.gifAnimation == nil, let asset = layer.asset, asset.deep == nil,
               let document else { return }
         let own = CGFloat(asset.image.width * asset.image.height)
@@ -230,7 +230,8 @@ extension EditorSession {
         fresh.deepCloneRender = stroke.deepCloneRender
         fresh.isBlur = stroke.isBlur
         fresh.replacesWithClone = stroke.replacesWithClone
-        if stroke.lit != nil { _ = light(fresh) }
+        if stroke.lit != nil { light(fresh) }
+        fresh.startsLightLayer = stroke.startsLightLayer
         fresh.editName = stroke.editName
         limitGrowth(of: fresh)
         brushStroke = fresh
@@ -283,6 +284,8 @@ extension EditorSession {
     /// stroke and other tools can start without awaiting full-image assembly.
     func commitPaintSnapshot(_ stroke: BrushStroke) throws {
         let result = try stroke.paintSnapshot()
+        // A stroke wholly outside the selection leaves a blank layer blank, including its blend mode.
+        if stroke.startsLightLayer && !result.hasPaint { return }
         guard result.transform.isValid,
               let index = document?.layers.firstIndex(where: { $0.id == stroke.layer.id }),
               let current = document?.layers[index], pixelEditTransformMatches(current, original: stroke.originalLayer) else { return }
@@ -307,7 +310,10 @@ extension EditorSession {
                 }
                 return painted
             } ?? LayerMask(asset: result.asset)
-        } else if let edited { document?.layers[index] = edited }
+        } else if var edited {
+            if stroke.startsLightLayer && current.blendMode == .normal { edited.blendMode = .light }
+            document?.layers[index] = edited
+        }
         endEdit()
     }
 

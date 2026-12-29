@@ -205,6 +205,18 @@ import Testing
         #expect(difference.mean < 1.5 && difference.over < 0.01, "mean \(difference.mean), over 12 levels \(difference.over * 100)%")
     }
 
+    @Test func matchesWhilePaintingFirstLightStroke() throws {
+        guard GPUCanvasRenderer.shared != nil else { return }
+        let session = try paintable()
+        session.addBlankLayer()
+        session.tool = .brush
+        session.brushKind = .light
+        session.zoom(to: 1)
+        stroke(session)
+        let difference = try compare(session, name: "painting-light")
+        #expect(difference.mean < 1.5 && difference.over < 0.01, "mean \(difference.mean), over 12 levels \(difference.over * 100)%")
+    }
+
     /// A gradient being dragged, linear and radial, the radial one inside a selection.
     /// A gradient dragged on a layer's mask shows as it's dragged, as on the Core Graphics canvas, with the mask over its
     /// layer or placed apart from it: placed apart, it used to show only once Return committed it.
@@ -862,7 +874,7 @@ import Testing
 
     /// A soft-edged painted layer, smaller than the canvas, in a blend mode: its partly transparent pixels blend the same
     /// on the GPU canvas as on the Core Graphics canvas and in Copy Merged.
-    @Test(arguments: [LayerBlendMode.softLight, .overlay, .multiply, .colorDodge])
+    @Test(arguments: [LayerBlendMode.softLight, .light, .overlay, .multiply, .colorDodge])
     func softEdgedLayersBlendTheSame(mode: LayerBlendMode) async throws {
         guard GPUCanvasRenderer.shared != nil else { return }
         let session = EditorSession()

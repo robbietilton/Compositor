@@ -244,6 +244,8 @@ final class BrushStroke {
     /// Light: part of the layer, in the stroke's grid, fully lit and opaque, at 16 bits when asked: painted through the
     /// tip as a clone sample is, onto the layer's own pixels only.
     var lit: ((CGRect, Bool) -> CGImage?)?
+    /// Preview the new layer mode until the first stroke and the mode can be committed together.
+    var startsLightLayer = false
     /// The undo name, when the stroke's kind doesn't say it.
     var editName: String?
     /// The last drawing laid over the whole canvas (a gradient, a fill, a clear), in document coordinates, to draw again
@@ -1286,13 +1288,15 @@ final class BrushStroke {
 
     /// Painting only adds alpha. Existing content bounds remain valid, so only the
     /// changed 256px tiles need inspecting; there is no full-document bounds scan.
-    func paintSnapshot() throws -> (asset: ImportedImage, transform: LayerTransform, bounds: CGRect) {
+    func paintSnapshot() throws -> (asset: ImportedImage, transform: LayerTransform, bounds: CGRect, hasPaint: Bool) {
         var bounds: CGRect? = source == nil ? nil : sourceRect
+        var hasPaint = false
         for tile in tiles.values where !isMask {
             guard let bytes = tile.context.data else { throw ExportError.render }
             var edges = [Int](repeating: 0, count: 4)
             brush_alpha_bounds(bytes.assumingMemoryBound(to: UInt8.self), Int(tile.rect.width), Int(tile.rect.height), tile.context.bytesPerRow, &edges)
             guard edges[2] > edges[0], edges[3] > edges[1] else { continue }
+            hasPaint = true
             let rect = CGRect(x: edges[0], y: edges[1], width: edges[2] - edges[0], height: edges[3] - edges[1])
                 .offsetBy(dx: tile.rect.minX, dy: tile.rect.minY)
             bounds = bounds.map { $0.union(rect) } ?? rect
@@ -1302,7 +1306,7 @@ final class BrushStroke {
         let raster = RasterSnapshot.replacing(source: isMask ? layer.mask?.asset : layer.asset, sourceRect: sourceRect, patches: patches, crop: crop,
                                               isMask: isMask, fill: maskBackground)
         if !isMask, let asset = layer.asset, deepClone != nil || lit != nil, let deep = try deepPainted(asset, crop: crop) {
-            return (try DeepLayer.asset(deep, name: layer.name), transform(for: crop), crop)
+            return (try DeepLayer.asset(deep, name: layer.name), transform(for: crop), crop, hasPaint)
         }
         // Painted over a region at once (a Smudge or Liquify result): drawn again over the 16-bit pixels.
         if !isMask, let asset = layer.asset, asset.deep != nil, let paint = canvasPaintAgain(over: crop),
@@ -1312,14 +1316,14 @@ final class BrushStroke {
             wide.saveGState()
             try paint(wide)
             wide.restoreGState()
-            if let painted = wide.makeImage() { return (try DeepLayer.asset(painted, name: layer.name), transform(for: crop), crop) }
+            if let painted = wide.makeImage() { return (try DeepLayer.asset(painted, name: layer.name), transform(for: crop), crop, hasPaint) }
         }
         let image = try raster.makeImage()
         // A 16-bit layer stays one: its 16-bit pixels are still this raster's base, with the strokes over them.
         let source = isMask ? nil : layer.asset
         let deep = source?.deep.flatMap { raster.base === (source?.raster?.base ?? source?.image) ? $0 : nil }
         return (ImportedImage(image: image, thumbnail: try raster.thumbnail(), name: layer.name, raster: raster, deep: deep),
-                transform(for: crop), crop)
+                transform(for: crop), crop, hasPaint)
     }
 
     /// What `paintCanvas` drew into each tile, drawn again into a context holding `bounds` of the stroke's grid at once:

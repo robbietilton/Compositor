@@ -2,6 +2,15 @@ import SwiftUI
 
 struct BrushControls: View {
     @Bindable var session: EditorSession
+    private var brushHelp: String {
+        guard session.brushKind == .light else {
+            return "Airbrush has adjustable softness. Pen lays smooth, tapered ink. Pencil builds up graphite. Light dodges and burns in color."
+        }
+        if session.isMaskSelected { return "Paint the mask in black or white. Press X to switch." }
+        if session.brushMode == .erase { return "Erase paint with the Light tip. Press B to paint again." }
+        return "Paint directly on a photo or use a blank layer to keep lighting editable. White adds light, black adds shadow, and bright colors tint the light. Press D for black and white, then X to swap."
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Text(session.tool == .spotHealing ? "Spot Healing" : session.tool == .cloneStamp ? "Clone Stamp" : session.tool == .blur ? "Smear" : session.brushMode == .erase ? "Eraser" : "Brush").font(ToolHeaderStyle.titleFont)
@@ -20,7 +29,7 @@ struct BrushControls: View {
                             }
                         }
                         .labelsHidden().pickerStyle(.menu).fixedSize()
-                        .help("The Airbrush is soft, with Hardness to firm it up. The Pen lays smooth ink that tapers; the Pencil lays graphite that builds up on the paper’s grain. Light brightens the layer’s own pixels with a light color and darkens them with a dark one, like dodge and burn")
+                        .help(brushHelp)
                     }
                     if session.tool == .blur {
                         CompositorSegmentedPicker("Mode", selection: $session.blurMode,

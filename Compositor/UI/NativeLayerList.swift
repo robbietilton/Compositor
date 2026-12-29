@@ -82,6 +82,7 @@ struct NativeLayerList: NSViewRepresentable {
                 // Selection never reloads cells or recreates thumbnails. A depth change can keep the very same picture
                 // (Convert to 16-Bit on an 8-bit layer), so its tag is compared too.
                 let changed = IndexSet(next.indices.filter {
+                    (old[$0].blendMode == .light) != (next[$0].blendMode == .light) ||
                     editableChanged || expansionChanged || (old[$0].name != next[$0].name || old[$0].isVisible != next[$0].isVisible || old[$0].size != next[$0].size || old[$0].parentID != next[$0].parentID || old[$0].isGroup != next[$0].isGroup || old[$0].asset?.image !== next[$0].asset?.image || old[$0].depthLabel != next[$0].depthLabel || (old[$0].liveText != nil) != (next[$0].liveText != nil) || old[$0].effects != next[$0].effects || old[$0].mask != next[$0].mask || old[$0].maskSourceID != next[$0].maskSourceID) || previousDetails[next[$0].id]?.depth != rowDetails[next[$0].id]?.depth || previousDetails[next[$0].id]?.visible != rowDetails[next[$0].id]?.visible
                 })
                 let resized = IndexSet(next.indices.filter { (old[$0].effects?.kinds.count ?? 0) != (next[$0].effects?.kinds.count ?? 0) })
@@ -1299,6 +1300,8 @@ private final class LayerCell: NSTableCellView, NSTextFieldDelegate {
     private var maskThumbnailHeight: NSLayoutConstraint!
     private let nameLabel = NSTextField(labelWithString: "")
     private let dimensions = NSTextField(labelWithString: "")
+    private let lightIcon = NSImageView()
+    private var lightIconWidth: NSLayoutConstraint!
     private var layerID: UUID?
     private weak var session: EditorSession?
 
@@ -1352,7 +1355,11 @@ private final class LayerCell: NSTableCellView, NSTextFieldDelegate {
         nameLabel.wantsLayer = true
         dimensions.font = .systemFont(ofSize: 10)
         dimensions.textColor = .secondaryLabelColor
-        for view in [eye, disclosure, thumbnail, linkButton, maskThumbnail, disabledMaskMark, depthTag, nameLabel, dimensions] {
+        lightIcon.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: "Light layer")
+        lightIcon.contentTintColor = .secondaryLabelColor
+        lightIcon.toolTip = "Light layer. Change its opacity to adjust the lighting on the layers below."
+        lightIconWidth = lightIcon.widthAnchor.constraint(equalToConstant: 0)
+        for view in [eye, disclosure, thumbnail, linkButton, maskThumbnail, disabledMaskMark, depthTag, nameLabel, lightIcon, dimensions] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -1401,7 +1408,10 @@ private final class LayerCell: NSTableCellView, NSTextFieldDelegate {
             nameLabel.leadingAnchor.constraint(equalTo: maskSlot.trailingAnchor, constant: 5),
             nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            dimensions.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            lightIcon.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            lightIcon.centerYAnchor.constraint(equalTo: dimensions.centerYAnchor),
+            lightIcon.heightAnchor.constraint(equalToConstant: 12), lightIconWidth,
+            dimensions.leadingAnchor.constraint(equalTo: lightIcon.trailingAnchor),
             dimensions.trailingAnchor.constraint(lessThanOrEqualTo: nameLabel.trailingAnchor),
             dimensions.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
             depthTag.leadingAnchor.constraint(equalTo: dimensions.trailingAnchor, constant: 5),
@@ -1476,6 +1486,8 @@ private final class LayerCell: NSTableCellView, NSTextFieldDelegate {
         if renaming, layerID != layer.id { restoreLabel() }
         if !renaming { nameLabel.stringValue = (layer.maskSourceID == nil ? "" : "↳ ") + layer.name }
         dimensions.stringValue = layer.liveText != nil ? "Text · Double-click to edit" : layer.adjustment != nil ? "Adjustment · Double-click to edit" : layer.isGroup ? "Folder" : layer.sizeLabel
+        lightIcon.isHidden = layer.blendMode != .light
+        lightIconWidth.constant = lightIcon.isHidden ? 0 : 16
         depthTag.text = layer.depthLabel ?? ""
         depthTag.toolTip = layer.gifAnimation != nil ? "Animated GIF: select it to show its frames under the canvas"
             : layer.asset?.isHDR == true ? "HDR layer: keeps light brighter than white, shown as white"

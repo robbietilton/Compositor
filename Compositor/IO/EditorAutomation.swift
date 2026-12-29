@@ -397,23 +397,20 @@ final class EditorAutomation {
             let fill = try color(args)
             guard let kind = BrushKind.allCases.first(where: { $0.rawValue.lowercased() == (args["brush"] as? String ?? "airbrush") })
             else { throw Failure("Use airbrush, pen, pencil, or light for brush.") }
-            let tool = session.tool, settings = session.brushSettings, mode = session.brushMode, brush = session.brushKind
+            let tool = session.tool, settings = session.brushSettings, mode = session.brushMode
             let previousError = session.brushError
             defer {
                 session.tool = tool
                 session.brushSettings = settings
                 session.brushMode = mode
-                session.brushKind = brush
-                session.brushSettings = settings
                 session.brushError = previousError
             }
             session.tool = .brush
             session.brushMode = .paint
-            session.brushKind = kind
             session.brushSettings = BrushSettings(diameter: diameter, hardness: hardness, red: fill.red,
                                                    green: fill.green, blue: fill.blue, opacity: opacity)
             session.brushError = nil
-            session.beginBrush(at: points[0])
+            session.beginBrush(at: points[0], tip: kind)
             for point in points.dropFirst() { session.continueBrush(at: point) }
             session.finishBrushImmediately()
             if let error = session.brushError { throw Failure(error) }
