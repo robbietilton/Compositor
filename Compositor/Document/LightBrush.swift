@@ -1,100 +1,69 @@
-import AppKit
+import CoreGraphics
 
-/// What light, or shadow, of a color does to each level a pixel can have: more or less exposure, not a coat of the color,
-/// so black stays near black, texture keeps its contrast, and bright spots ease into white instead of clipping.
-nonisolated struct LightResponse<Level: FixedWidthInteger & UnsignedInteger> {
-    private let tables: [[Level]]
+/// One translucent stroke on any layer. The tip has a broad colored halo and a smaller, paler
+/// center. Dark colors cast a soft shadow. Neither needs to read the artwork under the brush.
+nonisolated struct LightBrush {
+    private let table: [UInt16]
 
-    /// The color's brightness, its strongest channel, decides: light above the middle, shadow below, more the further
-    /// from it. Its hue tints either.
-    init(red: CGFloat, green: CGFloat, blue: CGFloat) {
-        let channels = [red, green, blue].map(Double.init), brightest = channels.max() ?? 0, darkest = channels.min() ?? 0
-        let amount = abs(2 * brightest - 1), top = Double(Level.max)
-        tables = channels.map { channel in
-            (0...Int(Level.max)).map { level in
-                let value = Double(level) / top, result: Double
-                if brightest >= 0.5 {
-                    let tint = amount * channel / brightest
-                    // The last factor is the glow of the light itself, so a beam shows even over black.
-                    result = 1 - pow(1 - value, 1 + 2 * tint) * (1 - 0.1 * tint)
-                } else {
-                    result = value * min(1, 1 - 0.8 * amount + 0.8 * (channel - darkest))
-                }
-                return Level((min(1, max(0, result)) * top).rounded())
-            }
-        }
+    /// Middle gray is neutral, including either nearest 8-bit gray. A saturated midtone still has a tint.
+    static func strength(_ settings: BrushSettings) -> CGFloat {
+        let high = max(settings.red, settings.green, settings.blue)
+        let low = min(settings.red, settings.green, settings.blue)
+        let strength = max(abs(2 * high - 1), high - low)
+        return strength < 0.005 ? 0 : min(1, strength)
     }
 
-    /// Lights opaque RGBA pixels.
-    func apply(to data: UnsafeMutableRawPointer, stride: Int, width: Int, height: Int) {
-        for channel in 0..<3 {
-            tables[channel].withUnsafeBufferPointer { table in
-                for y in 0..<height {
-                    let row = (data + y * stride).assumingMemoryBound(to: Level.self)
-                    for x in 0..<width { row[x * 4 + channel] = table[Int(row[x * 4 + channel])] }
-                }
+    init(_ settings: BrushSettings) {
+        let high = max(settings.red, settings.green, settings.blue)
+        let low = min(settings.red, settings.green, settings.blue)
+        let power = Self.strength(settings) * settings.opacity
+        // Ease between shade and glow so a small change in the picker can't flip the effect abruptly.
+        let t = min(1, max(0, (high - 0.35) / 0.3))
+        let glow = t * t * (3 - 2 * t)
+        // Keep eight fractional bits until the last step so low-opacity halos can fade smoothly.
+        func fixed(_ value: CGFloat) -> UInt16 { UInt16((min(1, max(0, value)) * 255 * 256).rounded()) }
+        var rgba = [UInt16]()
+        rgba.reserveCapacity(256 * 4)
+        for level in 0...255 {
+            let c = CGFloat(level) / 255
+            let halo = power * glow * 0.20 * c
+            let core = power * glow * 0.30 * c * c * c * c * c * c
+            let shade = power * (1 - glow) * 0.70 * c
+            func channel(_ value: CGFloat) -> UInt16 {
+                let tint = value + (1 - high)
+                return fixed(halo * tint + core + shade * (value - low))
             }
+            rgba.append(channel(settings.red))
+            rgba.append(channel(settings.green))
+            rgba.append(channel(settings.blue))
+            rgba.append(fixed(halo + core + shade))
         }
+        table = rgba
     }
-}
 
-private extension ImportedImage {
-    /// Erasing everything or converting a blank layer to 16 bits can leave a fully transparent image.
-    /// Only check the full image if the thumbnail is clear, since small marks can disappear at that size.
-    var isClear: Bool {
-        func clear(_ image: CGImage) -> Bool {
-            guard image.alphaInfo == .premultipliedLast || image.alphaInfo == .premultipliedFirst,
-                  let data = image.dataProvider?.data, let pixels = CFDataGetBytePtr(data) else { return false }
-            let count = image.width * image.bitsPerPixel / 8
-            guard count > 0, CFDataGetLength(data) >= image.bytesPerRow * (image.height - 1) + count else { return false }
-            return withExtendedLifetime(data) {
-                let zero = [UInt8](repeating: 0, count: count)
-                for y in 0..<image.height where memcmp(pixels + y * image.bytesPerRow, zero, count) != 0 { return false }
-                return true
-            }
+    /// The preview and 16-bit commit both draw this paint through their existing selection clip.
+    func draw(_ coverage: CGContext, in context: CGContext) throws {
+        let width = coverage.width, height = coverage.height
+        let paint = try BrushRaster.context(width: width, height: height, mask: false)
+        guard let source = coverage.data, let dest = paint.data else { throw ExportError.render }
+        withExtendedLifetime(coverage) {
+            brush_light_paint(source.assumingMemoryBound(to: UInt8.self), coverage.bytesPerRow, table,
+                              dest.assumingMemoryBound(to: UInt8.self), paint.bytesPerRow, width, height)
         }
-        guard clear(thumbnail) else { return false }
-        if deep != nil { return (try? DeepLayer.flattened(self)).map(clear) ?? false }
-        return clear(image)
+        guard let image = paint.makeImage() else { throw ExportError.render }
+        context.saveGState()
+        context.interpolationQuality = .none
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.restoreGState()
     }
 }
 
 extension EditorSession {
     var lightBrushAction: String {
-        if activeLayer?.asset == nil { return "Choose a layer with pixels" }
+        if LightBrush.strength(brushSettings) == 0 { return "Neutral" }
         let brightness = max(brushSettings.red, brushSettings.green, brushSettings.blue)
-        return brightness > 0.5 ? "Dodge" : brightness < 0.5 ? "Burn" : "Neutral"
-    }
-
-    /// Sets `stroke` up as the Brush's Light tip, which lights the layer's own pixels (see `LightResponse`) and leaves its
-    /// transparency as it is. They're the pixels the stroke started on, so another stroke lights them further. False
-    /// when the layer has none.
-    func light(_ stroke: BrushStroke) -> Bool {
-        guard let asset = stroke.layer.asset, !asset.isClear else { return false }
-        let own = stroke.sourceRect, settings = stroke.settings
-        let response = LightResponse<UInt8>(red: settings.red, green: settings.green, blue: settings.blue)
-        lazy var deepResponse = LightResponse<UInt16>(red: settings.red, green: settings.green, blue: settings.blue)
-        var deepImage: CGImage?
-        stroke.editName = "Light"
-        stroke.lit = { part, deep in
-            if deep, deepImage == nil { deepImage = try? DeepLayer.flattened(asset) }
-            let width = Int(part.width), height = Int(part.height), shown = part.intersection(own)
-            guard let context = try? deep ? DeepLayer.context(width: width, height: height) : BrushRaster.context(width: width, height: height, mask: false),
-                  let data = context.data else { return nil }
-            if !shown.isEmpty, let piece = (deep ? deepImage : asset.image)?.cropping(to: shown.offsetBy(dx: -own.minX, dy: -own.minY)) {
-                BrushRaster.draw(piece, in: shown.offsetBy(dx: -part.minX, dy: -part.minY), mask: false, context: context)
-            }
-            // Opaque, so a soft edge is lit as the middle is; the stroke keeps the layer's alpha.
-            if deep {
-                var alpha = [UInt16](repeating: 0, count: width * height)
-                deep_extract_alpha(data.assumingMemoryBound(to: UInt16.self), context.bytesPerRow, &alpha, width, height)
-                deepResponse.apply(to: data, stride: context.bytesPerRow, width: width, height: height)
-            } else {
-                layer_unpremultiply_opaque(data.assumingMemoryBound(to: UInt8.self), context.bytesPerRow, width, height)
-                response.apply(to: data, stride: context.bytesPerRow, width: width, height: height)
-            }
-            return context.makeImage()
-        }
-        return true
+        return brightness > 0.5 ? "Glow" : "Shade"
     }
 }

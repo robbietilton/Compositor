@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import Compositor
 
-/// The Brush's Light tip dodges and burns the selected layer's own pixels.
+/// Light paints the same translucent glow or shade on any pixel layer.
 @MainActor struct LightBrushTests {
     private let width = 300, height = 200
 
@@ -63,9 +63,8 @@ import Testing
         #expect(results[3] > 112 && results[4] > results[3] + 10)
     }
 
-    /// It's exposure, not a coat of the color: a dark and a lighter gray keep their contrast, lit or shaded, and an orange
-    /// light warms them. Opacity fades it.
-    @Test func lightsRatherThanCoats() async throws {
+    /// Even at full opacity a single pass leaves detail visible. Orange warms the image.
+    @Test func preservesTextureAndRespondsToOpacity() async throws {
         func lit(_ color: (CGFloat, CGFloat, CGFloat), opacity: CGFloat = 1) async throws -> (dark: [Int], light: [Int]) {
             let session = try session(0) { context in
                 for (x, level) in [(0, 0.1), (150, 0.3)] as [(Int, CGFloat)] {
@@ -80,61 +79,199 @@ import Testing
             return (at(after, 100, 100), at(after, 200, 100))
         }
         let white = try await lit((1, 1, 1)), black = try await lit((0, 0, 0)), orange = try await lit((1, 0.55, 0.15))
-        #expect(white.light[0] > 150 && Double(white.light[0]) / Double(white.dark[0]) > 1.9)
-        #expect(black.light[0] < 20 && abs(Double(black.light[0]) / Double(black.dark[0]) - 3) < 0.6)
-        #expect(orange.light[0] > orange.light[1] + 20 && orange.light[1] > orange.light[2] + 20 && orange.light[2] >= 76)
+        #expect(white.light[0] > 150 && white.light[0] - white.dark[0] >= 24)
+        #expect(black.light[0] < 28 && black.light[0] - black.dark[0] >= 13)
+        #expect(orange.light[0] > orange.light[1] + 15 && orange.light[1] > orange.light[2] + 15)
         let half = try await lit((1, 1, 1), opacity: 0.5)
         #expect(abs(half.light[0] - (white.light[0] + 77) / 2) <= 2)
     }
 
-    /// White takes a shadow and black takes light, the light only faintly.
-    @Test func changesBlackAndWhite() async throws {
-        let shaded = try session(0, draw: gray(1))
-        await stroke(shaded)
-        #expect((45...58).contains(try at(pixels(shaded), 150, 100)[0]))
-        let lit = try session(1, draw: gray(0))
-        await stroke(lit)
-        #expect((20...32).contains(try at(pixels(lit), 150, 100)[0]))
+    private func rendered(_ session: EditorSession) async throws -> [UInt8] {
+        let image = try await ImageExporter.shared.render(try #require(session.projectSnapshot())).image
+        return try bytes(BrushRaster.copy(image))
     }
 
-    /// A cutout's transparency stays exactly as it was, and its soft edge is lit as its middle is, with no fringe.
-    @Test func keepsTransparency() async throws {
-        let session = try session(1) { context in
-            for x in 0..<300 {
-                context.setFillColor(CGColor(srgbRed: 0.4, green: 0.4, blue: 0.4, alpha: min(1, max(0, CGFloat(x - 100) / 100))))
-                context.fill(CGRect(x: x, y: 0, width: 1, height: 200))
+    @Test func paintsGlowAndShadeOnANewTransparentCanvas() async throws {
+        let session = EditorSession()
+        session.createDocument(width: width, height: height, emptyLayer: true)
+        session.selectTool(.brush)
+        session.brushKind = .light
+        session.brushSettings.opacity = 1
+        session.foregroundColor = PaletteColor(red: 1, green: 0.35, blue: 0)
+        let point = CGPoint(x: 80, y: 100)
+        session.beginBrush(at: point)
+        await session.finishBrush()
+        let pixels = try await rendered(session)
+        let core = at(pixels, 80, 100), halo = at(pixels, 140, 100)
+        #expect(core[3] > halo[3] && halo[3] > 12)
+        #expect(core[2] * 2 > core[0] && halo[2] * 3 < halo[0])
+        #expect(halo[0] > halo[1] && halo[1] > halo[2])
+        #expect(at(pixels, 230, 100)[3] == 0)
+        session.beginBrush(at: point)
+        await session.finishBrush()
+        #expect(try await at(rendered(session), 80, 100)[3] > core[3])
+        session.foregroundColor = .black
+        session.beginBrush(at: CGPoint(x: 245, y: 100))
+        await session.finishBrush()
+        let shade = try await at(rendered(session), 245, 100)
+        #expect(shade[0] == 0 && shade[3] > 100)
+        #expect(session.document?.layers.count == 1 && session.activeLayer?.blendMode == .normal)
+    }
+
+    /// A stroke crossing from transparent to opaque should match painting it on a blank Normal layer.
+    @Test func matchesPaintingOnTopOfACutout() async throws {
+        for color in [PaletteColor.white, .black, .init(red: 1, green: 0.35, blue: 0.08), .init(red: 0, green: 0.1, blue: 0.25)] {
+            let session = try session(1) { context in
+                for x in 0..<300 {
+                    let alpha = min(1, max(0, CGFloat(x - 100) / 100))
+                    context.setFillColor(CGColor(srgbRed: 0.42, green: 0.33, blue: 0.19, alpha: alpha))
+                    context.fill(CGRect(x: x, y: 0, width: 1, height: 200))
+                }
             }
-        }
-        let before = try pixels(session)
-        await stroke(session)
-        let after = try pixels(session)
-        #expect(stride(from: 3, to: before.count, by: 4).allSatisfy { before[$0] == after[$0] })
-        #expect(at(after, 80, 100) == [0, 0, 0, 0])
-        let middle = at(after, 230, 100)[0]
-        #expect(middle > 130)
-        for x in 150..<200 {
-            let pixel = at(after, x, 100)
-            #expect(abs(pixel[0] * 255 / pixel[3] - middle) <= 5, "at \(x)")
+            session.foregroundColor = color
+            session.brushSettings.opacity = 0.5
+            session.brushSettings.hardness = 0
+            let original = session.activeLayer?.asset?.image
+            await stroke(session)
+            let direct = try await rendered(session)
+            #expect(at(direct, 80, 100)[3] > 0 && at(direct, 230, 100)[3] == 255)
+            session.undo()
+            session.addBlankLayer()
+            await stroke(session)
+            let over = try await rendered(session)
+            #expect(session.document?.layers.first?.asset?.image === original)
+            #expect(session.activeLayer?.blendMode == .normal)
+            let difference = zip(direct, over).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            #expect(difference <= 2, "Maximum channel difference was \(difference) for \(color)")
         }
     }
 
     @Test(arguments: [LayerBlendMode.normal, .multiply, .screen], [false, true])
-    func leavesAnEmptyLayerAlone(mode: LayerBlendMode, sixteenBit: Bool) async throws {
+    func paintsEmptyLayersWithoutChangingMode(mode: LayerBlendMode, sixteenBit: Bool) async throws {
         let session = try session(1, draw: gray(0.3))
         session.addBlankLayer()
         session.setLayerBlendMode(mode)
         if sixteenBit { session.convertLayers(toSixteenBit: true) }
         let layer = try #require(session.activeLayer)
-        #expect(layer.blendMode == mode)
-        #expect((layer.asset?.deep != nil) == sixteenBit)
         let layers = session.document?.layers, count = session.history.undoCount
         session.beginBrush(at: CGPoint(x: 100, y: 100))
         #expect(session.displayedBlendMode(for: layer) == mode)
-        #expect(session.brushStroke == nil)
-        await session.finishBrush()
-        #expect(session.brushError?.contains("empty") == true)
+        #expect(session.brushStroke != nil)
+        session.cancelBrush()
+        #expect(session.document?.layers == layers && session.history.undoCount == count)
+        await stroke(session)
+        #expect(session.brushError == nil && session.activeLayer?.blendMode == mode)
+        let asset = try #require(session.activeLayer?.asset)
+        #expect((asset.deep != nil) == sixteenBit)
+        let paint = try bytes(BrushRaster.copy(asset.image))
+        #expect(paint.contains { $0 > 0 })
+        #expect(session.history.undoCount == count + 1)
+        session.undo()
         #expect(session.document?.layers == layers)
+        session.redo()
+        #expect(session.activeLayer?.blendMode == mode)
+    }
+
+    @Test func paintingWithoutAnyLayersIsOneUndoStep() async throws {
+        let session = EditorSession()
+        session.createDocument(width: width, height: height)
+        session.selectTool(.brush)
+        session.brushKind = .light
+        let count = session.history.undoCount
+        session.beginBrush(at: CGPoint(x: 150, y: 100))
+        session.cancelBrush()
+        #expect(session.document?.layers.isEmpty == true && session.history.undoCount == count)
+        await stroke(session)
+        #expect(session.document?.layers.count == 1 && session.activeLayer?.asset != nil)
+        #expect(session.history.undoCount == count + 1)
+        session.undo()
+        #expect(session.document?.layers.isEmpty == true && session.activeLayerID == nil)
+        session.redo()
+        #expect(session.activeLayer?.asset != nil && session.activeLayer?.blendMode == .normal)
+    }
+
+    @Test func missingTheSelectionLeavesTheLayerBlank() async throws {
+        let session = try session(1, draw: gray(0.3))
+        session.addBlankLayer()
+        session.setSelection(DocumentSelection(path: CGPath(rect: CGRect(x: 0, y: 0, width: 8, height: 8), transform: nil)), name: "Select")
+        let count = session.history.undoCount
+        await stroke(session)
+        #expect(session.activeLayer?.asset == nil && session.history.undoCount == count)
+    }
+
+    @Test func softGlowIsStableWithinOneStrokeAndSurvivesCPUFallback() async throws {
+        let session = try session(1, draw: gray(0))
+        session.brushSettings.hardness = 0
+        session.foregroundColor = PaletteColor(red: 0.05, green: 0.4, blue: 1)
+        await stroke(session)
+        let once = try pixels(session)
+        session.undo()
+        session.beginBrush(at: CGPoint(x: 60, y: 100))
+        session.continueBrush(at: CGPoint(x: 240, y: 100))
+        session.continueBrush(at: CGPoint(x: 60, y: 100))
+        await session.finishBrush()
+        let retraced = try pixels(session)
+        #expect(at(once, 150, 115) == at(retraced, 150, 115))
+        session.undo()
+        let layer = try #require(session.activeLayer)
+        var settings = session.brushSettings
+        settings.kind = .light
+        settings.usesAirbrushFalloff = true
+        let fallback = try session.makeRasterEdit(for: layer, settings: settings, useGPU: false)
+        try fallback.append(CGPoint(x: 60, y: 100))
+        try fallback.append(CGPoint(x: 240, y: 100))
+        try fallback.flush()
+        try session.commitPaintSnapshot(fallback)
+        let cpu = try pixels(session)
+        for y in [100, 115, 125] {
+            let diff = zip(at(cpu, 150, y), at(once, 150, y)).map { abs($0 - $1) }
+            #expect(diff.max() ?? 0 <= 5)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func lightPressureStaysLightOverRepeatedDabs(onGPU: Bool) throws {
+        let session = try session(1, draw: gray(0))
+        let layer = try #require(session.activeLayer)
+        var settings = session.brushSettings
+        settings.kind = .light
+        settings.hardness = 0
+        settings.usesAirbrushFalloff = true
+        settings.pressureOpacity = true
+        let stroke = try session.makeRasterEdit(for: layer, settings: settings, useGPU: onGPU)
+        for x in [60, 240, 60, 240] {
+            try stroke.append(CGPoint(x: x, y: 100), pressure: 0.5)
+        }
+        try stroke.flush()
+        try session.commitPaintSnapshot(stroke)
+        let center = try at(pixels(session), 150, 100)
+        #expect((24...30).contains(center[0]))
+    }
+
+    @Test func middleGrayDoesNothing() async throws {
+        let session = try session(128.0 / 255, draw: gray(0.3))
+        session.addBlankLayer()
+        let count = session.history.undoCount
+        await stroke(session)
+        #expect(session.activeLayer?.asset == nil && session.brushError == nil)
         #expect(session.history.undoCount == count)
+    }
+
+    @Test func continuesAfterSavingAndReopening() async throws {
+        let session = try session(1, draw: gray(0.3))
+        session.addBlankLayer()
+        session.brushSettings.opacity = 0.25
+        await stroke(session)
+        let once = try await rendered(session)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Light-\(UUID()).comp")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await ProjectStore.shared.save(try #require(session.projectSnapshot()), to: url)
+        session.installProject(try await ProjectStore.shared.load(from: url), from: url)
+        #expect(try await rendered(session) == once)
+        await stroke(session)
+        let twice = try await rendered(session)
+        #expect(at(twice, 150, 100)[0] > at(once, 150, 100)[0] + 10)
+        #expect(session.activeLayer?.blendMode == .normal)
     }
 
     @Test func preservesTheChosenModeOnArtworkAndMasks() async throws {

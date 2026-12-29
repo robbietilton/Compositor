@@ -4,11 +4,11 @@ struct BrushControls: View {
     @Bindable var session: EditorSession
     private var brushHelp: String {
         guard session.brushKind == .light else {
-            return "Airbrush has adjustable softness. Pen lays smooth, tapered ink. Pencil builds up graphite. Light dodges and burns in color."
+            return "Airbrush has adjustable softness. Pen lays smooth, tapered ink. Pencil builds up graphite. Light paints a glow or shadow."
         }
         if session.isMaskSelected { return "Paint the mask in black or white. Press X to switch." }
         if session.brushMode == .erase { return "Erase paint with the Light tip. Press B to paint again." }
-        return "Light works on the selected layer’s existing pixels. White brightens, black darkens, and bright colors add a tint. Press D for black and white, then X to swap."
+        return "Paint on any pixel layer, including an empty one. Bright colors add a glow, dark colors add shade, and middle gray is neutral. Press D for black and white, then X to swap."
     }
 
     var body: some View {

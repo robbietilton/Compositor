@@ -51,9 +51,7 @@ void layer_extract_alpha(const uint8_t *rgba, size_t rgbaStride, uint8_t *gray, 
             gray[y * grayStride + x] = rgba[y * rgbaStride + x * 4 + 3];
 }
 
-// MARK: The Pencil
-
-static inline uint32_t pencil_hash(int32_t x, int32_t y) {
+static inline uint32_t brush_hash(int32_t x, int32_t y) {
     uint32_t h = (uint32_t)x * 0x8da6b343u ^ (uint32_t)y * 0xd8163841u;
     h ^= h >> 13;
     h *= 0x5bd1e995u;
@@ -61,7 +59,23 @@ static inline uint32_t pencil_hash(int32_t x, int32_t y) {
     return h;
 }
 
-static inline float pencil_random(int32_t x, int32_t y) { return (float)(pencil_hash(x, y) & 0xffffff) / 16777216.0f; }
+void brush_light_paint(const uint8_t *coverage, size_t coverageStride, const uint16_t table[256 * 4],
+                       uint8_t *paint, size_t paintStride, size_t width, size_t height) {
+    for (size_t y = 0; y < height; ++y) {
+        const uint8_t *mask = coverage + y * coverageStride;
+        uint8_t *row = paint + y * paintStride;
+        for (size_t x = 0; x < width; ++x) {
+            const uint16_t *rgba = table + mask[x] * 4;
+            // Dither the fade, leaving solid tips uniform. One threshold for all channels keeps RGB <= alpha.
+            unsigned bias = mask[x] == 255 ? 128 : brush_hash((int32_t)x, (int32_t)y) & 255;
+            for (int c = 0; c < 4; ++c) row[4 * x + c] = (rgba[c] + bias) >> 8;
+        }
+    }
+}
+
+// MARK: The Pencil
+
+static inline float pencil_random(int32_t x, int32_t y) { return (float)(brush_hash(x, y) & 0xffffff) / 16777216.0f; }
 static inline float pencil_ease(float t) { return t * t * (3 - 2 * t); }
 
 static float pencil_noise(float x, float y) {

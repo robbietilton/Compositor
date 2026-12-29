@@ -212,7 +212,7 @@ import Testing
         session.brushKind = .light
         session.zoom(to: 1)
         stroke(session)
-        #expect(session.brushStroke?.lit != nil)
+        #expect(session.brushStroke?.settings.kind == .light)
         let difference = try compare(session, name: "painting-light")
         #expect(difference.mean < 1.5 && difference.over < 0.01, "mean \(difference.mean), over 12 levels \(difference.over * 100)%")
     }

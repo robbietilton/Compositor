@@ -586,6 +586,8 @@ final class EditorSession {
     var colorPicker: ColorPickerState?
     var brushError: String?
     var brushRevision = 0
+    /// When the canvas has no layers, Light creates one for the stroke and discards it on cancellation.
+    @ObservationIgnored var firstBrushLayerID: UUID?
     /// Not observed by the UI, so controls don't dim for the length of every stroke;
     /// a stroke keeps the settings it started with, so edits made mid-stroke are harmless.
     @ObservationIgnored var brushStroke: BrushStroke? { didSet { resumeFileRequests() } }

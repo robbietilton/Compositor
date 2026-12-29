@@ -66,7 +66,7 @@ final class MetalBrushCoverage {
                 geometry: SIMD4(Float(origin.x), Float(origin.y), Float(settings.tipDiameter / 2), Float(settings.hardness)),
                 canvas: SIMD4(Float(canvas.width), Float(canvas.height), Float(max(0.001, min(hypot(mapping.a, mapping.b), hypot(mapping.c, mapping.d)))), Float(settings.dabSpacing)),
                 counts: SIMD4(UInt32(rect.width), UInt32(rect.height), UInt32(settled.count), UInt32(segments.count)),
-                options: SIMD4(tile.cap == nil ? 0 : 1, settings.antialiased ? 0 : 1, settings.kind == .pencil ? 1 : 0, 0))
+                options: SIMD4(tile.cap == nil ? 0 : 1, settings.antialiased ? 0 : 1, settings.kind == .pencil ? 1 : 0, settings.kind == .light ? 1 : 0))
             encoder.setBuffer(tile.permanent, offset: 0, index: 0)
             // Without a cap the shader never reads it; any buffer fills the slot.
             encoder.setBuffer(tile.cap ?? tile.permanent, offset: 0, index: 4)
@@ -96,7 +96,7 @@ struct BrushUniforms {
     float4 geometry; // document origin of tile, radius, hardness
     float4 canvas; // width, height, antialias width, deposition spacing
     uint4 counts; // tile width, height, committed segment count, total segment count
-    uint4 options; // whether `cap` holds the firmest press per pixel; whether edges are aliased; whether it's the Pencil
+    uint4 options; // whether `cap` holds the firmest press per pixel; whether edges are aliased; Pencil; Light
 };
 
 // dynamics: the tip's radius at the start and end, and its strength at the start and end (a pen's pressure).
@@ -128,8 +128,8 @@ float brushCoverage(float distanceSquared, float radius, constant BrushUniforms 
     return max(0.0f, (exp(-2.5f * t * t) - exp(-2.5f)) / (1.0f - exp(-2.5f)));
 }
 
-// A hard tip's coverage from one segment, at the radius and strength of its nearest point.
-float hardCoverage(float2 p, BrushSegment s, constant BrushUniforms &u) {
+// The strongest coverage from one segment, at the radius and strength of its nearest point.
+float peakCoverage(float2 p, BrushSegment s, constant BrushUniforms &u) {
     float t = closestAlong(p, s.line);
     return mix(s.dynamics.z, s.dynamics.w, t) * brushCoverage(segmentDistanceSquared(p, s.line, t), mix(s.dynamics.x, s.dynamics.y, t), u);
 }
@@ -243,12 +243,12 @@ kernel void continuousBrush(device float *permanent [[buffer(0)]],
         for (uint i = u.counts.z; i < u.counts.w; ++i) tail += pencilDensity(p, segments[i], u);
         permanent[index] = min(value, 20.0f);
         preview[index] = uchar(round(255.0f * (1.0f - exp(-min(value + tail, 20.0f)))));
-    } else if (u.geometry.w >= 1.0f) {
-        // Hard tips already have a solid interior. Preserve pixel-edge antialiasing. The strongest press to reach a
-        // pixel sets it, so a stroke builds to its firmest press and never past it.
+    } else if (u.geometry.w >= 1.0f || u.options.w != 0) {
+        // Hard tips and Light keep the strongest coverage along the stroke. For Light, this keeps the glow's
+        // bright center narrow and the halo soft even when the pointer doubles back.
         float settled = 0.0f, tail = 0.0f;
-        for (uint i = 0; i < u.counts.z; ++i) settled = max(settled, hardCoverage(p, segments[i], u));
-        for (uint i = u.counts.z; i < u.counts.w; ++i) tail = max(tail, hardCoverage(p, segments[i], u));
+        for (uint i = 0; i < u.counts.z; ++i) settled = max(settled, peakCoverage(p, segments[i], u));
+        for (uint i = u.counts.z; i < u.counts.w; ++i) tail = max(tail, peakCoverage(p, segments[i], u));
         float value = max(permanent[index], settled);
         permanent[index] = value;
         preview[index] = uchar(round(255.0f * max(value, tail)));

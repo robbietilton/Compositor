@@ -380,7 +380,9 @@ final class EditorAutomation {
             guard session.activeLayer != nil else { throw Failure("Select a pixel layer first.") }
             await session.invertPixels()
         case "brush_stroke":
-            guard session.canPaint, let target = session.activeLayer, target.movie == nil,
+            guard let kind = BrushKind.allCases.first(where: { $0.rawValue.lowercased() == (args["brush"] as? String ?? "airbrush") })
+            else { throw Failure("Use airbrush, pen, pencil, or light for brush.") }
+            guard (session.canPaint || (kind == .light && session.canStartFirstBrushLayer)), session.activeLayer?.movie == nil,
                   let samples = args["points"] as? [[String: Any]], (1...256).contains(samples.count) else {
                 throw Failure("Select a paintable layer or mask and provide between 1 and 256 brush points.")
             }
@@ -395,8 +397,6 @@ final class EditorAutomation {
                 throw Failure("Brush settings are out of range or a point is too far outside the canvas.")
             }
             let fill = try color(args)
-            guard let kind = BrushKind.allCases.first(where: { $0.rawValue.lowercased() == (args["brush"] as? String ?? "airbrush") })
-            else { throw Failure("Use airbrush, pen, pencil, or light for brush.") }
             let tool = session.tool, settings = session.brushSettings, mode = session.brushMode
             let previousError = session.brushError
             defer {
