@@ -2,6 +2,9 @@ import SwiftUI
 
 struct BrushControls: View {
     @Bindable var session: EditorSession
+    @FocusState private var tipField: EditorSession.BrushTipField?
+    @State private var sizeStepper = ArrowStepper()
+    @State private var hardnessStepper = ArrowStepper()
     private var brushHelp: String {
         guard session.brushKind == .light else {
             return "Airbrush has adjustable softness. Pen lays smooth, tapered ink. Pencil builds up graphite. Light dodges and burns in color."
@@ -60,7 +63,9 @@ struct BrushControls: View {
                                                                  set: { session.brushSettings.diameter = $0.isFinite ? CGFloat(min(2000, max(1, $0))) : 40 }),
                                   format: .number.precision(.fractionLength(0)))
                         .frame(width: 48).textFieldStyle(.roundedBorder)
-                        .arrowSteps(value: { Double(session.brushSettings.diameter) },
+                        .focused($tipField, equals: .size)
+                        .arrowSteps(editing: tipField == .size, stepper: sizeStepper,
+                                    value: { Double(session.brushSettings.diameter) },
                                     change: { session.brushSettings.diameter = CGFloat(min(2000, max(1, $0))) })
                         .onChange(of: session.brushSettings.diameter) { _, value in
                             session.brushSettings.diameter = value.isFinite ? min(2000, max(1, value)) : 40
@@ -84,7 +89,9 @@ struct BrushControls: View {
                                                                          set: { session.brushSettings.hardness = $0.isFinite ? CGFloat(min(1, max(0, $0 / 100))) : 1 }),
                                       format: .number.precision(.fractionLength(0)))
                             .frame(width: 42).textFieldStyle(.roundedBorder)
-                            .arrowSteps(value: { Double(session.brushSettings.hardness * 100) },
+                            .focused($tipField, equals: .hardness)
+                            .arrowSteps(editing: tipField == .hardness, stepper: hardnessStepper,
+                                        value: { Double(session.brushSettings.hardness * 100) },
                                         change: { session.brushSettings.hardness = CGFloat(min(1, max(0, $0 / 100))) })
                             .unitSuffix("%")
                         }
@@ -154,6 +161,10 @@ struct BrushControls: View {
             .scrollIndicators(.never)
         }
         .padding(.horizontal, 18).toolHeaderBar().releasesFocusOnCommit(session)
+        .onChange(of: tipField) { _, field in session.focusedBrushTipField = field }
+        .onChange(of: session.tool) { tipField = nil }
+        .onChange(of: session.brushKind) { tipField = nil }
+        .onDisappear { session.focusedBrushTipField = nil }
         .disabled(session.showsBusy)
     }
 }

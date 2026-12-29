@@ -322,7 +322,9 @@ final class EditorSession {
         }
     }
     var viewport = CanvasViewport()
-    var tool: NavigationTool = .move
+    var tool: NavigationTool = .move {
+        didSet { if tool != oldValue { focusedBrushTipField = nil } }
+    }
     var collapsedGroupIDs: Set<UUID> = []
     /// The Layers panel's search text and type filter (see LayerType). Panel state, not saved with the project.
     var layerSearchText = ""
@@ -383,6 +385,8 @@ final class EditorSession {
     var hiddenSelectionEdges: DocumentSelection?
     /// The copies an Option-drag made, and what was selected before it, so Escape can take them away again.
     @ObservationIgnored var transformDuplicate: (copies: [UUID], source: Set<UUID>, primary: UUID?)?
+    enum BrushTipField { case size, hardness }
+    var focusedBrushTipField: BrushTipField?
     var brushSettings = BrushSettings() { didSet { refreshGradient() } }
     var spotHealingMode: SpotHealingMode = .contentAware
     var blurMode: BlurToolMode = .liquify
@@ -393,6 +397,7 @@ final class EditorSession {
     var brushKind = BrushKind.airbrush {
         didSet {
             guard brushKind != oldValue else { return }
+            focusedBrushTipField = nil
             let from = tipFamily(tool, oldValue), to = tipFamily(tool, brushKind)
             if from == .brush { brushKindSizes[oldValue] = brushSettings.diameter }
             switchTip(from: from, to: to)

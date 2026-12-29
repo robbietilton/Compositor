@@ -112,8 +112,7 @@ struct BrushTests {
         press("]")
         #expect(session.brushSettings.diameter == diameter)
     }
-    /// Changing the size or hardness with the pointer off the canvas, as from the options bar, shows the circle at its
-    /// new size, with its hardness ring, in the middle of the view. Changing tip, which brings its own size, doesn't.
+    /// Off the canvas, the preview appears in the middle of the view. Only hardness changes show the inner ring.
     @Test func sizeChangeAwayFromTheCanvasPreviewsTheBrushInTheMiddle() throws {
         let session = makeSession(width: 400, height: 300)
         let view = CanvasView(session: session)
@@ -130,12 +129,52 @@ struct BrushTests {
         session.brushKind = .airbrush
         view.synchronizeDisplay()
         session.brushSettings.diameter = 60
-        session.brushSettings.hardness = 0.5
         view.synchronizeDisplay()
         let circle = try #require(view.brushCursor.circle)
         #expect(abs(circle.midX - view.visibleRect.midX) < 0.5 && abs(circle.midY - view.visibleRect.midY) < 0.5)
         #expect(abs(circle.width - 60 * session.viewport.pointsPerPixel) < 0.5)
+        #expect(view.brushCursor.hardness == nil)
+        session.brushSettings.hardness = 0.5
+        view.synchronizeDisplay()
         #expect(view.brushCursor.hardness == 0.5)
+        session.brushSettings.diameter = 80
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle != nil && view.brushCursor.hardness == nil, "resizing clears the previous ring immediately")
+        session.brushKind = .pen
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle == nil, "the old preview disappears when switching tips")
+        session.brushKind = .light
+        view.synchronizeDisplay()
+        session.brushSettings.hardness = 0.5
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.hardness == 0.5, "Light also has an adjustable edge")
+        session.selectTool(.cloneStamp)
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle == nil, "the old preview disappears when switching tools")
+    }
+    @Test func brushTipPreviewFollowsFieldFocus() async throws {
+        let session = makeSession()
+        let view = CanvasView(session: session)
+        view.synchronizeDisplay()
+        session.focusedBrushTipField = .size
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle != nil && view.brushCursor.hardness == nil)
+        session.brushSettings.diameter += 1
+        view.synchronizeDisplay()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(view.brushCursor.circle != nil, "a pause between arrow keys keeps the preview visible")
+        session.focusedBrushTipField = .hardness
+        session.brushSettings.hardness = 0.5
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.hardness == 0.5)
+        session.focusedBrushTipField = nil
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle == nil && view.brushCursor.hardness == nil)
+        session.focusedBrushTipField = .size
+        view.synchronizeDisplay()
+        session.brushKind = .light
+        view.synchronizeDisplay()
+        #expect(view.brushCursor.circle == nil)
     }
     /// Shift-[ and Shift-] reach the canvas as real key events (characters { and }) and step hardness.
     @Test func shiftBracketsStepHardnessFromTheCanvas() throws {
@@ -157,14 +196,17 @@ struct BrushTests {
                 characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(key))))
         }
         session.brushSettings.hardness = 0.5
+        view.synchronizeDisplay()
         try press(30, shift: true) // Shift-]
         #expect(session.brushSettings.hardness == 0.75)
+        #expect(view.brushCursor.hardness == 0.75)
         try press(33, shift: true) // Shift-[
         try press(33, shift: true)
         #expect(session.brushSettings.hardness == 0.25)
         let diameter = session.brushSettings.diameter
         try press(30, shift: false) // ] alone still sizes the brush
         #expect(session.brushSettings.diameter > diameter && session.brushSettings.hardness == 0.25)
+        #expect(view.brushCursor.circle != nil && view.brushCursor.hardness == nil)
     }
     @Test func continuousStrokeCrossesTilesAndCommitsOneUndo() async throws {
         let session = makeSession()

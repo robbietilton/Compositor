@@ -10,7 +10,7 @@ final class BrushCursorOverlay: NSView {
     /// One click's coverage (white with alpha), which shapes the preview's edge to the brush hardness.
     private var tip: CGImage?
     private static let markerReach: CGFloat = 7
-    /// While hardness is being dragged: the fraction of the radius painted at full strength, shown as an inner ring.
+    /// The fraction of the radius painted at full strength, shown as an inner ring.
     private(set) var hardness: CGFloat?
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
