@@ -7,6 +7,7 @@ enum ImageFileDrop {
     static func importProviders(_ providers: [NSItemProvider], into session: EditorSession, at point: CGPoint?, projects: ProjectController? = nil, workspace: ProjectWorkspace? = nil, destination: UUID? = nil) async {
         var urls: [URL] = []
         var unreadable = false
+        var hasTemporaryCopy = false
         for provider in providers {
             let url: URL? = await withCheckedContinuation { continuation in
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
@@ -20,12 +21,16 @@ enum ImageFileDrop {
             if let url { urls.append(url) }
             // Not a file on disk: a screenshot's thumbnail, or an image dragged from a web page or another app,
             // hands over image data (or a file it only promises). Copy it somewhere the importer can read.
-            else if let copy = await temporaryFile(from: provider) { urls.append(copy) }
+            else if let copy = await temporaryFile(from: provider) {
+                hasTemporaryCopy = true
+                urls.append(copy)
+            }
             else { unreadable = true }
         }
-        if let workspace { await workspace.receive(urls, into: destination, at: point) }
-        else if let projects { await projects.receive(urls, at: point) }
-        else { await session.importImages(urls, at: point) }
+        // A promised file has no persistent destination. Saving over our copy would lose the user's work.
+        if let workspace { await workspace.receive(urls, into: destination, at: point, allowDirectSave: !hasTemporaryCopy) }
+        else if let projects { await projects.receive(urls, at: point, allowDirectSave: !hasTemporaryCopy) }
+        else { await session.importImages(urls, at: point, allowDirectSave: !hasTemporaryCopy) }
         if unreadable, !providers.isEmpty {
             let message = "Some dropped items couldn’t be read. Drag JPEG, PNG, GIF, HEIC, HEIF, TIFF, WebP, PDF, or Photoshop (PSD) files from Finder."
             session.importError = [session.importError, message].compactMap { $0 }.joined(separator: "\n\n")

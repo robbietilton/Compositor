@@ -1,6 +1,8 @@
 import Accelerate
+import CryptoKit
 import Foundation
 import CoreGraphics
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -226,12 +228,14 @@ actor ImageExporter {
         }
     }
 
-    private func encode(_ image: CGImage, type: UTType, properties: CFDictionary? = nil) throws -> Data {
+    private func encode(_ image: CGImage, type: UTType, properties: CFDictionary? = nil,
+                        metadata: CGImageMetadata? = nil) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
             throw ExportError.encode
         }
-        CGImageDestinationAddImage(destination, image, properties)
+        if let metadata { CGImageDestinationAddImageAndMetadata(destination, image, metadata, properties) }
+        else { CGImageDestinationAddImage(destination, image, properties) }
         guard CGImageDestinationFinalize(destination) else { throw ExportError.encode }
         return data as Data
     }
@@ -329,23 +333,136 @@ actor ImageExporter {
         try write(data, to: url)
     }
 
-    /// Writes a compatible single-layer document directly back to its source image file (PNG, JPEG, TIFF, or WebP).
-    func exportDirect(_ snapshot: ProjectSnapshot, as format: ExportFormat, to url: URL) throws {
-        let data: Data
-        switch format {
-        case .png:
-            let sixteenBit = snapshot.images.values.contains { $0.deep != nil }
-            data = try pngData(render(snapshot, sixteenBit: sixteenBit))
-        case .jpeg:
-            data = try jpeg(render(snapshot), options: JPEGOptions()).data
-        case .tiff:
-            data = try tiffData(render(snapshot)).data
-        case .webp:
-            data = try webp(render(snapshot), quality: 0.9).data
-        default:
-            throw ExportError.encode
+    enum OriginalError: LocalizedError {
+        case changed, incompatible
+        var errorDescription: String? {
+            switch self {
+            case .changed: "The original has changed or is no longer available. Use Save As to keep your edits in a separate project."
+            case .incompatible: "The original image’s format could not be preserved. Use Save As to keep your edits in a project."
+            }
         }
-        try write(data, to: url)
+    }
+
+    /// Keep the original intact if it has changed since opening or while the new image was rendering.
+    func exportDirect(_ snapshot: ProjectSnapshot, source: DirectImageSave.Source) throws -> DirectImageSave.Source {
+        let url = source.target.url
+        // Eligible layers are already at 1:1. Crop the pixels directly, preserving 16-bit data and avoiding
+        // a full compositing pass or an 8-bit fallback if a deep layer cannot be materialized.
+        let m = snapshot.manifest
+        guard let layer = m.layers.first, let asset = snapshot.images[layer.id] else { throw OriginalError.incompatible }
+        let pixels = try DeepLayer.flattened(asset) ?? asset.image
+        let frame = CGRect(origin: CGPoint(x: -layer.transform.origin.x, y: -layer.transform.origin.y),
+                           size: CGSize(width: m.width, height: m.height))
+        guard let image = pixels.cropping(to: frame), image.width == m.width, image.height == m.height,
+              image.bitsPerComponent == source.depth else { throw OriginalError.incompatible }
+        let data = try autoreleasepool {
+            guard let file = try? Data(contentsOf: url), SHA256.hash(data: file) == source.digest,
+                  let reader = CGImageSourceCreateWithData(file as CFData, nil) else { throw OriginalError.changed }
+            let offset = CGPoint(x: frame.minX + source.layerOrigin.x, y: frame.minY + source.layerOrigin.y)
+            let output = source.displayP3 ? try displayP3PNG(image, reader: reader, offset: offset) : image
+            let raster = ExportRaster(image: output, resolution: m.resolution ?? 72)
+            return try directImageData(raster, source: source, reader: reader)
+        }
+        var updated = source
+        updated.layerOrigin = layer.transform.origin
+        updated.digest = SHA256.hash(data: data)
+        try Task.checkCancellation()
+        try write(data, to: url, replacing: source.digest)
+        return updated
+    }
+
+    private lazy var colorContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// A trip through the editor's sRGB working space clips saturated P3 colors. Compare against the
+    /// same conversion used on import, keeping original P3 pixels wherever the edit didn't touch them.
+    private func displayP3PNG(_ image: CGImage, reader: CGImageSource, offset: CGPoint) throws -> CGImage {
+        let w = image.width, h = image.height
+        let bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        guard let original = CGImageSourceCreateImageAtIndex(reader, 0, nil),
+              let p3 = original.colorSpace, p3.name == CGColorSpace.displayP3,
+              let output = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                     space: p3, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw OriginalError.incompatible }
+        output.setBlendMode(.copy)
+        output.draw(image, in: bounds)
+        let frame = CGRect(origin: offset, size: bounds.size)
+        if CGRect(x: 0, y: 0, width: original.width, height: original.height).contains(frame) {
+            guard let crop = original.cropping(to: frame) else { throw OriginalError.incompatible }
+            let rows = min(h, 128)
+            let working = try BrushRaster.context(width: w, height: rows, mask: false)
+            let edited = try BrushRaster.context(width: w, height: rows, mask: false)
+            guard let strip = CGContext(data: nil, width: w, height: rows, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                        space: p3, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let before = working.data?.assumingMemoryBound(to: UInt32.self),
+                  let after = edited.data?.assumingMemoryBound(to: UInt32.self),
+                  let wide = strip.data?.assumingMemoryBound(to: UInt32.self),
+                  let result = output.data?.assumingMemoryBound(to: UInt32.self),
+                  let baseline = colorContext.createCGImage(CIImage(cgImage: crop), from: bounds, format: .RGBA8,
+                                                           colorSpace: working.colorSpace)
+            else { throw OriginalError.incompatible }
+            strip.setBlendMode(.copy)
+            for y in stride(from: 0, to: h, by: rows) {
+                try Task.checkCancellation()
+                let rect = bounds.offsetBy(dx: 0, dy: -CGFloat(y))
+                BrushRaster.draw(baseline, in: rect, mask: false, context: working)
+                BrushRaster.draw(image, in: rect, mask: false, context: edited)
+                strip.draw(crop, in: CGRect(x: 0, y: y + rows - h, width: w, height: h))
+                for i in 0..<(w * min(rows, h - y)) where before[i] == after[i] {
+                    result[y * w + i] = wide[i]
+                }
+            }
+        }
+        guard let saved = output.makeImage() else { throw OriginalError.incompatible }
+        return saved
+    }
+
+    private func directImageData(_ raster: ExportRaster, source: DirectImageSave.Source, reader: CGImageSource) throws -> Data {
+        let image = raster.image
+        let input = CGImageSourceCopyPropertiesAtIndex(reader, 0, nil) as? [CFString: Any] ?? [:]
+        var properties: [CFString: Any] = [:]
+        // Import has already oriented the pixels. Keep camera, author and location information, never a
+        // stale rotation, thumbnail or the dimensions of the uncropped photo.
+        for key in [kCGImagePropertyTIFFDictionary, kCGImagePropertyExifDictionary, kCGImagePropertyGPSDictionary,
+                    kCGImagePropertyIPTCDictionary, kCGImagePropertyPNGDictionary, kCGImagePropertyExifAuxDictionary] {
+            properties[key] = input[key]
+        }
+        if var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = 1
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        if var exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            exif[kCGImagePropertyExifPixelXDimension] = image.width
+            exif[kCGImagePropertyExifPixelYDimension] = image.height
+            properties[kCGImagePropertyExifDictionary] = exif
+        }
+        properties[kCGImagePropertyOrientation] = 1
+        for key in [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] {
+            properties[key] = raster.resolution == 72 ? input[key] : raster.resolution
+        }
+        let jpeg = source.target.format == .jpeg
+        if jpeg {
+            let quality = UserDefaults.standard.object(forKey: DirectImageSave.qualityKey) as? Double ?? DirectImageSave.defaultQuality
+            properties[kCGImageDestinationLossyCompressionQuality] = min(100, max(1, quality)) / 100
+        }
+        let metadata = CGImageSourceCopyMetadataAtIndex(reader, 0, nil).flatMap { CGImageMetadataCreateMutableCopy($0) }
+        if let metadata {
+            for (path, value) in [("tiff:Orientation", 1), ("exif:PixelXDimension", image.width),
+                                  ("exif:PixelYDimension", image.height), ("tiff:ImageWidth", image.width),
+                                  ("tiff:ImageLength", image.height)] {
+                if CGImageMetadataCopyTagWithPath(metadata, nil, path as CFString) != nil {
+                    CGImageMetadataSetValueWithPath(metadata, nil, path as CFString, value as NSNumber)
+                }
+            }
+        }
+        let data = try encode(image, type: jpeg ? .jpeg : .png, properties: properties as CFDictionary, metadata: metadata)
+        guard let check = CGImageSourceCreateWithData(data as CFData, nil),
+              let written = CGImageSourceCopyPropertiesAtIndex(check, 0, nil) as? [CFString: Any],
+              (written[kCGImagePropertyOrientation] as? Int ?? 1) == 1,
+              let result = CGImageSourceCreateImageAtIndex(check, 0, [kCGImageSourceShouldCache: false] as CFDictionary),
+              result.bitsPerComponent == source.depth,
+              result.colorSpace?.name == (source.displayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB),
+              result.width == image.width, result.height == image.height else { throw OriginalError.incompatible }
+        return data
     }
 
     /// One page the document's printed size (its pixels at its resolution), holding the flattened canvas at full
@@ -383,12 +500,19 @@ actor ImageExporter {
         try write(data, to: url)
     }
 
-    func write(_ data: Data, to url: URL) throws {
+    func write(_ data: Data, to url: URL, replacing digest: SHA256.Digest? = nil) throws {
         var coordinationError: NSError?
         var writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
-            do { try data.write(to: target, options: .atomic) }
-            catch { writeError = error }
+            do {
+                if let digest {
+                    guard let values = try? target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                          values.isRegularFile == true, values.isSymbolicLink != true,
+                          let current = try? Data(contentsOf: target), SHA256.hash(data: current) == digest
+                    else { throw OriginalError.changed }
+                }
+                try data.write(to: target, options: .atomic)
+            } catch { writeError = error }
         }
         if let error = coordinationError ?? writeError { throw error }
     }

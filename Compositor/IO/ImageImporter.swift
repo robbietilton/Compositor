@@ -141,11 +141,26 @@ actor ImageImporter {
         }
     }
 
+    /// Read once so the overwrite check describes exactly the bytes used for the canvas.
+    func openImage(_ url: URL, remainingPixels: Int) throws -> (ImportedImage, DirectImageSave.Source?) {
+        guard let data = try? Data(contentsOf: url),
+              let reader = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return (try decode(url, remainingPixels: remainingPixels), nil)
+        }
+        let image = try decode(url, remainingPixels: remainingPixels, reader: reader)
+        return (image, DirectImageSave.source(data, reader: reader, url: url))
+    }
+
     /// `flattenedPhotoshop`: a PSD or PSB with no layer records (only a background), read as its merged image.
     func decode(_ url: URL, remainingPixels: Int = DocumentLimits.documentPixelBudget, flattenedPhotoshop: Bool = false) throws -> ImportedImage {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { throw ImageImportError.unreadable }
+        return try decode(url, remainingPixels: remainingPixels, reader: source, flattenedPhotoshop: flattenedPhotoshop)
+    }
+
+    private func decode(_ url: URL, remainingPixels: Int, reader source: CGImageSource, flattenedPhotoshop: Bool = false) throws -> ImportedImage {
         try autoreleasepool {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  let identifier = CGImageSourceGetType(source) as String?,
+            guard let identifier = CGImageSourceGetType(source) as String?,
                   let type = UTType(identifier) else { throw ImageImportError.unreadable }
             let photoshop = flattenedPhotoshop ? [UTType.photoshopImage, .photoshopLargeImage] : []
             guard ([UTType.jpeg, .png, .gif, .heic, .heif, .tiff, .webP, .openEXR, .radianceHDR] + photoshop).contains(where: { type.conforms(to: $0) }) else {

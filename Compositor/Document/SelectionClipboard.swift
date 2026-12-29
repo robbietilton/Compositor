@@ -212,7 +212,7 @@ extension EditorSession {
         guard canPasteImageAsNewCanvas else { return }
         let pasteboard = Self.pasteboard
         let files = copiedImageFiles(pasteboard)
-        if !files.isEmpty { await importImages(files); return }
+        if !files.isEmpty { await importImages(files, allowDirectSave: false); return }
         // Image data alone: through a file, so it's read as any imported image is (16 bits kept, color converted).
         guard let type = pasteboard.availableType(from: [.png, .tiff]), let data = pasteboard.data(forType: type) else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -222,7 +222,7 @@ extension EditorSession {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: file)
         } catch { importError = error.localizedDescription; return }
-        await importImages([file])
+        await importImages([file], allowDirectSave: false)
     }
 
     /// Image files copied in the Finder.

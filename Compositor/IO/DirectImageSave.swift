@@ -1,127 +1,139 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
-/// Decides when Save (⌘S) can overwrite an opened image in place instead of prompting for a `.comp` project.
-/// Opt-in via Settings › General so existing `.comp` workflows stay unchanged unless enabled.
+/// Only an image opened on its own with direct saving enabled can become a Save destination.
 nonisolated enum DirectImageSave {
     static let defaultsKey = "directImageSave"
+    static let qualityKey = "directImageJPEGQuality"
+    static let defaultQuality = 95.0
 
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: defaultsKey)
-    }
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
 
     struct Target: Equatable, Sendable {
         let url: URL
         let format: ExportFormat
     }
 
-    /// The flat still-image format Compositor can write back directly for `url`, or nil for formats that aren't
-    /// directly round-tripped (such as RAW, HEIC, PSD, or animated GIF).
+    /// The exact bytes the importer decoded, or that the previous save wrote.
+    struct Source: Sendable {
+        let target: Target
+        let depth: Int
+        var digest: SHA256.Digest
+        var displayP3 = false
+        var layerOrigin: CGPoint = .zero
+    }
+
+    /// Selection changes, for example, advance undo history without changing anything in a JPEG.
+    /// Don't recompress it or keep an old raster alive just to remember what was saved.
+    @MainActor final class Original {
+        let source: Source
+        private weak var pixels: CGImage?
+        private let transform: LayerTransform
+        private let size: CGSize
+        private let resolution: Double
+
+        init(source: Source, image: CGImage, transform: LayerTransform, size: CGSize, resolution: Double) {
+            self.source = source
+            pixels = image
+            self.transform = transform
+            self.size = size
+            self.resolution = resolution
+        }
+
+        func matches(_ snapshot: ProjectSnapshot) -> Bool {
+            let m = snapshot.manifest
+            guard let layer = m.layers.first, let pixels else { return false }
+            return snapshot.images[layer.id]?.image === pixels && transform == layer.transform
+                && size == CGSize(width: m.width, height: m.height) && resolution == m.resolution
+        }
+    }
+
     static func format(for url: URL) -> ExportFormat? {
         guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return nil }
-        if type.conforms(to: .png) { return .png }
-        if type.conforms(to: .jpeg) { return .jpeg }
-        if type.conforms(to: .tiff) { return .tiff }
-        if type.conforms(to: .webP) { return .webp }
+        if type == .png { return .png }
+        if type == .jpeg { return .jpeg }
         return nil
     }
 
-    /// Returns the source image URL and format when `snapshot` can be written straight back to `source` without
-    /// discarding editable layers, masks, adjustments, effects, guides, or transparency.
-    static func target(
-        for snapshot: ProjectSnapshot,
-        source: URL?,
-        projectURL: URL?,
-        asNew: Bool = false,
-        enabled: Bool = isEnabled
-    ) -> Target? {
-        guard enabled, !asNew, projectURL == nil, let source, let format = format(for: source) else { return nil }
-        guard isCompatible(snapshot, with: format) else { return nil }
+    /// The editor works in sRGB. Display P3 screenshots have a separate path to preserve wide colors.
+    static func source(_ data: Data, reader: CGImageSource, url: URL) -> Source? {
+        guard let format = format(for: url), CGImageSourceGetCount(reader) == 1,
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              CGImageSourceGetType(reader) as String? == (format == .png ? UTType.png : .jpeg).identifier,
+              let image = CGImageSourceCreateImageAtIndex(reader, 0, [kCGImageSourceShouldCache: false] as CFDictionary),
+              !image.bitmapInfo.contains(.floatComponents),
+              image.bitsPerComponent == 8 || (format == .png && image.bitsPerComponent == 16) else { return nil }
+        let displayP3 = image.colorSpace?.name == CGColorSpace.displayP3
+        guard image.colorSpace?.name == CGColorSpace.sRGB || (displayP3 && format == .png && image.bitsPerComponent == 8)
+        else { return nil }
+        if format == .png {
+            // The PNG header also distinguishes palette images and grayscale from RGB and RGBA.
+            guard data.count > 25, data[24] == image.bitsPerComponent, data[25] == 2 || data[25] == 6 else { return nil }
+            let properties = CGImageSourceCopyPropertiesAtIndex(reader, 0, nil) as? [CFString: Any]
+            if displayP3, (properties?[kCGImagePropertyOrientation] as? Int ?? 1) != 1 { return nil }
+            let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+            guard png?[kCGImagePropertyAPNGLoopCount] == nil else { return nil }
+        } else {
+            for kind in [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeDepth,
+                         kCGImageAuxiliaryDataTypeDisparity, kCGImageAuxiliaryDataTypePortraitEffectsMatte] {
+                if CGImageSourceCopyAuxiliaryDataInfoAtIndex(reader, 0, kind) != nil { return nil }
+            }
+        }
+        return Source(target: Target(url: url, format: format), depth: image.bitsPerComponent,
+                      digest: SHA256.hash(data: data), displayP3: displayP3)
+    }
+
+    static func target(for snapshot: ProjectSnapshot, source: URL?, projectURL: URL?, asNew: Bool = false,
+                       enabled: Bool = isEnabled) -> Target? {
+        guard enabled, !asNew, projectURL == nil, let source, let format = format(for: source),
+              isCompatible(snapshot, with: format) else { return nil }
         return Target(url: source, format: format)
     }
 
-    /// True when `snapshot` is a single visible flat pixel layer with no non-destructive features that `format`
-    /// would lose on flatten.
     static func isCompatible(_ snapshot: ProjectSnapshot, with format: ExportFormat) -> Bool {
-        guard snapshot.manifest.layers.count == 1, let layer = snapshot.manifest.layers.first else { return false }
-        guard (snapshot.manifest.guides ?? []).isEmpty else { return false }
-        guard layer.isVisible, layer.isGroup != true, layer.parentID == nil else { return false }
-        guard layer.imageFile != nil, let asset = snapshot.images[layer.id], !asset.isHDR else { return false }
-        guard layer.adjustment == nil,
-              layer.maskFile == nil,
-              layer.maskSourceID == nil,
-              layer.shape == nil,
-              layer.text == nil,
-              layer.gif == nil,
-              layer.movie == nil,
-              layer.effects?.isEmpty ?? true,
-              (layer.opacity ?? 1) >= 1,
-              (layer.blendMode ?? .normal) == .normal else {
-            return false
-        }
+        let m = snapshot.manifest
+        guard m.layers.count == 1, let layer = m.layers.first, (m.guides ?? []).isEmpty,
+              layer.isVisible, layer.isGroup != true, layer.parentID == nil, layer.imageFile != nil,
+              let asset = snapshot.images[layer.id], !asset.isHDR, layer.adjustment == nil,
+              layer.maskFile == nil, layer.maskSourceID == nil, layer.shape == nil, layer.text == nil,
+              layer.gif == nil, layer.movie == nil, layer.effects?.isEmpty ?? true,
+              (layer.opacity ?? 1) == 1, (layer.blendMode ?? .normal) == .normal else { return false }
+
+        // A crop leaves the original pixels extending past the canvas. Allow a contained crop, but never
+        // flatten a shifted, rotated or scaled layer that would lose its placement or leave a blank file.
+        let t = layer.transform
+        let canvas = CGRect(x: 0, y: 0, width: m.width, height: m.height)
+        guard t.size == CGSize(width: asset.image.width, height: asset.image.height),
+              t.rotation == 0, !t.flipX, !t.flipY, t.origin.x.rounded() == t.origin.x, t.origin.y.rounded() == t.origin.y,
+              CGRect(origin: t.origin, size: t.size).contains(canvas) else { return false }
         switch format {
-        case .png, .tiff:
-            return true
-        case .webp:
-            return snapshot.manifest.width <= Int(WEBP_MAX_DIMENSION)
-                && snapshot.manifest.height <= Int(WEBP_MAX_DIMENSION)
-        case .jpeg:
-            return coversCanvas(layer.transform, width: snapshot.manifest.width, height: snapshot.manifest.height)
-                && isOpaque(asset.image)
-        default:
-            return false
+        case .png: return true
+        case .jpeg: return asset.deep == nil && isOpaque(asset.image)
+        default: return false
         }
     }
 
-    private static func coversCanvas(_ transform: LayerTransform, width: Int, height: Int) -> Bool {
-        let w = CGFloat(width), h = CGFloat(height)
-        let cosR = cos(transform.radians), sinR = sin(transform.radians)
-        let halfW = transform.size.width / 2 + 1e-4
-        let halfH = transform.size.height / 2 + 1e-4
-        let corners = [
-            CGPoint(x: 0, y: 0),
-            CGPoint(x: w, y: 0),
-            CGPoint(x: 0, y: h),
-            CGPoint(x: w, y: h),
-        ]
-        return corners.allSatisfy { corner in
-            let x = corner.x - transform.center.x
-            let y = corner.y - transform.center.y
-            return abs(x * cosR + y * sinR) <= halfW && abs(-x * sinR + y * cosR) <= halfH
-        }
-    }
-
+    /// Runs off the main thread. Check alpha in strips, without allocating a second full-size RGBA image.
     private static func isOpaque(_ image: CGImage) -> Bool {
         switch image.alphaInfo {
-        case .none, .noneSkipFirst, .noneSkipLast:
-            return true
-        default:
-            break
+        case .none, .noneSkipFirst, .noneSkipLast: return true
+        default: break
         }
-        let width = image.width, height = image.height
-        guard width > 0, height > 0 else { return false }
-        let rowBytes = width * 4
-        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
-        return pixels.withUnsafeMutableBytes { bytes in
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(
-                      data: bytes.baseAddress,
-                      width: width,
-                      height: height,
-                      bitsPerComponent: 8,
-                      bytesPerRow: rowBytes,
-                      space: space,
-                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            let ptr = bytes.bindMemory(to: UInt8.self)
-            var index = 3
-            while index < ptr.count {
-                if ptr[index] < 255 { return false }
-                index += 4
-            }
-            return true
+        let rows = min(128, image.height)
+        guard let context = CGContext(data: nil, width: image.width, height: rows, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        context.setBlendMode(.copy)
+        for y in stride(from: 0, to: image.height, by: rows) {
+            context.draw(image, in: CGRect(x: 0, y: -y, width: image.width, height: image.height))
+            let count = image.width * min(rows, image.height - y)
+            for i in stride(from: 3, to: count * 4, by: 4) where bytes[i] != 255 { return false }
         }
+        return true
     }
 }
