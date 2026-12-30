@@ -3,17 +3,14 @@
   <channel>
     <title>Compositor</title>
     <item>
-      <title>Version 2.3</title>
-      <pubDate>Tue, 29 Dec 2026 17:30:38 +0000</pubDate>
-      <sparkle:version>97</sparkle:version>
-      <sparkle:shortVersionString>2.3</sparkle:shortVersionString>
+      <title>Version 2.3.1</title>
+      <pubDate>Wed, 30 Dec 2026 04:00:14 +0000</pubDate>
+      <sparkle:version>98</sparkle:version>
+      <sparkle:shortVersionString>2.3.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.3</link>
-      <changes><![CDATA[New Light brush for dodging, burning, and painting colored light and shadows.
-Save edits directly to original PNG and JPEG files with ⌘S. Enable in Settings.
-Preview brush size and hardness on the canvas as you adjust them.
-Improved Crop tool behavior and fixed occasional magenta artifacts while painting.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.3/Compositor.dmg" sparkle:edSignature="QsPcmGc5S8ZJFV6sEnGtjPWsfnqygv1KBQM0FbemSmfeG8UtBHc9RFe4y/hnhAIw856yn17h2eUyTrBcqMTrBw==" length="9705637" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Compositor/releases/tag/v2.3.1</link>
+      <changes><![CDATA[Simplified layer effect controls and reordered the effects menu for easier access.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Compositor/releases/download/v2.3.1/Compositor.dmg" sparkle:edSignature="5Vt9fgVM3XxU/mHoKIVu9mviOL9Oc/64fC0ISRJipEI61NQTWHO8e8hazpP/lBqelsbCYjAbehRZ8IUEKz8JAg==" length="9702787" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
