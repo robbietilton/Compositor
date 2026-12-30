@@ -258,8 +258,13 @@ nonisolated struct LayerEffects: Codable, Equatable, Sendable {
 }
 
 nonisolated enum LayerEffectKind: String, CaseIterable, Sendable {
+    case colorOverlay = "Color Overlay"
+    case shadow = "Drop Shadow"
+    case innerShadow = "Inner Shadow"
+    case outerGlow = "Outer Glow"
+    case innerGlow = "Inner Glow"
+    case stroke = "Stroke"
     case fill = "Fill"
-    case stroke = "Stroke", shadow = "Drop Shadow", colorOverlay = "Color Overlay", innerShadow = "Inner Shadow", outerGlow = "Outer Glow", innerGlow = "Inner Glow"
 }
 
 struct LayerEffectSelection: Equatable {
